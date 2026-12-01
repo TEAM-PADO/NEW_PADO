@@ -38,7 +38,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCPromptRulesTest, "PADO.UI.NPC.PromptRules
 
 bool FPDNPCPromptRulesTest::RunTest(const FString& Parameters)
 {
-	// "[E] 대화"는 실제 E 대상이고, 창이 닫혀 있고, 화면에 보일 때만 띄운다.
+	// 대화 안내는 실제 상호작용 대상이고, 창이 닫혀 있고, 화면에 보일 때만 띄운다.
 	TestTrue(TEXT("Shown for the interaction target"), UPDNPCPromptComponent::ShouldShow(true, false, true));
 	TestFalse(TEXT("Hidden when another NPC is the target"), UPDNPCPromptComponent::ShouldShow(false, false, true));
 	TestFalse(TEXT("Hidden while a window is open"), UPDNPCPromptComponent::ShouldShow(true, true, true));
@@ -52,7 +52,6 @@ bool FPDNPCPromptRulesTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Name tag hidden when blocked"), UPDNPCPromptComponent::ShouldShowName(0.f, NameDistance, false, false));
 
 	// 안내 문구는 String Table에서 온다.
-	TestEqual(TEXT("Key label"), UPDInteractionPromptWidget::Text(TEXT("Prompt.Key")).ToString(), FString(TEXT("[E]")));
 	TestEqual(TEXT("Departure NPC name"), UPDInteractionPromptWidget::Text(TEXT("NPC.Departure.Name")).ToString(), FString(TEXT("출격 NPC")));
 	for (const TCHAR* Key : {TEXT("Prompt.Pickup"), TEXT("Prompt.Open"), TEXT("Prompt.LootBoxName")})
 	{

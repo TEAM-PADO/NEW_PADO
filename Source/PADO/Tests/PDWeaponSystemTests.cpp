@@ -14,6 +14,7 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Perception/AIPerceptionSystem.h"
 #include "Perception/AISense_Hearing.h"
 #include "PADO/AbilitySystem/Fragment/PDReportNoiseFragment.h"
@@ -3474,15 +3475,28 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDArmorServerDamageTest,
 bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 {
 	using namespace PDFireActionTests;
+	UPDItemDefinition* Basic = LoadObject<UPDItemDefinition>(nullptr,
+		TEXT("/Game/PADO/Item/Definition/Ammo/DA_Item_Ammo_Rifle_Basic.DA_Item_Ammo_Rifle_Basic"));
+	UPDItemDefinition* Advanced = LoadObject<UPDItemDefinition>(nullptr,
+		TEXT("/Game/PADO/Item/Definition/Ammo/DA_Item_Ammo_Rifle_Advanced.DA_Item_Ammo_Rifle_Advanced"));
+	UPDItemDefinition* ArmorPiercing = LoadObject<UPDItemDefinition>(nullptr,
+		TEXT("/Game/PADO/Item/Definition/Ammo/DA_Item_Ammo_Rifle_ArmorPiercing.DA_Item_Ammo_Rifle_ArmorPiercing"));
+	UPDItemDefinition* EliteVest = LoadObject<UPDItemDefinition>(nullptr,
+		TEXT("/Game/PADO/Item/Definition/Equipment/DA_Item_Vest_Elite.DA_Item_Vest_Elite"));
+	if (!TestNotNull(TEXT("소총 일반탄"), Basic) || !TestNotNull(TEXT("소총 고급탄"), Advanced) ||
+		!TestNotNull(TEXT("소총 철갑탄"), ArmorPiercing) || !TestNotNull(TEXT("중장갑 조끼"), EliteVest))
+	{
+		return false;
+	}
 	// 실제 서버 사격 경로에서 부위별 방어 등급·탄종 관통력·연구 배율·보스 예외를 확인한다.
 	FFireRig Rig;
-	if (!TestTrue(TEXT("기본 피해 20인 무기를 준비한다."), Rig.SetUp([](UObject* Outer)
+	if (!TestTrue(TEXT("기본 피해 20인 무기를 준비한다."), Rig.SetUp([Basic](UObject* Outer)
 	{
 		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
 		Weapon->ItemTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Gun")));
 		UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
-		Magazine->Caliber = TAG_DamageAmmo_Caliber;
-		Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
+		Magazine->Caliber = FGameplayTag::RequestGameplayTag(TEXT("Item.Caliber.Rifle"));
+		Magazine->StartingAmmoItemId = Basic->ItemId;
 		UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
 		Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
 		FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
@@ -3499,25 +3513,14 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	auto MakeAmmo = [](FGameplayTag Id, float Multiplier, int32 Penetration)
-	{
-		UPDItemDefinition* Ammo = NewObject<UPDItemDefinition>();
-		Ammo->ItemId = Id;
-		Ammo->MaxStackSize = 60;
-		Ammo->Weight = 0.01f;
-		Ammo->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammo);
-		UPDItemAmmoTrait* Trait = NewObject<UPDItemAmmoTrait>(Ammo);
-		Trait->Caliber = TAG_DamageAmmo_Caliber;
-		Trait->DamageMultiplier = Multiplier;
-		Trait->Penetration = Penetration;
-		Ammo->Traits.Add(Trait);
-		return Ammo;
-	};
 	UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
 	FString Error;
-	TestTrue(TEXT("관통력 0인 기본탄과 관통력 1인 고급탄을 등록한다."), Catalog->Initialize(
-		{ const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition()),
-			MakeAmmo(TAG_DamageAmmo_Basic, 1.0f, 0), MakeAmmo(TAG_DamageAmmo_Advanced, 2.0f, 1) }, Error));
+	if (!Catalog->Initialize({ const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition()), Basic, Advanced, ArmorPiercing, EliteVest }, Error))
+	{
+		AddError(Error);
+		Rig.TearDown();
+		return false;
+	}
 	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
 	UPDGA_FireAction* Fire = Rig.FindFireAction();
 	if (!TestNotNull(TEXT("사수 인벤토리를 찾는다."), Inventory) || !TestNotNull(TEXT("서버 사격을 찾는다."), Fire))
@@ -3551,19 +3554,19 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("몸통은 조끼 2단계로 4분의 1이다(20/4)."), FireAtArmored(TEXT("spine_03")), 5.0f);
 	TestEqual(TEXT("팔·다리처럼 머리 목록에 없는 뼈도 조끼 등급이다."), FireAtArmored(TEXT("upperarm_l")), 5.0f);
 
-	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_DamageAmmo_Advanced, 12));
-	TestTrue(TEXT("고급탄으로 재장전한다."), Rig.Magazine->TryStartReloadWithAmmo(TAG_DamageAmmo_Advanced));
+	Inventory->ServerCreateItem(Advanced->ItemId, 12);
+	TestTrue(TEXT("고급탄으로 재장전한다."), Rig.Magazine->TryStartReloadWithAmmo(Advanced->ItemId));
 	TestEqual(TEXT("고급탄 관통력은 1이다."), Rig.Magazine->GetLoadedAmmoPenetration(), 1);
-	TestEqual(TEXT("관통력 1은 헬멧 1단계를 통과한다(20×2×2.5)."), FireAtArmored(TEXT("head")), 100.0f);
-	TestEqual(TEXT("관통력 1은 조끼 2단계를 한 단계만 줄인다(40/2)."), FireAtArmored(TEXT("spine_03")), 20.0f);
+	TestEqual(TEXT("고급탄은 1단계 헬멧을 통과한다."), FireAtArmored(TEXT("head")), 60.0f);
+	TestEqual(TEXT("고급탄은 2단계 조끼에 절반의 피해를 준다."), FireAtArmored(TEXT("spine_03")), 12.0f);
 
 	UAbilitySystemComponent* ShooterASC = Rig.Holder->GetAbilitySystemComponent();
 	ShooterASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetGunDamageBonusAttribute(), 0.5f);
-	TestEqual(TEXT("연구 총기 피해는 방어 계산 전 원피해에 곱한다(40×1.5/2)."), FireAtArmored(TEXT("spine_03")), 30.0f);
+	TestEqual(TEXT("연구 총기 피해는 방어 계산 전 원피해에 곱한다."), FireAtArmored(TEXT("spine_03")), 18.0f);
 	UPDItemDefinition* WeaponDefinition = const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition());
 	const FGameplayTag GunCategory = FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Gun"));
 	WeaponDefinition->ItemTags.RemoveTag(GunCategory);
-	TestEqual(TEXT("총 분류가 없는 무기는 총기 피해 연구를 받지 않는다(40/2)."), FireAtArmored(TEXT("spine_03")), 20.0f);
+	TestEqual(TEXT("총 분류가 없는 무기는 총기 피해 연구를 받지 않는다."), FireAtArmored(TEXT("spine_03")), 12.0f);
 	WeaponDefinition->ItemTags.AddTag(GunCategory);
 	ATPSCharacterBase* Bystander = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(-500, 0, 0));
 	if (TestNotNull(TEXT("사격이 아닌 피해 대상을 만든다."), Bystander))
@@ -3585,18 +3588,143 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
 		Batch.Shots[0].Traces[0].Hits[0].BoneName = TEXT("head_x");
 		Fire->ProcessShotBatch(Batch);
-		TestEqual(TEXT("목록에 없는 머리 바디는 머리 배율이 없다(20×2×1.5)."),
-			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 940.0f);
+		TestEqual(TEXT("목록에 없는 머리 바디는 머리 배율이 없다."),
+			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 964.0f);
 		// 보스도 목록을 채우면 머리 판정을 쓸 수 있다.
 		FArrayProperty* Bones = FindFProperty<FArrayProperty>(APDCharacterBase::StaticClass(), TEXT("HeadHitBones"));
 		*Bones->ContainerPtrToValuePtr<TArray<FName>>(Boss) = { FName(TEXT("head_x")) };
 		Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
 		Batch.Shots[0].Traces[0].Hits[0].BoneName = TEXT("head_x");
 		Fire->ProcessShotBatch(Batch);
-		TestEqual(TEXT("목록에 넣은 보스의 머리는 머리 배율을 받는다(20×2×1.5×2.5)."),
-			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 790.0f);
+		TestEqual(TEXT("목록에 넣은 보스의 머리는 머리 배율을 받는다."),
+			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 874.0f);
+	}
+
+	ShooterASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetGunDamageBonusAttribute(), 0.0f);
+	APDRangedEnemy* Enemy = Rig.World->SpawnActor<APDRangedEnemy>(FVector(0, 1200, 0), FRotator::ZeroRotator);
+	if (TestNotNull(TEXT("방어구를 교체할 적을 생성한다."), Enemy))
+	{
+		Enemy->InitializeComponents();
+		UPDAbilitySystemComponent* EnemyASC = Enemy->FindComponentByClass<UPDAbilitySystemComponent>();
+		Enemy->InitializeAbilitySystem(EnemyASC, Enemy);
+		UPDInventoryComponent* EnemyInventory = Enemy->GetInventoryComponent();
+		EnemyInventory->SetCatalogOverride(Catalog);
+		auto ShootEnemy = [&](FName Bone)
+		{
+			const FGameplayAttribute Health = UPDHealthAttributeSet::GetHealthAttribute();
+			EnemyASC->SetNumericAttributeBase(Health, 100.0f);
+			FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Enemy);
+			Batch.Shots[0].Traces[0].Hits[0].BoneName = Bone;
+			Fire->ProcessShotBatch(Batch);
+			return 100.0f - EnemyASC->GetNumericAttribute(Health);
+		};
+		TestEqual(TEXT("맨몸인 적에게 고급탄은 24 피해를 준다."), ShootEnemy(TEXT("spine_03")), 24.0f);
+		TestEqual(TEXT("적에게 중장갑 조끼를 지급한다."), EnemyInventory->ServerCreateItem(EliteVest->ItemId, 1), EPDItemContainerResult::Success);
+		TestEqual(TEXT("적이 조끼를 착용한다."), EnemyInventory->ServerRequestItemAction(
+			EPDInventoryCommandType::Equip, 0, UPDInventoryComponent::BodyArmorSlot).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("3단계 조끼를 입은 적에게 고급탄은 6 피해를 준다."), ShootEnemy(TEXT("spine_03")), 6.0f);
+		TestEqual(TEXT("고급탄이 방어구 없는 머리에 적중한다."), ShootEnemy(TEXT("head")), 60.0f);
+
+		Inventory->ServerCreateItem(ArmorPiercing->ItemId, 12);
+		TestTrue(TEXT("철갑탄으로 재장전한다."), Rig.Magazine->TryStartReloadWithAmmo(ArmorPiercing->ItemId));
+		TestEqual(TEXT("철갑탄 관통력은 3이다."), Rig.Magazine->GetLoadedAmmoPenetration(), 3);
+		TestEqual(TEXT("철갑탄은 적의 3단계 조끼에 기본 피해를 준다."), ShootEnemy(TEXT("spine_03")), 20.0f);
+		TestEqual(TEXT("철갑탄은 노출된 머리에 무기의 머리 배율을 적용한다."), ShootEnemy(TEXT("head")), 50.0f);
+		TestEqual(TEXT("철갑탄은 플레이어의 2단계 조끼에도 같은 몸통 피해를 준다."), FireAtArmored(TEXT("spine_03")), 20.0f);
 	}
 	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDArmorPiercingCalibersTest,
+	"PADO.Item.Weapon.AmmoDamage.ArmorPiercingCalibers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDArmorPiercingCalibersTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	struct FCaliberCase
+	{
+		const TCHAR* WeaponAsset;
+		const TCHAR* AmmoCaliber;
+		int32 Pellets;
+		float BodyDamagePerShot;
+	};
+	const FCaliberCase Cases[] = {
+		{TEXT("Pistol"), TEXT("Pistol"), 1, 20.f},
+		{TEXT("Shotgun"), TEXT("Shotgun"), 8, 96.f},
+		{TEXT("AssaultRifle"), TEXT("Rifle"), 1, 22.f},
+		{TEXT("SniperRifle"), TEXT("Sniper"), 1, 100.f}
+	};
+	auto LoadItem = [](const FString& AssetName, const TCHAR* Subfolder = TEXT(""))
+	{
+		const FString Path = FString::Printf(TEXT("/Game/PADO/Item/Definition/%s%s.%s"), Subfolder, *AssetName, *AssetName);
+		return LoadObject<UPDItemDefinition>(nullptr, *Path);
+	};
+	for (const FCaliberCase& Entry : Cases)
+	{
+		const FString WeaponName(Entry.WeaponAsset);
+		const FString AmmoPrefix = FString::Printf(TEXT("DA_Item_Ammo_%s_"), Entry.AmmoCaliber);
+		UPDItemDefinition* Weapon = LoadItem(TEXT("DA_Item_") + WeaponName);
+		UPDItemDefinition* Basic = LoadItem(AmmoPrefix + TEXT("Basic"), TEXT("Ammo/"));
+		UPDItemDefinition* AP = LoadItem(AmmoPrefix + TEXT("ArmorPiercing"), TEXT("Ammo/"));
+		if (!TestNotNull(WeaponName, Weapon) || !TestNotNull(AmmoPrefix + TEXT("Basic"), Basic)
+			|| !TestNotNull(AmmoPrefix + TEXT("ArmorPiercing"), AP)) continue;
+
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+		FString Error;
+		if (!Catalog->Initialize({Weapon, Basic, AP}, Error))
+		{
+			AddError(Error);
+			continue;
+		}
+		const UPDItemMagazineTrait* Magazine = Weapon->FindTrait<UPDItemMagazineTrait>();
+		if (!TestNotNull(WeaponName + TEXT(" magazine"), Magazine)) continue;
+		if (!TestTrue(WeaponName + TEXT(" accepts its AP round"), Catalog->IsAmmoFor(AP->ItemId, *Magazine))) continue;
+
+		FFireRig Rig;
+		ON_SCOPE_EXIT { Rig.TearDown(); };
+		const bool bEquipped = Rig.SetUp([Weapon](UObject* Outer)
+		{
+			// 시험용 손 메시에는 꺼내기·재장전 애니메이션이 없다. 사격, 탄창 및 탄약은 실제 무기 설정을 쓴다.
+			UPDItemDefinition* Copy = DuplicateObject<UPDItemDefinition>(Weapon, Outer);
+			Copy->Presentation.HolderSocketNameOverride = NAME_None;
+			const_cast<UPDItemMagazineTrait*>(Copy->FindTrait<UPDItemMagazineTrait>())->ReloadMontage = nullptr;
+			if (auto* Draw = const_cast<UPDItemDrawTrait*>(Copy->FindTrait<UPDItemDrawTrait>())) Draw->DrawMontage = nullptr;
+			return Copy;
+		});
+		if (!TestTrue(WeaponName + TEXT(" equips"), bEquipped)) continue;
+		UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
+		UPDGA_FireAction* Fire = Rig.FindFireAction();
+		if (!TestNotNull(WeaponName + TEXT(" inventory"), Inventory) || !TestNotNull(WeaponName + TEXT(" fire action"), Fire)) continue;
+		Inventory->SetCatalogOverride(Catalog);
+		TestEqual(WeaponName + TEXT(" supplies AP rounds"), Inventory->ServerCreateItem(AP->ItemId, 2), EPDItemContainerResult::Success);
+		if (!TestTrue(WeaponName + TEXT(" reloads AP from inventory"), Rig.Magazine->TryStartReloadWithAmmo(AP->ItemId))) continue;
+		const FPDItemInstance Saved = Rig.Weapon->GetItemInstance();
+		TestEqual(WeaponName + TEXT(" records the selected ammo kind"), Saved.LoadedAmmoItemId, AP->ItemId);
+		TestEqual(WeaponName + TEXT(" records both rounds"), Saved.LoadedAmmo, 2);
+		TestTrue(WeaponName + TEXT(" restores persisted magazine"), Rig.Magazine->InitializeMagazineWithAmmo(Saved.LoadedAmmo, Saved.LoadedAmmoItemId));
+		TestEqual(WeaponName + TEXT(" restored AP damage multiplier"), Rig.Magazine->GetLoadedAmmoDamageMultiplier(), 1.f);
+		TestEqual(WeaponName + TEXT(" restored AP penetration"), Rig.Magazine->GetLoadedAmmoPenetration(), 3);
+
+		ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300, 0, 0));
+		if (!TestNotNull(WeaponName + TEXT(" target"), Target)) continue;
+		UAbilitySystemComponent* ASC = Target->GetAbilitySystemComponent();
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), 300.f);
+		const FGameplayAttribute Health = UPDHealthAttributeSet::GetHealthAttribute();
+		for (const int32 Armor : {0, 3})
+		{
+			ASC->SetNumericAttributeBase(Health, 300.f);
+			ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), Armor);
+			FPDFireShotBatchStruct Batch = Rig.MakeBatch(Armor == 0 ? 1 : 2, 1, Target);
+			const FPDFireShotTraceStruct BodyHit = Batch.Shots[0].Traces[0];
+			Batch.Shots[0].Traces.Init(BodyHit, Entry.Pellets);
+			Fire->ProcessShotBatch(Batch);
+			TestEqual(FString::Printf(TEXT("%s AP body damage against grade %d"), *WeaponName, Armor),
+				300.f - ASC->GetNumericAttribute(Health), Entry.BodyDamagePerShot);
+		}
+		TestEqual(WeaponName + TEXT(" spends one round per trigger pull"), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+	}
 	return true;
 }
 

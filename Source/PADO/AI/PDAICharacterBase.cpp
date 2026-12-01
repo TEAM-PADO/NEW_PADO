@@ -5,6 +5,8 @@
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Core/Raid/PDRaidGameState.h"
+#include "GameFramework/PlayerState.h"
 
 APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -29,6 +31,68 @@ void APDAICharacterBase::BeginPlay()
 {
 	Super::BeginPlay();
 	InitializeOwnedAbilitySystem();
+	if (HasAuthority() && HealthAttributes)
+	{
+		CreditDamagedHandle = HealthAttributes->OnDamaged.AddUObject(this, &ThisClass::HandleCreditDamage);
+	}
+	if (HasAuthority() && MinimumStartingPlayers > 0)
+	{
+		if (APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			FGuid RaidId;
+			int32 StartingPlayers = 0;
+			if (Raid->TryGetRaidStartInfo(RaidId, StartingPlayers))
+			{
+				ResolveRaidPlacement(RaidId, StartingPlayers);
+			}
+			else
+			{
+				Raid->OnRaidStarted().AddUObject(this, &ThisClass::ResolveRaidPlacement);
+			}
+		}
+		else
+		{
+			// Standalone AI preview worlds have no raid start event.
+			bRaidPlacementResolved = true;
+			SpawnDefaultController();
+		}
+	}
+}
+
+void APDAICharacterBase::SpawnDefaultController()
+{
+	// APawn normally possesses placed enemies during PostInitializeComponents, before the raid gates.
+	if (MinimumStartingPlayers <= 0 || bRaidPlacementResolved)
+	{
+		Super::SpawnDefaultController();
+	}
+}
+
+void APDAICharacterBase::ResolveRaidPlacement(const FGuid& RaidId, int32 StartingPlayers)
+{
+	if (StartingPlayers < MinimumStartingPlayers)
+	{
+		Destroy();
+		return;
+	}
+	bRaidPlacementResolved = true;
+	SpawnDefaultController();
+}
+
+void APDAICharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HealthAttributes)
+	{
+		HealthAttributes->OnDamaged.Remove(CreditDamagedHandle);
+	}
+	if (MinimumStartingPlayers > 0 && HasAuthority())
+	{
+		if (APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			Raid->OnRaidStarted().RemoveAll(this);
+		}
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void APDAICharacterBase::PossessedBy(AController* NewController)
@@ -40,4 +104,36 @@ void APDAICharacterBase::PossessedBy(AController* NewController)
 void APDAICharacterBase::InitializeOwnedAbilitySystem()
 {
 	InitializeAbilitySystem(OwnedAbilitySystem, this);
+}
+
+APlayerState* APDAICharacterBase::ResolveInstigatingPlayer(AActor* DamageInstigator, AActor* DamageCauser)
+{
+	if (APlayerState* Player = Cast<APlayerState>(DamageInstigator)) return Player;
+	const APawn* Pawn = Cast<APawn>(DamageInstigator);
+	if (!Pawn) Pawn = Cast<APawn>(DamageCauser ? DamageCauser->GetOwner() : nullptr);
+	return Pawn ? Pawn->GetPlayerState() : nullptr;
+}
+
+void APDAICharacterBase::HandleCreditDamage(const FPDDamageEvent& Event)
+{
+	RecordPlayerDamage(Event.Instigator, Event.EffectCauser,
+		FMath::Min(Event.Damage, FMath::Max(0.0f, Event.OldHealth - Event.NewHealth)));
+}
+
+void APDAICharacterBase::RecordPlayerDamage(AActor* DamageInstigator, AActor* DamageCauser, const float AppliedDamage)
+{
+	if (!HasAuthority() || AppliedDamage <= 0.0f) return;
+	APlayerState* Player = ResolveInstigatingPlayer(DamageInstigator, DamageCauser);
+	if (!IsValid(Player)) return;
+	PlayerDamage.FindOrAdd(Player) += AppliedDamage;
+	LastPlayerAttacker = Player;
+}
+
+void APDAICharacterBase::GetPlayerDamageContributors(TArray<APlayerState*>& OutPlayers) const
+{
+	OutPlayers.Reset();
+	for (const TPair<TWeakObjectPtr<APlayerState>, float>& Entry : PlayerDamage)
+	{
+		if (IsValid(Entry.Key.Get()) && Entry.Value > 0.0f) OutPlayers.Add(Entry.Key.Get());
+	}
 }

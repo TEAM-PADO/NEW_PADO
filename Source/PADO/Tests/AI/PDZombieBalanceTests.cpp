@@ -84,7 +84,7 @@ bool FPDZombieBalanceTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(TEXT("일반 BP는 DA_ZombieStats_Normal"), Normal->GetName(), FString(TEXT("DA_ZombieStats_Normal")));
 		TestEqual(TEXT("방해 BP는 DA_ZombieStats_Disruptor"), Disruptor->GetName(), FString(TEXT("DA_ZombieStats_Disruptor")));
-		TestTrue(TEXT("일반 좀비 값"), Normal->MaxHealth == 200.0f && Normal->ChaseSpeed == 550.0f && Normal->AttackDamage == 15.0f &&
+		TestTrue(TEXT("일반 좀비 값"), Normal->MaxHealth == 120.0f && Normal->ChaseSpeed == 550.0f && Normal->AttackDamage == 15.0f &&
 			Normal->AttackMoveSpeedScale == 1.0f && Normal->FootstepRehearSeconds == 3.0f);
 		TestTrue(TEXT("방해 좀비 값"), Disruptor->MaxHealth == 80.0f && Disruptor->ChaseSpeed == 600.0f && Disruptor->AttackDamage == 10.0f &&
 			FMath::IsNearlyEqual(Disruptor->WindupSeconds, 0.6f));

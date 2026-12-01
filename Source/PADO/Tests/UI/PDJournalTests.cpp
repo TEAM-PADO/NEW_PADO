@@ -1,10 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
-#include "UI/Journal/PDJournalWidget.h"
-#include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
 #include "CommonTextBlock.h"
-#include "Components/Image.h"
-#include "Components/PanelWidget.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -15,24 +11,18 @@
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "Misc/ScopeExit.h"
-#include "UObject/UnrealType.h"
 #include "Misc/AutomationTest.h"
 #include "UI/Journal/PDJournalViewModel.h"
 #include "NPC/Service/Struct/PDServiceRuntimeState.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "Engine/DataTable.h"
 #include "UI/Journal/PDQuestPresentation.h"
-#include "UI/NPC/Service/PDServiceViewModel.h"
-#include "Engine/Texture2D.h"
 #include "Character/PDPlayerController.h"
 #include "Character/PDPlayerState.h"
-#include "NPC/Service/PDServiceComponent.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/Journal/PDQuestFeedbackWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
-
-namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDJournalProjectionTest,"PADO.UI.Journal.SavedRecordProjection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FPDJournalProjectionTest::RunTest(const FString&)
@@ -89,11 +79,10 @@ bool FPDJournalFeedbackGuardTest::RunTest(const FString&)
 	TestTrue(TEXT("Travel does not replay a previous acceptance shortcut"),Model->GetShortcutQuest().IsNone());
 	Model->OnFeedback.Clear();Model->RemoveFromRoot();return true;
 }
-struct FJournalAppearanceAccess : UPDJournalWidget { using UPDJournalWidget::NativeTick; };
 struct FJournalNPCInputAccess : UPDNPCTradeWidget { using UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown; };
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDJournalAppearanceTest, "PADO.UI.Journal.AuthoredAppearance",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDQuestNoticeAppearanceTest, "PADO.UI.Journal.QuestNoticeAppearance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FPDJournalAppearanceTest::RunTest(const FString&)
+bool FPDQuestNoticeAppearanceTest::RunTest(const FString&)
 {
 	ICommonInputModule::GetSettings().LoadData();
 	auto* Instance = NewObject<UGameInstance>(GEngine);
@@ -113,7 +102,7 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	Viewport->SetViewportOverlayWidget(nullptr, SNew(SOverlay));
 	FString Error;
 	auto* Player = Instance->CreateLocalPlayer(0, Error, false);
-	if (!TestNotNull(TEXT("Journal has a real local player"), Player)) return false;
+	if (!TestNotNull(TEXT("Quest notices have a real local player"), Player)) return false;
 	World->InitializeActorsForPlay(FURL());
 	auto* Controller = World->SpawnActor<APDPlayerController>();
 	Controller->Player=Player;Player->PlayerController=Controller;Controller->SetAsLocalPlayerController();
@@ -209,59 +198,6 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 		Reopened->PaintToast(TEXT("AcceptedToast"),MAX_flt,4.f);
 		Feedback->PaintToast(TEXT("AcceptedToast"),MAX_flt,4.f);
 	}
-	UClass* Class = UPDJournalWidget::GetPresentationClass();
-	if (!TestNotNull(TEXT("Existing journal WBP is the presentation class"), Class)) return false;
-	auto* Journal = CreateWidget<UPDJournalWidget>(Controller, Class);
-	Journal->AddToRoot();
-	ON_SCOPE_EXIT { Journal->RemoveFromRoot(); };
-	const auto Slate = Journal->TakeWidget();
-	auto* Title = Cast<UCommonTextBlock>(Journal->GetWidgetFromName(TEXT("CompletionTitle")));
-	auto* Pages = Journal->GetWidgetFromName(TEXT("JournalPages"));
-	if (!TestNotNull(TEXT("Completion title"), Title)
-		|| !TestNotNull(TEXT("Authored pages"), Pages)) return false;
-	FPDJournalEntry Entry;
-	Entry.Title = FText::FromString(TEXT("의뢰 완료"));
-	Journal->PresentCompletion(Entry, nullptr);
-	TestEqual(TEXT("Completion still receives actual entry data"), Title->GetText().ToString(), Entry.Title.ToString());
-	const auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
-	FPDServiceRuntimeState Completed;Completed.Revision=1;Completed.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
-	auto* Service=Controller->FindComponentByClass<UPDServiceComponent>();
-	*FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(),TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service)=Completed;
-	Service->OnRuntimeChanged.Broadcast();
-	Journal->SetReturnContext(NAME_None,{});
-	if(auto* Filter=Cast<UPDButtonBase>(Journal->GetWidgetFromName(TEXT("JournalCompleted")))) Filter->OnClicked().Broadcast();
-	(Journal->* &FJournalAppearanceAccess::NativeTick)(FGeometry(),1.f);
-	if(const auto* Grid=Cast<UPanelWidget>(Journal->GetWidgetFromName(TEXT("JournalOverviewGrid"))))
-	{
-		TestEqual(TEXT("Completed records still create three cards"),Grid->GetChildrenCount(),3);
-		for(int32 Index=0;Index<Grid->GetChildrenCount();++Index)
-		{
-			const auto* Card=Cast<UUserWidget>(Grid->GetChildAt(Index));
-			if (TestNotNull(TEXT("A completed record has its authored card"), Card))
-				TestNull(TEXT("The record card has no retired artwork region"), Card->GetWidgetFromName(TEXT("RecordImageSize")));
-		}
-		PDInventoryControlsTests::Capture(Slate,TEXT("Journal-Cards-NoArtwork.png"),FVector2D(1920,1080));
-	}
-	for(const auto& Record:UPDJournalViewModel::BuildCompleted(Completed,Quests,nullptr))
-	{
-		Journal->OpenRecord(Record.Id);
-		TestNull(TEXT("The journal story has no retired artwork region"), Journal->GetWidgetFromName(TEXT("JournalStoryImageSize")));
-		PDInventoryControlsTests::Capture(Slate,*FString::Printf(TEXT("Journal-%s.png"),*Record.Id.ToString()),FVector2D(1920,1080));
-	}
-	Journal->ActivateWidget();
-
-	auto* Duration = FindFProperty<FFloatProperty>(Class, TEXT("EntranceSeconds"));
-	auto* Offset = FindFProperty<FStructProperty>(Class, TEXT("EntranceOffset"));
-	if (!TestNotNull(TEXT("Editable entrance duration"), Duration)
-		|| !TestNotNull(TEXT("Editable entrance offset"), Offset)) return false;
-	const float AuthoredOpacity = Pages->GetRenderOpacity();
-	const FVector2D AuthoredTranslation = Pages->GetRenderTransform().Translation;
-	const FVector2D EditedOffset(3, 20);
-	Duration->SetPropertyValue_InContainer(Journal, .4f);
-	*Offset->ContainerPtrToValuePtr<FVector2D>(Journal) = EditedOffset;
-	(Journal->* &FJournalAppearanceAccess::NativeTick)(FGeometry(), .2f);
-	TestTrue(TEXT("Edited timing controls the entrance fade"), FMath::IsNearlyEqual(Pages->GetRenderOpacity(), AuthoredOpacity * .5f));
-	TestTrue(TEXT("Edited offset retains the authored position"), Pages->GetRenderTransform().Translation.Equals(AuthoredTranslation + EditedOffset * .25, .001));
 	return true;
 }
 #endif

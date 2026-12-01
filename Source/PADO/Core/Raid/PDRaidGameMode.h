@@ -13,6 +13,7 @@ class APawn;
 class APDRaidExtractionPoint;
 class APDBossCharacterBase;
 class UPDHealthComponent;
+class UPDInventoryComponent;
 class UPDLootPlacementComponent;
 struct FPDPersonalItemSnapshot;
 
@@ -42,6 +43,8 @@ public:
 	void NotifyRegionAssetsPrepared(class APDPlayerController* Controller, FGuid PreparationId, bool bSuccess, const FString& Error);
 	/** 이번 출격 기록과 결과를 같은 식별자로 연결합니다. */
 	FGuid GetRaidId() const { return RaidId; }
+	/** 시체로 옮기기 직전 물품을 개인 결과 표시용으로 기록합니다. */
+	void RememberInventoryBeforeCorpseLoot(const UPDInventoryComponent& Inventory);
 	/** 개발용 귀환도 미탈출자를 실패 확정하여 영속 기록을 우회하지 않습니다. */
 	bool TryEndRaidWithFailure(FString& OutError);
 	/** 본인 나가기는 개인 결과를, 호스트 나가기는 전원 결과를 확정합니다. 저장 완료는 기다리지 않습니다. */
@@ -73,6 +76,22 @@ public:
 	/** 서버 탈출구가 연속 체류 완료를 전달하는 진입점입니다. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PADO|Raid|Extraction")
 	bool NotifyExtractionStayCompleted(APlayerState* PlayerState, FName ExtractionId);
+
+	/**
+	 * 레이드 종료 보스(bEndsRaidOnDeath) 처치 뒤 한 번 호출되는 컷신 훅입니다.
+	 * 기본 구현은 컷신 없이 바로 CompleteRaidBossClear를 호출합니다. 컷신을 넣을 때는 이 함수를 재정의해
+	 * 재생을 시작하고, 재생이 끝나면 CompleteRaidBossClear를 호출하십시오.
+	 */
+	UFUNCTION(BlueprintNativeEvent, BlueprintAuthorityOnly, Category = "PADO|Raid|Boss")
+	void BeginRaidBossClear(APDBossCharacterBase* Boss);
+
+	/** 보스 클리어를 확정합니다. 살아 있는 미확정 참가자 전원을 정상 탈출로 처리하고 기존 결과·귀환 흐름을 탑니다. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PADO|Raid|Boss")
+	bool CompleteRaidBossClear();
+
+	/** 보스 처치로 클리어 흐름(컷신 대기 포함)이 시작되었는지 확인합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid|Boss")
+	bool IsRaidBossClearStarted() const { return bRaidBossClearStarted; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -110,6 +129,7 @@ private:
 	friend class FPDRaidWipeRulesTest;
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidPersistenceGateTest;
+	friend class FPDRaidCorpseResultTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
 	friend class FPDRaidStartInfoTest;
@@ -153,8 +173,14 @@ private:
 	void InitializeRaidParticipants();
 	/** 사망·전멸을 먼저 반영한 뒤 탈출구가 보고한 체류 완료를 확정합니다. */
 	void EvaluateRaidParticipants();
-	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. */
-	void CompletePlayerExtraction(APlayerState* PlayerState);
+	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. 보스 클리어는 탈출구 대기 없이 활동 중인 참가자도 확정합니다. */
+	void CompletePlayerExtraction(APlayerState* PlayerState, bool bRaidBossClear = false);
+	/** 레이드 종료 보스의 사망을 받아 다음 Tick에 클리어 흐름을 시작합니다. 같은 Broadcast의 퀘스트 처치 기록이 먼저 끝나게 합니다. */
+	UFUNCTION()
+	void HandleRaidBossDied(APDBossCharacterBase* Boss);
+	void StartRaidBossClear();
+	/** 진행 중인 레이드에서만 보스 클리어를 시작·확정합니다. */
+	bool CanRunRaidBossClear() const;
 	/** 모든 참가자의 개인 결과가 정해졌으면 실패 손실을 반영하고 파티 귀환을 시작합니다. */
 	void FinalizeRaidIfResolved();
 	/** 실패자의 휴대 물품을 제거한 뒤 기존 체크포인트 저장을 요청합니다. */
@@ -162,6 +188,8 @@ private:
 	/** 확정된 스냅샷만 UI용 읽기 자료로 복사해 소유 클라이언트에 전달합니다. */
 	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
 		const FPDPersonalItemSnapshot& BeforeResolutionItems);
+	bool BuildRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
+		const FPDPersonalItemSnapshot& Before, const FPDPersonalItemSnapshot& Final, struct FPDRaidResultPresentation& Result) const;
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bPlayExtractionCinematic = false);
 	bool AreRaidResultsAcknowledged() const;
@@ -199,11 +227,17 @@ private:
 	TArray<TWeakObjectPtr<APDBossCharacterBase>> RaidBosses;
 	/** 결과 확정 뒤 귀환 실패가 매치를 재개해도 보스를 다시 시작하지 않습니다. */
 	bool bRaidBossesEnded = false;
+	/** 레이드 종료 보스 처치는 한 번만 클리어 흐름을 시작·확정합니다. */
+	bool bRaidBossClearStarted = false;
+	bool bRaidBossClearCompleted = false;
+	TWeakObjectPtr<APDBossCharacterBase> RaidClearBoss;
+	FTimerHandle RaidBossClearTimer;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
 	TSet<TWeakObjectPtr<APlayerState>> AcknowledgedRaidResults;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
+	TMap<TWeakObjectPtr<APlayerState>, FPDPersonalItemSnapshot> InventoryBeforeCorpseLoot;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> BoundExtractionPoints;
 	/** 서버 전체 종료가 시작되면 자동 정거장 귀환·탈출 판정을 중단합니다. */

@@ -404,6 +404,16 @@ void UPDGameUserSettings::RestoreEditorPresentation()
 }
 #endif
 
+void UPDGameUserSettings::MarkTutorialCompleted()
+{
+	bTutorialCompleted = true;
+	// 테스트용 임시 객체는 플레이어의 GameUserSettings.ini를 덮어쓰지 않는다.
+	if (IsActiveSettings())
+	{
+		SaveSettings();
+	}
+}
+
 bool UPDGameUserSettings::IsActiveSettings() const
 {
 	return Get() == this;

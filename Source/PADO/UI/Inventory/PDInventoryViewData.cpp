@@ -8,13 +8,6 @@
 #include "Item/Trait/PDItemRevealHighlightTrait.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
-FPDItemInstance FPDInventoryItemViewData::GetDisplayItem() const
-{
-	FPDItemInstance DisplayItem = SourceItem;
-	DisplayItem.Quantity = VisibleQuantity;
-	return DisplayItem;
-}
-
 int32 FPDInventoryGridViewData::GetDisplaySlotCount(const int32 Columns) const
 {
 	if (SlotCount > 0) return SlotCount;
@@ -25,14 +18,14 @@ int32 FPDInventoryGridViewData::GetDisplaySlotCount(const int32 Columns) const
 namespace PDInventoryViewData
 {
 	FPDInventoryGridViewData MakeRange(const FPDItemContainer& Container, const EPDInventoryLocation Location,
-		const int32 FirstSlot, const int32 Count, const TMap<int32, int32>* ReservedQuantities)
+		const int32 FirstSlot, const int32 Count)
 	{
 		return MakeEntries(Container.GetEntries(), Location, FirstSlot,
-			Count != INDEX_NONE ? Count : Container.GetSlotCapacity(), ReservedQuantities);
+			Count != INDEX_NONE ? Count : Container.GetSlotCapacity());
 	}
 
 	FPDInventoryGridViewData MakeEntries(const TArray<FPDItemContainerEntry>& Entries, const EPDInventoryLocation Location,
-		const int32 FirstSlot, const int32 Count, const TMap<int32, int32>* ReservedQuantities)
+		const int32 FirstSlot, const int32 Count)
 	{
 		FPDInventoryGridViewData Data;
 		Data.Location = Location;
@@ -43,23 +36,20 @@ namespace PDInventoryViewData
 			if (Entry.SlotIndex < FirstSlot || (Count > 0 && Entry.SlotIndex - FirstSlot >= Count)) continue;
 			const int32 DisplayIndex = Entry.SlotIndex - FirstSlot;
 			Data.LastOccupiedDisplayIndex = FMath::Max(Data.LastOccupiedDisplayIndex, DisplayIndex);
-			const int32 Reserved = ReservedQuantities ? FMath::Max(ReservedQuantities->FindRef(Entry.SlotIndex), 0) : 0;
-			if (Reserved > 0 && Reserved >= FMath::Max(Entry.Item.Quantity, 1)) continue;
 			FPDInventoryItemViewData& Row = Data.Items.AddDefaulted_GetRef();
 			Row.SourceItem = Entry.Item;
 			Row.Location = Location;
 			Row.SlotIndex = Entry.SlotIndex;
 			Row.DisplayIndex = DisplayIndex;
-			Row.VisibleQuantity = Entry.Item.Quantity - Reserved;
 		}
 		return Data;
 	}
 
 	FPDInventoryGridViewData MakeCarriedRange(const UPDInventoryComponent& Inventory, const int32 FirstSlot,
-		const int32 Count, const TMap<int32, int32>* ReservedQuantities)
+		const int32 Count)
 	{
 		FPDInventoryGridViewData Data = MakeRange(Inventory.GetContainer(), EPDInventoryLocation::Inventory,
-			FirstSlot, Count > 0 ? Count : INDEX_NONE, ReservedQuantities);
+			FirstSlot, Count > 0 ? Count : INDEX_NONE);
 		for (FPDInventoryItemViewData& Row : Data.Items)
 		{
 			Row.Quickslot = Inventory.FindQuickslotFor(Row.SourceItem.ItemId);
@@ -98,18 +88,6 @@ namespace PDInventoryViewData
 			Row.bHighlight = Definition && Definition->FindTrait<UPDItemRevealHighlightTrait>() != nullptr;
 		}
 		return Data;
-	}
-
-	int32 GetPageCount(const int32 Capacity, const int32 PageSize)
-	{
-		return FMath::Max(FMath::DivideAndRoundUp(Capacity, FMath::Max(PageSize, 1)), 1);
-	}
-
-	void GetPageRange(const int32 Capacity, const int32 PageSize, const int32 Page, int32& OutFirstSlot, int32& OutCount)
-	{
-		const int32 Size = FMath::Max(PageSize, 1);
-		OutFirstSlot = FMath::Clamp(Page, 0, GetPageCount(Capacity, Size) - 1) * Size;
-		OutCount = FMath::Clamp(Capacity - OutFirstSlot, 1, Size);
 	}
 
 	FName MakeStackId(const FPDItemInstance& Item, const int32 SlotIndex, const bool bStash)

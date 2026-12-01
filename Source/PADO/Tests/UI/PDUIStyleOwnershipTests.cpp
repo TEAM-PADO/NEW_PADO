@@ -38,7 +38,7 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UObject/UnrealType.h"
 
 namespace PDUIStyleTests
@@ -79,7 +79,6 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		TEXT("/Game/PADO/UI/Common/WBP_PDButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingsButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingRowFrame"),
-		TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu"),
@@ -303,7 +302,7 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 		TestEqual(TEXT("Held state reset restores the authored label tint"), Label->GetBrushColor(), ExpectedLabel->GetBrushColor());
 	}
 
-	auto* TradeHost = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	auto* TradeHost = CreateWidget<UPDNPCTradeWidget>(Context.Instance, UPDNPCTradeWidget::LoadStationScreenClass());
 	const UPDInventoryPresentation& Trade = PDInventoryUI::GetPresentation(TradeHost);
 	UClass* ItemClass = Trade.ItemClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("NPC inventory item WBP"), ItemClass)) return false;
@@ -340,7 +339,7 @@ bool FPDInventoryPresentationContextTest::RunTest(const FString&)
 	const auto* Main = Settings->MainPresentation.LoadSynchronous();
 	const auto* Trade = Settings->TradePresentation.LoadSynchronous();
 	if (!TestNotNull(TEXT("Main presentation"), Main) || !TestNotNull(TEXT("Trade presentation"), Trade)) return false;
-	auto* Host = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	auto* Host = CreateWidget<UPDNPCTradeWidget>(Context.Instance, UPDNPCTradeWidget::LoadStationScreenClass());
 	UClass* SharedClass = Main->GridClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("Shared grid"), SharedClass)) return false;
 	auto* MainGrid = CreateWidget<UPDInventorySlotGridWidget>(Context.Instance, SharedClass);
@@ -392,7 +391,7 @@ bool FPDInventorySharedVariantsTest::RunTest(const FString&)
 	TestTrue(TEXT("Both presentations share item structure"), Main->ItemClass == Trade->ItemClass);
 	TestTrue(TEXT("Both presentations share action-menu structure"), Main->ActionMenuClass == Trade->ActionMenuClass);
 	TestTrue(TEXT("Both presentations share tooltip structure"), Main->TooltipClass == Trade->TooltipClass);
-	auto* Host = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	auto* Host = CreateWidget<UPDNPCTradeWidget>(Context.Instance, UPDNPCTradeWidget::LoadStationScreenClass());
 	const TArray<UClass*> Classes = {Main->SectionClass.LoadSynchronous(), Main->GridClass.LoadSynchronous(), Main->CellClass.LoadSynchronous(),
 		Main->ItemClass.LoadSynchronous(), Main->ActionMenuClass.LoadSynchronous(), Main->TooltipClass.LoadSynchronous()};
 	int32 Compared = 0;

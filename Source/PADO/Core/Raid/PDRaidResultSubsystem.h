@@ -21,6 +21,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid|Result")
 	bool GetLatestResult(FPDRaidResultPresentation& OutResult) const;
+	void SetOutcomePreview(const FPDRaidResultPresentation& Result);
+	void GetOutcomeResult(const FGuid& RaidId, FPDRaidResultPresentation& OutResult) const;
 
 	/** 실제 새 레이드가 시작되면 지난 레이드 결과가 다음 결과 화면에 보이지 않게 정리합니다. */
 	void ClearForNewRaid(const FGuid& NewRaidId);
@@ -32,6 +34,8 @@ public:
 private:
 	UPROPERTY(Transient)
 	FPDRaidResultPresentation LatestResult;
+	UPROPERTY(Transient)
+	FPDRaidResultPresentation OutcomePreview;
 
 	bool bHasLatestResult = false;
 };

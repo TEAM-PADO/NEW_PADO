@@ -1,6 +1,7 @@
 #include "PDRangedPositionQuery.h"
 
 #include "PDRangedEnemyController.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "Components/CapsuleComponent.h"
@@ -11,8 +12,6 @@
 
 namespace
 {
-	/** 총알 판정 채널(프로젝트 설정의 Weapon). 사격 사선 검사와 같다. */
-	constexpr ECollisionChannel WeaponChannel = ECC_GameTraceChannel1;
 	/** 가는 길이 드러나는지 재는 간격. */
 	constexpr float ExposureStep = 150.0f;
 	/** 엄폐·노출을 재는 질의는 쓸 만한 후보를 이만큼 찾으면 더 보지 않는다(선 검사 수를 묶는다). */
@@ -56,12 +55,12 @@ namespace
 
 	bool Shootable(const UWorld& World, const FVector& Eye, const FVector& ThreatEye, const FCollisionQueryParams& Params, const AActor* Threat)
 	{
-		return Visible(World, Eye, ThreatEye, Params, Threat) && !IsBlocked(World, Eye, ThreatEye, WeaponChannel, Params, Threat);
+		return Visible(World, Eye, ThreatEye, Params, Threat) && !IsBlocked(World, Eye, ThreatEye, PDCollisionChannel::Weapon, Params, Threat);
 	}
 
 	bool Covered(const UWorld& World, const FVector& Eye, const FVector& ThreatEye, const FCollisionQueryParams& Params, const AActor* Threat)
 	{
-		return !Visible(World, Eye, ThreatEye, Params, Threat) && IsBlocked(World, Eye, ThreatEye, WeaponChannel, Params, Threat);
+		return !Visible(World, Eye, ThreatEye, Params, Threat) && IsBlocked(World, Eye, ThreatEye, PDCollisionChannel::Weapon, Params, Threat);
 	}
 
 	/** 눈 높이와 가슴 높이(눈의 0.6)가 둘 다 가려진다. */

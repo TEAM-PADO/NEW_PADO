@@ -1,17 +1,13 @@
 #include "UI/PDUISubsystem.h"
-#include "UI/Journal/PDJournalWidget.h"
 #include "UI/Journal/PDJournalViewModel.h"
 #include "UI/Journal/PDQuestFeedbackWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/PDPrimaryLayoutWidget.h"
-#include "UI/Station/PDStationHUDWidget.h"
-#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/PDServiceNPC.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "TimerManager.h"
 #include "Engine/LocalPlayer.h"
 #include "InputCoreTypes.h"
 #include "Framework/Application/SlateApplication.h"
@@ -21,7 +17,7 @@
 bool UPDUISubsystem::OpenJournal(FName FocusRecord)
 {
 	if (!IsInStation() || (ServiceScreen.IsValid() && ServiceScreen->IsActivated())) return false;
-	// Retain legacy shortcuts, routing an actual record to its NPC page.
+	// A quest notification opens the selected record on its issuing NPC's quest page.
 	if(FocusRecord.IsNone()) return false;
 	const auto* PC=GetLocalPlayer()->GetPlayerController(GetWorld());
 	const auto* Services=PC?PC->FindComponentByClass<UPDServiceComponent>():nullptr;
@@ -33,19 +29,6 @@ bool UPDUISubsystem::OpenJournal(FName FocusRecord)
 		if(It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName==Quest->NpcId && Commands->CanAccessService(**It))
 		{OpenStationQuest(Quest->NpcId,FocusRecord);return true;}
 	return false;
-}
-void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark)
-{
-	if (!IsInStation() || NpcId.IsNone()) return;
-	const TWeakObjectPtr<UWorld> Original(GetWorld());
-	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this,[this,Original,NpcId,Bookmark]
-	{
-		auto* Commands=ServiceCommands.Get();
-		if (!Original.IsValid() || Original.Get()!=GetWorld() || !IsInStation() || !Commands || Commands->IsStationServiceLocked()) return;
-		for (TActorIterator<APDServiceNPC> It(GetWorld());It;++It)
-			if (It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName==NpcId && Commands->CanAccessService(**It))
-			{StationReturnNPC=*It;StationReturnBookmark=Bookmark;bStationServiceReturnPending=true;Commands->RequestOpenStationService(NpcId);return;}
-	}));
 }
 bool UPDUISubsystem::DismissQuestNotice()
 {

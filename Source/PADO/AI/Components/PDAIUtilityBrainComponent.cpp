@@ -9,7 +9,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDAIUtilityBrain, Log, All);
 
 namespace
 {
-	double RandomIn(const FVector2D& Range)
+	double RandomUtilitySeconds(const FVector2D& Range)
 	{
 		const double Min = FMath::Max(0.0, FMath::Min(Range.X, Range.Y));
 		const double Max = FMath::Max(Min, FMath::Max(Range.X, Range.Y));
@@ -64,7 +64,7 @@ void UPDAIUtilityBrainComponent::Update(const float DeltaSeconds)
 	{
 		UPDAIUtilityOption* Finished = Active;
 		Switch(nullptr);
-		Finished->CooldownUntil = Time + RandomIn(Finished->CooldownSeconds);
+		Finished->CooldownUntil = Time + RandomUtilitySeconds(Finished->CooldownSeconds);
 		// 끝난 행동 다음은 같은 프레임에 고른다. 멈춰 선 프레임이 생기지 않게 한다.
 		Decide(false);
 		ScheduleNextDecision();
@@ -74,7 +74,7 @@ void UPDAIUtilityBrainComponent::Update(const float DeltaSeconds)
 
 void UPDAIUtilityBrainComponent::ScheduleNextDecision()
 {
-	NextDecisionTime = GetTime() + RandomIn(DecisionIntervalSeconds);
+	NextDecisionTime = GetTime() + RandomUtilitySeconds(DecisionIntervalSeconds);
 }
 
 void UPDAIUtilityBrainComponent::Decide(const bool bUrgent)
@@ -131,7 +131,7 @@ void UPDAIUtilityBrainComponent::Switch(UPDAIUtilityOption* Next)
 	}
 	Active = Next;
 	ActiveSince = GetTime();
-	CommitUntil = Next ? ActiveSince + RandomIn(Next->CommitSeconds) : -1.0;
+	CommitUntil = Next ? ActiveSince + RandomUtilitySeconds(Next->CommitSeconds) : -1.0;
 	if (Next)
 	{
 		UE_VLOG(GetOwner(), LogPDAIUtilityBrain, Log, TEXT("Begin %s (%s)"), *Next->GetDebugLabel(), *DescribeScores());

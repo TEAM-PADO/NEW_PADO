@@ -85,23 +85,16 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		Item.AvailableQuantity = 20;
 		Item.UnitPrice = 120;
 		State.Offers.Add(Item);
-		State.SellableStacks.Add(Item);
 	}
 	VM->SetSnapshot(State);
 	Screen->ShowTradeTab();
 	auto* OfferGrid = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid")));
-	auto* InventoryGrid = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("InventoryGrid")));
 	auto* ShopPanel = PDNPCDesigner::FindWidget(Screen, TEXT("TradeShopPanel"));
-	auto* OwnedPanel = PDNPCDesigner::FindWidget(Screen, TEXT("TradeInventoryPanel"));
 	auto* DetailsPanel = PDNPCDesigner::FindWidget(Screen, TEXT("TradeDetailsPanel"));
 	if (!TestNotNull(TEXT("Station offer grid"), OfferGrid)
-		|| !TestNotNull(TEXT("Station inventory fallback grid"), InventoryGrid)
 		|| !TestNotNull(TEXT("Station shop panel"), ShopPanel)
-		|| !TestNotNull(TEXT("Station owned-item panel"), OwnedPanel)
 		|| !TestNotNull(TEXT("Station item details"), DetailsPanel)) return false;
 	TestEqual(TEXT("Station offers use the authored grid"), OfferGrid->GetChildrenCount(), State.Offers.Num());
-	TestEqual(TEXT("Offscreen station fixture has a fallback tile per owned item"),
-		InventoryGrid->GetChildrenCount(), State.SellableStacks.Num());
 	const auto Capture = [this, &SlateWidget](const TCHAR* Name, FVector2D DrawSize = FVector2D(1600, 900))
 	{
 		if (!FApp::CanEverRender()) return;
@@ -122,22 +115,16 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Capture(TEXT("Buy.png"));
 	auto* Offer = Cast<UPDTradeItemButton>(OfferGrid->GetChildAt(1));
 	if (!TestNotNull(TEXT("Station shop has selectable offers"), Offer)) return false;
-	TestTrue(TEXT("Purchase shows the catalog and hides the owned panel"), ShopPanel->IsVisible() && !OwnedPanel->IsVisible());
+	TestTrue(TEXT("The trade tab opens the purchase catalog"), ShopPanel->IsVisible());
+	for (const FName WidgetName : {FName(TEXT("SellTab")), FName(TEXT("TradeInventoryPanel")), FName(TEXT("SaleSlotsHost"))})
+		TestNull(TEXT("NPC trade exposes no sale control or owned-item grid"), PDNPCDesigner::FindWidget(Screen, WidgetName));
 	Offer->OnClicked().Broadcast();
 	TestTrue(TEXT("Shop selection enters purchase mode"), VM->Mode == EPDTradeMode::Buy);
 	TestEqual(TEXT("Purchase selects the clicked offer"), VM->SelectedOfferId, State.Offers[1].EntryId);
 	TestTrue(TEXT("Selection exposes station item details"), DetailsPanel->IsVisible());
-	TestTrue(TEXT("Owned item can be selected for sale"), Screen->SellFromInventory(State.SellableStacks[0].EntryId, 2));
-	TestTrue(TEXT("Owned selection switches to sale"), VM->Mode == EPDTradeMode::Sell);
-	TestTrue(TEXT("Selling shows the owned panel and hides the catalog"), OwnedPanel->IsVisible() && !ShopPanel->IsVisible());
-	if (!TestEqual(TEXT("One owned item is selected for sale"), VM->SellLines.Num(), 1)) return false;
-	TestEqual(TEXT("Requested quantity is preserved"), VM->SellLines[0].Quantity, 2);
-	VM->SetMode(EPDTradeMode::Buy);
-	TestTrue(TEXT("Returning to buy shows the catalog"), ShopPanel->IsVisible() && !OwnedPanel->IsVisible());
 	TestFalse(TEXT("Selecting items never submits a transaction"), VM->bBusy);
 	Capture(TEXT("Station-Buy.png"));
 
-	const FPDTradeItem OriginalOffer = State.Offers[1];
 	++State.Revision;
 	State.Offers[1].UnitsPerPurchase = 30;
 	State.Offers[1].UnitPrice = 600;
@@ -157,55 +144,6 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		QuantityLabel->GetText().EqualTo(UPDTradeViewModel::DescribeQuantity(&State.Offers[1], 2)));
 	Capture(TEXT("Station-AmmoBundles.png"));
 
-	State.Offers[1] = OriginalOffer;
-	State.SellableStacks[0].AvailableQuantity = 1;
-	++State.Revision;
-	VM->SetSnapshot(State);
-	TestTrue(TEXT("Singleton item can be selected for sale"), Screen->SellFromInventory(State.SellableStacks[0].EntryId, 1));
-	TestEqual(TEXT("Singleton sale hides quantity controls"), Plus->GetVisibility(), ESlateVisibility::Collapsed);
-	Capture(TEXT("Station-SingletonSale.png"));
-	State.SellableStacks[0].AvailableQuantity = 20;
-	++State.Revision;
-	VM->SetSnapshot(State);
-	VM->ResetDraft();
-	VM->SetMode(EPDTradeMode::Sell);
-	// Sale slots start at three rows and grow by a row once the last row fills (there is always a free slot).
-	Screen->ShowTradeTab();
-	const int32 Columns = Screen->GetSaleColumns();
-	const int32 StartSlots = Screen->GetSaleSlotCount();
-	TestEqual(TEXT("Sale slots start at three rows"), StartSlots, 3 * Columns);
-	const int32 FillCount = FMath::Min(StartSlots, State.SellableStacks.Num());
-	for (int32 Index = 0; Index < FillCount; ++Index) Screen->RegisterSale(State.SellableStacks[Index].EntryId, 1);
-	Screen->ShowTradeTab();
-	if (FillCount == StartSlots)
-	{
-		TestEqual(TEXT("A full last row adds one more row"), Screen->GetSaleSlotCount(), StartSlots + Columns);
-		Capture(TEXT("Sale-Grow.png"));
-	}
-	VM->ResetDraft();
-	for (int32 Index = 0; Index < 3; ++Index) Screen->RegisterSale(State.SellableStacks[Index].EntryId, Index + 1);
-	Screen->ShowTradeTab();
-	// Layout can refit the number of columns after the first paint; compare to the current width.
-	TestEqual(TEXT("Sale slots shrink back to three rows"), Screen->GetSaleSlotCount(), 3 * Screen->GetSaleColumns());
-	TestEqual(TEXT("UI registers three distinct owned stacks"), VM->SellLines.Num(), 3);
-	Capture(TEXT("Sell.png"));
-	const auto CheckSellLayout = [this, Screen, OwnedPanel]
-	{
-		const UWidget* DetailBounds = PDNPCDesigner::FindWidget(Screen, TEXT("StationDetailBounds"));
-		TestTrue(TEXT("Sale inventory and detail share the authored columns"),
-			DetailBounds && OwnedPanel->GetParent() == DetailBounds->GetParent());
-		TestNull(TEXT("Sale removal row removed"), PDNPCDesigner::FindWidget(Screen, TEXT("SaleRemoveRow")));
-		if (!FApp::CanEverRender() || !DetailBounds) return;
-		const auto& Left = OwnedPanel->GetCachedGeometry();
-		const auto& Right = DetailBounds->GetCachedGeometry();
-		TestTrue(TEXT("Visible sale columns retain usable width"), Left.GetLocalSize().X > 0 && Right.GetLocalSize().X > 0);
-		TestTrue(TEXT("Visible sale columns do not overlap"),
-			Left.LocalToAbsolute(Left.GetLocalSize()).X <= Right.GetAbsolutePosition().X + 1.f);
-	};
-	CheckSellLayout();
-	Capture(TEXT("Sell-720p.png"), FVector2D(1280, 720));
-	CheckSellLayout();
-
 	// 분류된 상점: 무기·탄약·장비·소모품 탭으로 나뉘고 고른 탭의 품목만 보인다. 분류 없는 상점(위)은 탭 없이 모두 보인다.
 	const auto CountTiles = [&Screen]()
 	{
@@ -219,7 +157,6 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	FPDTradeSnapshot Classified = State;
 	Classified.ShopId = TEXT("ClassifiedShop");
 	Classified.Offers.Reset();
-	Classified.SellableStacks.Reset();
 	for (const EPDShopTab Tab : {EPDShopTab::Weapon, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Consumable})
 	{
 		FPDTradeItem Item = State.Offers[0];
@@ -227,7 +164,6 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		Item.ShopTab = Tab;
 		Classified.Offers.Add(Item);
 	}
-	VM->SetMode(EPDTradeMode::Buy);
 	VM->SetSnapshot(Classified);
 	Screen->ShowTradeTab();
 	TestTrue(TEXT("Classified offers show shop tabs"), Screen->HasShopTabs());
@@ -272,10 +208,6 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->ShowShopTab(EPDShopTab::Weapon);
 
 	VM->ClearShop();
-	VM->SetMode(EPDTradeMode::Sell);
-	Screen->ShowTradeTab();
-	Capture(TEXT("Sell-Empty.png"));
-	CheckSellLayout();
 	Screen->ShowQuestTab();
 	const auto* ServiceSwitcher = Cast<UWidgetSwitcher>(PDNPCDesigner::FindWidget(Screen, TEXT("ServiceSwitcher")));
 	const UWidget* PendingPage = PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage"));

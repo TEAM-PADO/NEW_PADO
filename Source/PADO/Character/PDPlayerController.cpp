@@ -885,6 +885,14 @@ void APDPlayerController::ShowRaidResult(bool bExtracted, bool bPartyResolved)
 	}
 }
 
+void APDPlayerController::ClientHoldRaidSpectatorView_Implementation()
+{
+	if (UPDUISubsystem* UI = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr)
+	{
+		UI->HoldRaidSpectatorView();
+	}
+}
+
 void APDPlayerController::ClientReceiveRaidResultPresentation_Implementation(const FPDRaidResultPresentation& Result)
 {
 	if (UGameInstance* Instance = GetGameInstance())
@@ -892,6 +900,17 @@ void APDPlayerController::ClientReceiveRaidResultPresentation_Implementation(con
 		if (UPDRaidResultSubsystem* Results = Instance->GetSubsystem<UPDRaidResultSubsystem>())
 		{
 			Results->PublishConfirmedResult(Result);
+		}
+	}
+}
+
+void APDPlayerController::ClientReceiveRaidOutcomePreview_Implementation(const FPDRaidResultPresentation& Result)
+{
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDRaidResultSubsystem* Results = Instance->GetSubsystem<UPDRaidResultSubsystem>())
+		{
+			Results->SetOutcomePreview(Result);
 		}
 	}
 }
@@ -1312,7 +1331,8 @@ void APDPlayerController::HandleAttackStarted()
 	if (IsRaidSpectating())
 	{
 		/** 기본 좌클릭은 관전 중 다음 동료 선택으로만 사용합니다. 엔진 RPC는 서버 CanSpectate 검사를 거칩니다. */
-		ServerViewNextPlayer();
+		const UPDUISubsystem* UI = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+		if (!UI || UI->CanSwitchRaidSpectatorTarget()) ServerViewNextPlayer();
 		return;
 	}
 
@@ -1381,7 +1401,8 @@ void APDPlayerController::HandleAimToggle()
 	if (IsRaidSpectating())
 	{
 		/** 기본 우클릭 탭은 관전 중 이전 동료 선택으로만 사용합니다. */
-		ServerViewPrevPlayer();
+		const UPDUISubsystem* UI = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+		if (!UI || UI->CanSwitchRaidSpectatorTarget()) ServerViewPrevPlayer();
 		return;
 	}
 

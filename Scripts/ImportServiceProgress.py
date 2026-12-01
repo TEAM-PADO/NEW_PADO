@@ -60,6 +60,12 @@ def main(source='runtime', dry_run=False):
             cls = unreal.load_class(None, row['ActorClass']) if row['ActorClass'] else None
             if not cls or not isinstance(unreal.get_default_object(cls), unreal.PDAICharacterBase):
                 raise ValueError('Kill target needs a real AI class: ' + name)
+            # ActorPath narrows a shared class to one placed enemy that reports this row as its QuestTargetId.
+            row['bPlacedActorOnly'] = bool(raw.get('ActorPath'))
+            if row['bPlacedActorOnly']:
+                actor = unreal.load_object(None, raw['ActorPath'])
+                if not actor or not unreal.MathLibrary.class_is_child_of(actor.get_class(), cls) or str(actor.get_editor_property('QuestTargetId')) != name:
+                    raise ValueError('Placed kill target QuestTargetId/class mismatch: ' + name)
         elif row['Type'] == 'Visit':
             actor = unreal.load_object(None, raw['ActorPath']) if raw.get('ActorPath') else None
             if not actor:
@@ -118,7 +124,8 @@ def main(source='runtime', dry_run=False):
                 if row[content]:
                     strings[key + suffix] = row[content]
             elif field not in row:
-                row[field] = old.get(field, '')
+                # An empty FName key exports as "None"; keep it empty instead of treating it as a string key.
+                row[field] = '' if old.get(field) in (None, 'None') else old[field]
             if row.get(field) and row[field] not in strings:
                 raise ValueError('%s: missing text key %s' % (row['Name'], row[field]))
         row.setdefault('Artwork', old.get('Artwork', ''))

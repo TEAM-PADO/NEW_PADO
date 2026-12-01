@@ -127,8 +127,8 @@ void UPDRaiderStatsComponent::ApplyCombatStats(UAbilitySystemComponent& ASC) con
 {
 	ASC.SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(),
 		UPDMovementAttributeSet::DefaultMoveSpeed * Stats->MoveSpeedMultiplier);
-	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), Stats->HeadArmorGrade);
-	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), Stats->BodyArmorGrade);
+	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), bArmorFromEquipmentOnly ? 0 : Stats->HeadArmorGrade);
+	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), bArmorFromEquipmentOnly ? 0 : Stats->BodyArmorGrade);
 	if (const UPDRaiderRifleStatsData* Rifle = Cast<UPDRaiderRifleStatsData>(Stats))
 	{
 		ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetGunDamageBonusAttribute(),

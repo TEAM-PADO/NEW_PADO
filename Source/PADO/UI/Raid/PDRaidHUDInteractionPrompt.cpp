@@ -293,8 +293,9 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 		}
 		return true;
 	};
-	// E로 선택된 대상이 우선이다. 발견 범위는 전리품 안내에만 사용한다.
+	// E로 선택된 대상이 우선이고, 설치 지점의 발견 범위는 표시 전용이다.
 	bool bShow;
+	AActor* PreviewCharge = nullptr;
 	if (bReady && Gate)
 	{
 		bShow = ProjectAnchor(Target, Gate->GetConsolePromptLocation());
@@ -306,6 +307,24 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 		bShow = ProjectAnchor(Target, ChargePoint->GetActorLocation() + FVector(0, 0, 42));
 		Name = ChargePoint->GetEntranceName();
 		Action = NSLOCTEXT("PADO.CaveCharge", "Install", "TNT 설치");
+	}
+	else if (!bReady && View.Raid && APDCaveChargePoint::HasPendingQuest(Character->GetPlayerState())
+		&& Interaction->FindInteractionPreviewTarget(CaveChargePreviewDistance,
+			[&](AActor* Candidate, UPrimitiveComponent*)
+			{
+				const auto* Point = Cast<APDCaveChargePoint>(Candidate);
+				return Point && !Point->IsInstalled() && !Point->GetTargetId().IsNone()
+					&& ProjectAnchor(Candidate, Candidate->GetActorLocation() + FVector(0, 0, 42));
+			}, PreviewCharge))
+	{
+		Target = PreviewCharge;
+		bShow = true;
+		if (Interaction->GetDistanceToTarget(Target) <= Interaction->GetInteractionReach()
+			&& !APDCaveChargePoint::HasChargeItem(Character->GetPlayerState()))
+		{
+			Name = CastChecked<APDCaveChargePoint>(Target)->GetEntranceName();
+			Action = NSLOCTEXT("PADO.CaveCharge", "ItemRequired", "TNT 필요 · 개인 보관함 확인");
+		}
 	}
 	else
 	{
@@ -319,10 +338,13 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 	}
 	LootPromptTarget = Target;
 	LootPromptAnchorOffset = VisibleAnchor - Target->GetActorLocation();
-	if (!LootPrompt->IsVisible() || !LootPromptName.EqualTo(Name) || !LootPromptAction.EqualTo(Action) || LootPrompt->IsPromptVisible() != bReady)
+	const bool bShowDetails = bReady || !Action.IsEmpty();
+	LootPrompt->RefreshInteractionKey(bReady ? View.Player->GetLocalPlayer() : nullptr);
+	if (!LootPrompt->IsVisible() || !LootPromptName.EqualTo(Name) || !LootPromptAction.EqualTo(Action)
+		|| LootPrompt->IsPromptVisible() != bShowDetails)
 	{
 		LootPrompt->SetName(Name);
-		LootPrompt->SetPrompt(Action, bReady);
+		LootPrompt->SetPrompt(Action, bShowDetails);
 		LootPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
 		LootPrompt->ForceLayoutPrepass();
 		LootPromptName = MoveTemp(Name);
