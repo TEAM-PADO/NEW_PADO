@@ -289,13 +289,15 @@ bool APDRaidGameState::CancelExtraction(APlayerState* PlayerState, const FName E
 	return true;
 }
 
-bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
+bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState, const bool bAllowActive)
 {
 	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
 	{
 		return Entry.PlayerState == PlayerState;
 	});
-	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || Participant->State != EPDRaidParticipantState::Extracting)
+	const bool bCompletableState = Participant && (Participant->State == EPDRaidParticipantState::Extracting
+		|| (bAllowActive && Participant->State == EPDRaidParticipantState::Active));
+	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || !bCompletableState)
 	{
 		return false;
 	}

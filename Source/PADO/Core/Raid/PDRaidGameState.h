@@ -89,6 +89,7 @@ private:
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
+	friend class FPDRaidBossClearTest;
 	friend class FPDRaidStartInfoTest;
 	friend class FPDRaidResultConfirmationTest;
 	friend class FPDAIKillCountTest;
@@ -127,8 +128,8 @@ private:
 	bool BeginExtraction(APlayerState* PlayerState, FName ExtractionId, float DurationSeconds, double EndServerTime);
 	/** 같은 탈출구에서 대기 중인 플레이어만 취소합니다. */
 	bool CancelExtraction(APlayerState* PlayerState, FName ExtractionId);
-	/** 대기 중인 플레이어의 정상 탈출을 한 번만 확정합니다. */
-	bool CompleteExtraction(APlayerState* PlayerState);
+	/** 대기 중인 플레이어의 정상 탈출을 한 번만 확정합니다. 보스 클리어는 활동 중인 참가자도 바로 탈출시킵니다. */
+	bool CompleteExtraction(APlayerState* PlayerState, bool bAllowActive = false);
 	/** 활동 중인 플레이어의 실패를 한 번만 확정합니다. */
 	bool FailParticipant(APlayerState* PlayerState);
 	/** 서버 변경 또는 클라이언트 OnRep에서 GMS와 로컬 Delegate를 발행합니다. */

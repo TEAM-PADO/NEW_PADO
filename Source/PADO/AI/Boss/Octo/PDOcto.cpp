@@ -27,6 +27,8 @@ APDOcto::APDOcto(const FObjectInitializer& ObjectInitializer)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	Attack = CreateDefaultSubobject<UPDOctoAttackComponent>(TEXT("Attack"));
 	Phase = CreateDefaultSubobject<UPDOctoPhaseComponent>(TEXT("Phase"));
+	// 카르카스 최종 보스: 처치하면 레이드를 클리어로 종료한다.
+	bEndsRaidOnDeath = true;
 }
 
 float APDOcto::GetSurfaceDistance2D(const AActor& Other) const

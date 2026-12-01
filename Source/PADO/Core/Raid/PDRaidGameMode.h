@@ -77,6 +77,22 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PADO|Raid|Extraction")
 	bool NotifyExtractionStayCompleted(APlayerState* PlayerState, FName ExtractionId);
 
+	/**
+	 * 레이드 종료 보스(bEndsRaidOnDeath) 처치 뒤 한 번 호출되는 컷신 훅입니다.
+	 * 기본 구현은 컷신 없이 바로 CompleteRaidBossClear를 호출합니다. 컷신을 넣을 때는 이 함수를 재정의해
+	 * 재생을 시작하고, 재생이 끝나면 CompleteRaidBossClear를 호출하십시오.
+	 */
+	UFUNCTION(BlueprintNativeEvent, BlueprintAuthorityOnly, Category = "PADO|Raid|Boss")
+	void BeginRaidBossClear(APDBossCharacterBase* Boss);
+
+	/** 보스 클리어를 확정합니다. 살아 있는 미확정 참가자 전원을 정상 탈출로 처리하고 기존 결과·귀환 흐름을 탑니다. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PADO|Raid|Boss")
+	bool CompleteRaidBossClear();
+
+	/** 보스 처치로 클리어 흐름(컷신 대기 포함)이 시작되었는지 확인합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid|Boss")
+	bool IsRaidBossClearStarted() const { return bRaidBossClearStarted; }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -157,8 +173,14 @@ private:
 	void InitializeRaidParticipants();
 	/** 사망·전멸을 먼저 반영한 뒤 탈출구가 보고한 체류 완료를 확정합니다. */
 	void EvaluateRaidParticipants();
-	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. */
-	void CompletePlayerExtraction(APlayerState* PlayerState);
+	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. 보스 클리어는 탈출구 대기 없이 활동 중인 참가자도 확정합니다. */
+	void CompletePlayerExtraction(APlayerState* PlayerState, bool bRaidBossClear = false);
+	/** 레이드 종료 보스의 사망을 받아 다음 Tick에 클리어 흐름을 시작합니다. 같은 Broadcast의 퀘스트 처치 기록이 먼저 끝나게 합니다. */
+	UFUNCTION()
+	void HandleRaidBossDied(APDBossCharacterBase* Boss);
+	void StartRaidBossClear();
+	/** 진행 중인 레이드에서만 보스 클리어를 시작·확정합니다. */
+	bool CanRunRaidBossClear() const;
 	/** 모든 참가자의 개인 결과가 정해졌으면 실패 손실을 반영하고 파티 귀환을 시작합니다. */
 	void FinalizeRaidIfResolved();
 	/** 실패자의 휴대 물품을 제거한 뒤 기존 체크포인트 저장을 요청합니다. */
@@ -205,6 +227,11 @@ private:
 	TArray<TWeakObjectPtr<APDBossCharacterBase>> RaidBosses;
 	/** 결과 확정 뒤 귀환 실패가 매치를 재개해도 보스를 다시 시작하지 않습니다. */
 	bool bRaidBossesEnded = false;
+	/** 레이드 종료 보스 처치는 한 번만 클리어 흐름을 시작·확정합니다. */
+	bool bRaidBossClearStarted = false;
+	bool bRaidBossClearCompleted = false;
+	TWeakObjectPtr<APDBossCharacterBase> RaidClearBoss;
+	FTimerHandle RaidBossClearTimer;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
 	TSet<TWeakObjectPtr<APlayerState>> AcknowledgedRaidResults;

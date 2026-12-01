@@ -51,6 +51,14 @@ void APDRaidGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	PendingExtractionCompletions.Reset();
 	UnbindExtractionPoints();
+	GetWorldTimerManager().ClearTimer(RaidBossClearTimer);
+	for (const TWeakObjectPtr<APDBossCharacterBase>& Boss : RaidBosses)
+	{
+		if (Boss.IsValid())
+		{
+			Boss->OnBossDied.RemoveDynamic(this, &ThisClass::HandleRaidBossDied);
+		}
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -383,6 +391,10 @@ void APDRaidGameMode::InitializeRaidBosses()
 			continue;
 		}
 		RaidBosses.Add(Boss);
+		if (Boss->EndsRaidOnDeath())
+		{
+			Boss->OnBossDied.AddUniqueDynamic(this, &ThisClass::HandleRaidBossDied);
+		}
 		const bool bInitialized = Boss->InitializeForRaid(StartingPlayerCount);
 		if (bInitialized)
 		{
@@ -712,14 +724,89 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 	FinalizeRaidIfResolved();
 }
 
-void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
+void APDRaidGameMode::HandleRaidBossDied(APDBossCharacterBase* Boss)
+{
+	if (!HasAuthority() || !IsValid(Boss) || !Boss->EndsRaidOnDeath() || bRaidBossClearStarted || !CanRunRaidBossClear())
+	{
+		return;
+	}
+	bRaidBossClearStarted = true;
+	RaidClearBoss = Boss;
+	UE_LOG(LogPDSession, Display, TEXT("Raid boss defeated, raid clear pending: Boss=%s"), *GetNameSafe(Boss));
+	/** 사망 Broadcast 직후 보스가 참가자별 퀘스트 처치를 기록하므로, 탈출 확정은 다음 Tick으로 미룹니다. */
+	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartRaidBossClear);
+}
+
+void APDRaidGameMode::StartRaidBossClear()
+{
+	if (!CanRunRaidBossClear())
+	{
+		return;
+	}
+	BeginRaidBossClear(RaidClearBoss.Get());
+}
+
+void APDRaidGameMode::BeginRaidBossClear_Implementation(APDBossCharacterBase* Boss)
+{
+	// TODO(cinematic): 보스 처치 컷신은 여기서 재생하고, 끝나면 CompleteRaidBossClear()를 호출합니다.
+	CompleteRaidBossClear();
+}
+
+bool APDRaidGameMode::CanRunRaidBossClear() const
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	return HasAuthority() && IsMatchInProgress() && !bHostClosing && !bRaidResultFinalized && !bRaidBossClearCompleted
+		&& ExitCheckpoints.IsEmpty() && State && !State->IsRaidClosing();
+}
+
+bool APDRaidGameMode::CompleteRaidBossClear()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!bRaidBossClearStarted || !CanRunRaidBossClear() || !State)
+	{
+		return false;
+	}
+	bRaidBossClearCompleted = true;
+
+	/** 사망자는 이번 판정에서 실패로 먼저 확정하고, 살아 있는(기절 포함) 미확정 참가자만 정상 탈출합니다. */
+	TArray<TObjectPtr<APlayerState>> Survivors;
+	TArray<TObjectPtr<APlayerState>> DeadPlayers;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		if (Participant.bLeaving || !IsValid(Participant.PlayerState)
+			|| (Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting))
+		{
+			continue;
+		}
+		(IsParticipantDead(Participant.PlayerState) ? DeadPlayers : Survivors).Add(Participant.PlayerState);
+	}
+	for (APlayerState* PlayerState : DeadPlayers)
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		if (State->FailParticipant(PlayerState))
+		{
+			EnterSpectating(PlayerState, false);
+		}
+	}
+	for (APlayerState* PlayerState : Survivors)
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		CompletePlayerExtraction(PlayerState, true);
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Raid cleared by boss defeat: Boss=%s Extracted=%d Failed=%d"),
+		*GetNameSafe(RaidClearBoss.Get()), Survivors.Num(), DeadPlayers.Num());
+	FinalizeRaidIfResolved();
+	return true;
+}
+
+void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState, const bool bRaidBossClear)
 {
 	static const FName CaveEntryQuest(TEXT("Quest_CarcassCaveEntry"));
 	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
 	const UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
-	const bool bCaveEntryInProgress = Service && Service->IsQuestInProgress(CaveEntryQuest);
-	if (!State || !Controller || !State->CompleteExtraction(PlayerState))
+	const bool bCaveEntryInProgress = !bRaidBossClear && Service && Service->IsQuestInProgress(CaveEntryQuest);
+	if (!State || !Controller || !State->CompleteExtraction(PlayerState, bRaidBossClear))
 	{
 		return;
 	}

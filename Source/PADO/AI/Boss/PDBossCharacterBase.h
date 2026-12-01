@@ -57,6 +57,10 @@ public:
 	/** 레이드 종료 시 서버에서 호출한다. */
 	void EndBossRaid();
 
+	/** 이 보스 처치가 레이드 클리어(생존 참가자 전원 정상 탈출)로 이어지는지. */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Raid")
+	bool EndsRaidOnDeath() const { return bEndsRaidOnDeath; }
+
 	UPROPERTY(BlueprintAssignable, Category="PADO|Boss")
 	FPDBossDiedSignature OnBossDied;
 
@@ -80,6 +84,10 @@ protected:
 	/** 거점 복귀 완료 시 최대 체력으로 회복한다. 기존 보스 동작을 기본값으로 유지한다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
 	bool bRestoreHealthOnReturn = true;
+
+	/** 처치 시 RaidGameMode가 보스 클리어 흐름(컷신 훅 → 생존자 정상 탈출)을 시작한다. 맵 최종 보스만 켠다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Raid")
+	bool bEndsRaidOnDeath = false;
 
 private:
 	void HandleDamaged(const FPDDamageEvent& Event);
