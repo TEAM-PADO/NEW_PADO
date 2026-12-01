@@ -1,6 +1,7 @@
 #include "Core/Raid/PDLootPlacementComponent.h"
 
 #include "Components/SceneComponent.h"
+#include "Core/Raid/PDLootCratePoint.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/PDRaidLootZoneLayout.h"
@@ -277,6 +278,49 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 				UE_LOG(LogPDSession, Warning, TEXT("상자 배치: 요청 %d개 중 %d개 생성: %s"), RequestedCount, Spawned, *Building->GetPathName());
 			}
 		}
+	}
+	/** Level-placed crate points: base, party-size and luck points share the zone budget with building crates. */
+	int32 PointCount = 0;
+	int32 PointSpawned = 0;
+	for (TActorIterator<APDLootCratePoint> It(World); It; ++It)
+	{
+		APDLootCratePoint* Point = *It;
+		if (!IsValid(Point)) continue;
+		++PointCount;
+		if (!Point->ShouldSpawn(RaidId, StartingPlayerCount)) continue;
+		UClass* BoxClass = Point->BoxClass.LoadSynchronous();
+		USceneComponent* Placement = Point->GetPlacementComponent();
+		if (!BoxClass || !Placement)
+		{
+			UE_LOG(LogPDSession, Warning, TEXT("상자 지점: 상자 클래스 미설정: %s"), *Point->GetPathName());
+			continue;
+		}
+		const FName LootZone = !Point->ZoneOverride.IsNone() ? Point->ZoneOverride
+			: ZoneLayout ? ZoneLayout->ResolveZone(Point->GetActorLocation(), ZoneLayout->GetActorLocation()) : NAME_None;
+		const FTransform Transform(Placement->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(World, *Placement, *BoxClass), FVector::OneVector);
+		APDLootBoxActor* Box = World->SpawnActorDeferred<APDLootBoxActor>(BoxClass, Transform, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding);
+		if (!Box) continue;
+		UPDLootContainerComponent* Container = Box->GetLootContainer();
+		if (!Container) { Box->Destroy(); continue; }
+		if (Budget)
+		{
+			Container->SetRollLootAtBeginPlay(false);
+			Container->SetLootTable(nullptr);
+		}
+		UGameplayStatics::FinishSpawningActor(Box, Transform);
+		if (!IsValid(Box)) continue;
+		if (Budget)
+		{
+			Box->Tags.Add(FName(*FString::Printf(TEXT("LootZone=%s"), *LootZone.ToString())));
+			ZoneContainers.FindOrAdd(LootZone).Add(Container);
+		}
+		++PointSpawned;
+		++TotalSpawned;
+	}
+	if (PointCount > 0)
+	{
+		UE_LOG(LogPDSession, Display, TEXT("상자 지점 배치: Raid=%s 시작인원=%d 지점=%d 생성=%d"), *RaidId.ToString(), StartingPlayerCount, PointCount, PointSpawned);
 	}
 	if (Budget)
 	{
