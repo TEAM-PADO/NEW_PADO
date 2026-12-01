@@ -254,7 +254,7 @@ Quest.Quest_CarcassCaveEntry.Briefing,창고에 지급된 TNT 두 개를 가방�
 Quest.Quest_CarcassOcto.Title,동굴의 옥토
 Quest.Quest_CarcassOcto.Accept,입구 너머는 제가 안내해 드릴 수 없어요. 함께 들어갈 분들과 어디서 돌아설지부터 얘기해 주세요.
 Quest.Quest_CarcassOcto.Complete,바스타티아에서 첫 원정을 떠날 때 돌아오는 길부터 익혀 달라고 했죠. 이번에도 돌아와 줘서 고마워요.
-Quest.Quest_CarcassOcto.Briefing,카르카스 동굴의 옥토를 처치하세요. 출격할 때 한 명 이상이 이 의뢰를 진행 중이고 나머지 파티원도 모두 수락했거나 완료 보고를 마쳤다면 두 입구가 열립니다.
+Quest.Quest_CarcassOcto.Briefing,카르카스 동굴의 옥토를 처치하세요. 출격하는 파티원 모두가 이 의뢰를 진행 중이거나 완료했다면 두 입구가 열립니다. 완료한 뒤에도 다시 들어가 옥토를 사냥할 수 있습니다.
 Item.Item.Id.Quest.TNT,TNT
 Quest.Quest_CarcassArmoredRaider.Title,두꺼운 조끼
 Quest.Quest_CarcassArmoredRaider.Accept,카르카스 서쪽에 조끼를 두껍게 껴입은 놈이 하나 있대. 웬만한 탄은 다 막아 낸다더라. 그놈만 치워 주면 철갑탄 들여올 길을 뚫어 볼게.

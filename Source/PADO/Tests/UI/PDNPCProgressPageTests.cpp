@@ -1097,8 +1097,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Reopening the tab retains the locked quest notice"), ShowsNextLockedQuest() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_CarcassEliteZombie"));
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("The rifle and Hunter reports make the sniper quest actionable"),
+		TestTrue(TEXT("The rifle and first Carcass reports make the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
 		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};

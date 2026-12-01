@@ -461,7 +461,8 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 			EPDServiceResultCode::PrerequisiteMissing);
 		Supply(RifleId);
 		TestTrue(TEXT("Rifle report succeeds"), LiveSend(RifleId, EPDServiceType::QuestSubmit).IsSuccess());
-		CheckBrunoOffers({SniperId});
+		// 2026-12-01: the sniper waits for the first Carcass report instead of the Hunter report.
+		CheckBrunoOffers({});
 		TestTrue(TEXT("Park follow-up is offered after claiming Hunter"), LiveSend(TEXT("Quest_ParkRoundTrip"), EPDServiceType::QuestAccept).IsSuccess());
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);Service->ResolveQuestRaid(ParkRaid,false,TEXT("RuinedCity"));
 		TestEqual(TEXT("Imported round-trip resets after failure"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),0);
@@ -517,6 +518,8 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		Service->BeginQuestRaid(Hunts);
 		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_EliteZombie"), Hunts, FGuid::NewGuid());
 		TestTrue(TEXT("Elite zombie report succeeds"), LiveSend(EliteZombieQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		Service->RuntimeState.CompletedQuests.AddUnique(TEXT("Quest_Rifle"));
+		TestTrue(TEXT("The first Carcass report (with the rifle report) unlocks the sniper offer"), Service->HasQuestPrerequisite(*LiveQuests->FindRow<FPDServiceQuestData>(SniperId, TEXT("Sniper offer"))));
 		TestTrue(TEXT("Elite raider follows the elite zombie"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestAccept).IsSuccess());
 		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_EliteRaider"), Hunts, FGuid::NewGuid());
 		TestTrue(TEXT("Elite raider report succeeds"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestSubmit).IsSuccess());
@@ -533,7 +536,14 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		for (const TCHAR* Caliber : {TEXT("Pistol"), TEXT("Shotgun"), TEXT("Rifle"), TEXT("Sniper")})
 		{
 			const auto* APRow = LiveItems->FindRow<FPDServiceItemData>(*FString::Printf(TEXT("Ammo_%s_ArmorPiercing"), Caliber), TEXT("AP unlock"));
-			TestTrue(*FString::Printf(TEXT("%s AP opens after the armored raider report"), Caliber), APRow && Service->IsServiceItemUnlocked(*APRow));
+			if (!TestNotNull(TEXT("AP production row"), APRow)) continue;
+			// The report grants AP, but a caliber the player has not opened yet keeps its AP closed.
+			const FGameplayTag Basic = FGameplayTag::RequestGameplayTag(*FString::Printf(TEXT("Item.Id.Ammo.%s.Basic"), Caliber));
+			const bool bCaliberOpen = Service->RuntimeState.UnlockedItems.HasTagExact(Basic);
+			TestEqual(*FString::Printf(TEXT("%s AP follows its caliber unlock after the report"), Caliber), Service->IsServiceItemUnlocked(*APRow), bCaliberOpen);
+			Service->RuntimeState.UnlockedItems.AddTag(Basic);
+			TestTrue(*FString::Printf(TEXT("%s AP opens once the report and caliber are both done"), Caliber), Service->IsServiceItemUnlocked(*APRow));
+			if (!bCaliberOpen) Service->RuntimeState.UnlockedItems.RemoveTag(Basic);
 		}
 		TestTrue(TEXT("Cave acceptance succeeds"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).IsSuccess());
 		TestEqual(TEXT("Two TNT go to the station stash"), Inventory->CountInStash(TNT), 2);
