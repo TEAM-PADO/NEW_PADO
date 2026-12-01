@@ -228,7 +228,7 @@ private:
 	void RefreshDesignerPreview();
 	void BindReticleWidgets();
 	void RefreshReticle(float DisplayHalfAngleDegrees, float DeltaSeconds, bool bCircular = false,
-		bool bUseReferenceFOV = false);
+		bool bUseReferenceFOV = false, bool bHidden = false);
 	struct FReticleArm
 	{
 		TWeakObjectPtr<UImage> Image;

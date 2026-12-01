@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PDPlayerController.h"
+#include "Character/PDFirstPersonAimComponent.h"
 #include "UI/PDUISubsystem.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "Map/PDMapPingComponent.h"
@@ -1213,6 +1214,11 @@ void APDPlayerController::HandleLook(const FInputActionValue& Value)
 			if (AimState == EPDAimState::Shouldered || AimState == EPDAimState::Aiming)
 			{
 				Sensitivity *= Settings->GetAimSensitivity();
+			}
+			// 배율 조준경으로 확대한 만큼 시점 회전을 느리게 한다(확대 없으면 1).
+			if (const UPDFirstPersonAimComponent* FirstPerson = ControlledCharacter->GetFirstPersonAimComponent())
+			{
+				Sensitivity *= FirstPerson->GetLookSensitivityScale();
 			}
 			LookInput *= Sensitivity;
 			if (Settings->IsMouseYInverted())
