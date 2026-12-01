@@ -14,7 +14,7 @@ class UBorder;
 class USizeBox;
 class UPDInventoryItemWidget;
 
-/** Compact, selectable CommonUI tile shared by shop offers and sale slots. */
+/** Selectable CommonUI tile for a shop offer. */
 UCLASS(Blueprintable)
 class PADO_API UPDTradeItemButton : public UPDButtonBase, public IPDInventoryPresentationProvider
 {
@@ -26,9 +26,6 @@ public:
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
-	/** bPriceKnown이 거짓이면(거래 연결 전 미리보기) 가격 없이 수량만 보인다. */
-	void SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot = false, bool bPriceKnown = true);
-	void SetEmptySlot();
 	/** Shop tiles show their thumbnail and price; a missing thumbnail retains a readable name. */
 	void SetCatalogOffer(const FPDTradeItem& Offer);
 protected:
@@ -45,10 +42,6 @@ protected:
 private:
 	void RefreshEntry();
 	UPROPERTY(Transient) FPDTradeItem Entry;
-	int32 DisplayQuantity = 0;
-	bool bEmptySlot = false;
-	bool bSale = false;
-	bool bPriceKnown = true;
 	bool bMinimalOffer = false;
 	FPDUIAccentMotion CatalogAccent;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> ItemImage;

@@ -6,6 +6,7 @@
 #include "Components/WidgetSwitcher.h"
 #include "Components/SizeBox.h"
 #include "CommonTextBlock.h"
+#include "Core/Raid/PDCaveChargePoint.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
@@ -379,7 +380,8 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 	const APlayerController* Controller=Screen().GetOwningPlayer();
 	const APlayerState* Viewer=Controller ? Controller->PlayerState.Get() : nullptr;
 	const auto LocalColor=PDMapUI::PingColor(World,Viewer);
-	if (const auto* Raid=World ? World->GetGameState<APDRaidGameState>() : nullptr; Raid && Viewer)
+	const auto* Raid=World ? World->GetGameState<APDRaidGameState>() : nullptr;
+	if (Raid && Viewer)
 		for (const auto& Position : Raid->GetRaidMapPositions())
 		{
 			FVector2D Center;
@@ -413,14 +415,32 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 	FVector ViewLocation=FVector::ZeroVector;FRotator ViewRotation=FRotator::ZeroRotator;
 	if (Controller) Controller->GetPlayerViewPoint(ViewLocation,ViewRotation);
 	if (const APawn* Pawn=Controller ? Controller->GetPawn() : nullptr) ViewLocation=Pawn->GetActorLocation();
-	FVector2D Center;
-	if (Controller && WorldToLocal(FVector2D(ViewLocation),Center))
+	FVector2D PlayerCenter;
+	if (Controller && WorldToLocal(FVector2D(ViewLocation),PlayerCenter))
 	{
 		const FVector2D Forward=RotateToDisplay(Map->WorldDirectionToImage({FMath::Cos(FMath::DegreesToRadians(ViewRotation.Yaw)),FMath::Sin(FMath::DegreesToRadians(ViewRotation.Yaw))}));
-		DrawMarker(Layer,Visuals->Player,Center,PDMapUI::Initial(Viewer),LocalColor,true,FMath::Atan2(Forward.Y,Forward.X));
+		DrawMarker(Layer,Visuals->Player,PlayerCenter,PDMapUI::Initial(Viewer),LocalColor,true,FMath::Atan2(Forward.Y,Forward.X));
 		Layer+=4;
-		DrawMarker(Layer,Visuals->PlayerCenter,Center,FText::GetEmpty(),LocalColor,true);
+		DrawMarker(Layer,Visuals->PlayerCenter,PlayerCenter,FText::GetEmpty(),LocalColor,true);
 	}
+	Layer+=4;
+	if (Raid && Viewer && Raid->HasMatchStarted() && !Raid->HasMatchEnded())
+	{
+		for (TActorIterator<APDCaveChargePoint> It(Screen().GetWorld()); It; ++It)
+		{
+			const auto& Point = **It;
+			FVector2D Center;
+			if (!Point.ShouldShowOnMap(Viewer) || !WorldToLocal(FVector2D(Point.GetActorLocation()), Center)) continue;
+			FText Label = Point.GetEntranceName();
+			if (Point.GetTargetId() == FName(TEXT("Carcass_CaveCharge_A")))
+				Label = FText::Format(NSLOCTEXT("PADO.CaveCharge", "West", "{0} · 서쪽"), Label);
+			else if (Point.GetTargetId() == FName(TEXT("Carcass_CaveCharge_B")))
+				Label = FText::Format(NSLOCTEXT("PADO.CaveCharge", "East", "{0} · 동쪽"), Label);
+			DrawMarker(Layer, Point.IsInstalled() ? Visuals->InstalledCaveCharge : Visuals->CaveCharge,
+				Center, Label, LocalColor, false);
+		}
+	}
+	Layer+=4;
 	OutDrawElements.PopClip();
 	return Layer+4;
 }

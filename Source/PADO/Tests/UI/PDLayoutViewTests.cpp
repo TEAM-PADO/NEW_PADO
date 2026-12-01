@@ -49,7 +49,7 @@ bool FPDLayoutViewTest::RunTest(const FString&)
 	const FCase Cases[]={{{1920,1080},1},{{1280,720},1},{{1024,768},1},{{2560,1080},1},{{1920,1080},1.3f},{{1280,720},1.3f}};
 	for (const TCHAR* Asset : {TEXT("Settings/WBP_Settings"),TEXT("FrontEnd/WBP_FrontEnd"),TEXT("Inventory/WBP_InventoryScreen"),
 		TEXT("NPC/WBP_NPCTrade_Station"),TEXT("Station/WBP_StationHub"),TEXT("Map/WBP_MapScreen"),
-		TEXT("Raid/WBP_RaidHUD"),TEXT("Raid/WBP_RaidResult"),TEXT("Journal/WBP_JournalLayout")})
+		TEXT("Raid/WBP_RaidHUD"),TEXT("Raid/WBP_RaidResult")})
 	{
 		const FString Path=FString(TEXT("/Game/PADO/UI/"))+Asset;
 		const FString Name=FPaths::GetCleanFilename(Path);

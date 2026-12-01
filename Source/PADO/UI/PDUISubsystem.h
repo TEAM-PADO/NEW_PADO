@@ -9,6 +9,7 @@
 #include "PDUISubsystem.generated.h"
 
 class APDPlayerController;
+class APDRaidGameState;
 class APlayerController;
 class UPDGameFlowSubsystem;
 class UCommonActivatableWidget;
@@ -16,6 +17,8 @@ class UPDConfirmDialogWidget;
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDRaidResultWidget;
+class UPDRaidEndWidget;
+enum class EPDRaidEndScreen : uint8;
 class UPDViewModelBase;
 class IInputProcessor;
 struct FPDSessionOperationResult;
@@ -61,7 +64,6 @@ public:
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
-	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);
 	/** Hides the transient quest acceptance or completion notice. */
 	bool DismissQuestNotice();
@@ -83,6 +85,9 @@ public:
 	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveRaid() const;
 	void PresentRaidResult(bool bExtracted, bool bPartyResolved);
+	void StartRaidSpectating();
+	void HoldRaidSpectatorView();
+	bool CanSwitchRaidSpectatorTarget() const;
 	void SetRaidCinematicActive(bool bActive);
 	bool IsRaidCinematicActive() const { return PreRaidCinematicVisibility.IsSet(); }
 	void AcknowledgeRaidResult();
@@ -127,6 +132,22 @@ public:
 	}
 
 private:
+	enum class ERaidEndStage : uint8 { None, Moment, Outcome, Spectating, Waiting, Debrief };
+	void ResetRaidEndPresentation();
+	void SetRaidEndStage(ERaidEndStage Stage);
+	void ShowRaidEndScreen(EPDRaidEndScreen Screen);
+	void HoldRaidEndCamera();
+	void ReleaseRaidEndCamera();
+	UFUNCTION()
+	void RefreshRaidEndPresentation();
+	TWeakObjectPtr<APDRaidGameState> RaidEndState;
+	TWeakObjectPtr<UPDRaidEndWidget> RaidEndScreen;
+	TWeakObjectPtr<class UPDRaidDeathCameraModifier> RaidEndCamera;
+	FTimerHandle RaidEndSceneTimer;
+	ERaidEndStage RaidEndStage = ERaidEndStage::None;
+	bool bRaidEndExtracted = false;
+	bool bRaidEndFinisher = false;
+
 	bool PushRaidResult(TFunctionRef<void(UPDRaidResultWidget&)> Setup);
 	friend class FPDStationDoorUITest;
 	void CreatePrimaryLayout(APlayerController* PlayerController);

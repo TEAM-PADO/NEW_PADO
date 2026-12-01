@@ -284,8 +284,18 @@ public:
 				return Participant.State != EPDRaidParticipantState::Extracted;
 			})) return false;
 			if (!PC || !PC->GetLocalPlayer()) return Fail(TEXT("No local player to confirm the raid result"));
-			PC->GetLocalPlayer()->GetSubsystem<UPDUISubsystem>()->AcknowledgeRaidResult();
 			auto* Mode = World->GetAuthGameMode<APDRaidGameMode>();
+			const auto* Finisher = Raid->GetRaidDebriefGate().Finisher.Get();
+			if (Finisher && Finisher != PC->PlayerState)
+			{
+				Mode->AcknowledgeRaidResult(Cast<APDPlayerController>(Finisher->GetPlayerController()), Raid->GetRaidId());
+			}
+			auto* UI = PC->GetLocalPlayer()->GetSubsystem<UPDUISubsystem>();
+			const auto* Layout = UI->GetPrimaryLayout();
+			const auto* Modal = Layout ? Layout->GetLayerStack(EPDUILayer::Modal) : nullptr;
+			const UCommonActivatableWidget* Active = Modal ? Modal->GetActiveWidget() : nullptr;
+			if (!Active || Active->GetClass()->GetFName() != TEXT("WBP_RaidDebrief_C")) return false;
+			UI->AcknowledgeRaidResult();
 			for (const FPDRaidParticipant& Participant : Raid->GetRaidParticipants())
 			{
 				auto* Controller = Participant.PlayerState ? Cast<APDPlayerController>(Participant.PlayerState->GetPlayerController()) : nullptr;

@@ -83,7 +83,6 @@ namespace PDSettingsText
 		inline constexpr const TCHAR* KeyBindingsConflictBody = TEXT("KeyBindings.ConflictBody");
 		inline constexpr const TCHAR* KeyBindingsConflictConfirm = TEXT("KeyBindings.ConflictConfirm");
 
-		inline constexpr const TCHAR* GeneralLanguage = TEXT("General.Language");
 		inline constexpr const TCHAR* GeneralDisplayHeader = TEXT("General.DisplayHeader");
 		inline constexpr const TCHAR* GeneralUIScale = TEXT("General.UIScale");
 		inline constexpr const TCHAR* GeneralPerformanceInfo = TEXT("General.PerformanceInfo");
@@ -92,12 +91,6 @@ namespace PDSettingsText
 		inline constexpr const TCHAR* GeneralDamageNumbers = TEXT("General.DamageNumbers");
 		inline constexpr const TCHAR* GeneralSubtitlesHeader = TEXT("General.SubtitlesHeader");
 		inline constexpr const TCHAR* GeneralSubtitles = TEXT("General.Subtitles");
-		inline constexpr const TCHAR* GeneralSubtitleSize = TEXT("General.SubtitleSize");
-		inline constexpr const TCHAR* GeneralSubtitleSizeSmall = TEXT("General.SubtitleSize.Small");
-		inline constexpr const TCHAR* GeneralSubtitleSizeMedium = TEXT("General.SubtitleSize.Medium");
-		inline constexpr const TCHAR* GeneralSubtitleSizeLarge = TEXT("General.SubtitleSize.Large");
-		inline constexpr const TCHAR* GeneralSubtitleBackground = TEXT("General.SubtitleBackground");
-		inline constexpr const TCHAR* GeneralSubtitleLocked = TEXT("General.SubtitleLocked");
 
 		/** 성능 정보 오버레이 문구다. {Value}에 숫자가 들어간다. */
 		inline constexpr const TCHAR* PerformanceInfoFpsValue = TEXT("PerformanceInfo.FpsValue");
@@ -109,7 +102,6 @@ namespace PDSettingsText
 		inline constexpr const TCHAR* AccessibilityColorVisionTritanope = TEXT("Accessibility.ColorVision.Tritanope");
 		inline constexpr const TCHAR* AccessibilityColorVisionSeverity = TEXT("Accessibility.ColorVisionSeverity");
 		inline constexpr const TCHAR* AccessibilityColorVisionLocked = TEXT("Accessibility.ColorVisionLocked");
-		inline constexpr const TCHAR* AccessibilityCameraShake = TEXT("Accessibility.CameraShake");
 
 		inline constexpr const TCHAR* DialogUnsavedTitle = TEXT("Dialog.UnsavedTitle");
 		inline constexpr const TCHAR* DialogUnsavedBody = TEXT("Dialog.UnsavedBody");

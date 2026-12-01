@@ -153,7 +153,9 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 	}
 	else if (Ammo)
 	{
-		Description = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.AmmoCaliber")), PDItemTooltip::GetCaliberName(Ammo->Caliber));
+		Description = FText::Format(NSLOCTEXT("PADO.Inventory", "AmmoPerformance", "{0} 탄약 · 관통 {1}등급 · 기본 피해 {2}"),
+			PDItemTooltip::GetCaliberName(Ammo->Caliber), FText::AsNumber(Ammo->Penetration),
+			FText::AsPercent(Ammo->DamageMultiplier));
 	}
 	else if (Heal > 0.f)
 	{

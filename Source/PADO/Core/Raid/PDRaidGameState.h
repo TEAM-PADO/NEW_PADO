@@ -9,6 +9,17 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDRaidStateChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDRaidParticipantsChanged);
 
+USTRUCT()
+struct FPDRaidDebriefGate
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TObjectPtr<APlayerState> Finisher;
+	UPROPERTY()
+	bool bReleased = false;
+};
+
 /** 엔진의 복제 MatchState를 재사용해 로딩, 진행, 이동 상태를 알립니다. */
 UCLASS()
 class PADO_API APDRaidGameState : public AGameState
@@ -29,6 +40,7 @@ public:
 	/** 현재 복제된 레이드 참가자 상태를 반환합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
 	const TArray<FPDRaidParticipant>& GetRaidParticipants() const { return RaidParticipants; }
+	const FPDRaidDebriefGate& GetRaidDebriefGate() const { return RaidDebriefGate; }
 
 	const TArray<FPDRaidMapPosition>& GetRaidMapPositions() const { return RaidMapPositions; }
 
@@ -77,6 +89,7 @@ private:
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
+	friend class FPDRaidBossClearTest;
 	friend class FPDRaidStartInfoTest;
 	friend class FPDRaidResultConfirmationTest;
 	friend class FPDAIKillCountTest;
@@ -115,12 +128,20 @@ private:
 	bool BeginExtraction(APlayerState* PlayerState, FName ExtractionId, float DurationSeconds, double EndServerTime);
 	/** 같은 탈출구에서 대기 중인 플레이어만 취소합니다. */
 	bool CancelExtraction(APlayerState* PlayerState, FName ExtractionId);
-	/** 대기 중인 플레이어의 정상 탈출을 한 번만 확정합니다. */
-	bool CompleteExtraction(APlayerState* PlayerState);
+	/** 대기 중인 플레이어의 정상 탈출을 한 번만 확정합니다. 보스 클리어는 활동 중인 참가자도 바로 탈출시킵니다. */
+	bool CompleteExtraction(APlayerState* PlayerState, bool bAllowActive = false);
 	/** 활동 중인 플레이어의 실패를 한 번만 확정합니다. */
 	bool FailParticipant(APlayerState* PlayerState);
 	/** 서버 변경 또는 클라이언트 OnRep에서 GMS와 로컬 Delegate를 발행합니다. */
 	void PublishRaidParticipants();
+	void SetRaidDebriefFinisher(APlayerState* Finisher);
+	void ReleaseRaidDebrief();
+
+	UFUNCTION()
+	void OnRep_RaidDebriefGate();
+
+	UPROPERTY(ReplicatedUsing = OnRep_RaidDebriefGate)
+	FPDRaidDebriefGate RaidDebriefGate;
 
 	UFUNCTION()
 	void OnRep_RaidParticipants();

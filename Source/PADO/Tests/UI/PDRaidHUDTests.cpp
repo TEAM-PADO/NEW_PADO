@@ -182,8 +182,10 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			if (!Error.IsEmpty()) AddInfo(Error);
 			const FGameplayTag Basic = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
 			const FGameplayTag Advanced = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Advanced"));
+			const FGameplayTag ArmorPiercing = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.ArmorPiercing"));
 			TestTrue(TEXT("Server supplies basic ammo"), Inventory->ServerCreateItem(Basic, 120) == EPDItemContainerResult::Success);
 			TestTrue(TEXT("Server supplies advanced ammo"), Inventory->ServerCreateItem(Advanced, 30) == EPDItemContainerResult::Success);
+			TestTrue(TEXT("Server supplies armor-piercing ammo"), Inventory->ServerCreateItem(ArmorPiercing, 6) == EPDItemContainerResult::Success);
 			TestTrue(TEXT("Server selects the first weapon"), Inventory->ServerSelectEquipmentSlot(0));
 			VM->Refresh();
 			TestEqual(TEXT("Actual selected equipment reaches HUD"), VM->SelectedWeapon, 0);
@@ -208,6 +210,12 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			const int32 AmmoBefore = Inventory->CountByItemId(Basic);
 			VM->CycleAmmo(1);
 			TestEqual(TEXT("Candidate selection never consumes actual ammo"), Inventory->CountByItemId(Basic), AmmoBefore);
+			TestEqual(TEXT("Advanced rifle ammo is the second choice"), VM->CandidateAmmo, Advanced);
+			VM->CycleAmmo(1);
+			TestEqual(TEXT("Armor-piercing rifle ammo is the third choice"), VM->CandidateAmmo, ArmorPiercing);
+			TestEqual(TEXT("Manual reload accepts the selected armor-piercing round"),
+				Inventory->ResolveReloadAmmo(*Magazine, VM->LoadedAmmo, VM->LoadedAmmoId, ArmorPiercing), ArmorPiercing);
+			TestEqual(TEXT("Browsing the rare rounds leaves all six in reserve"), Inventory->CountByItemId(ArmorPiercing), 6);
 			VM->CancelLists();
 			TestTrue(TEXT("Server swaps to the second weapon"), Inventory->ServerSelectEquipmentSlot(1));
 			VM->Refresh();

@@ -71,6 +71,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
 	TSoftClassPtr<UCommonActivatableWidget> MainMenuClass;
 
+	/** 첫 실행에서 메인 메뉴 대신 한 번 여는 튜토리얼 맵이다. 비우면 첫 실행 튜토리얼을 건너뛴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	FName TutorialMap = TEXT("L_Tutorial");
+
+	/** 첫 실행에서 메인 메뉴 대신 TutorialMap으로 보낼지다. 튜토리얼이 완성되기 전까지 기본으로 끈다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	bool bEnableFirstRunTutorial = false;
+
 	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
 	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;
 
@@ -155,6 +163,16 @@ public:
 	/** 비우면 C++ 기본 HUD를 쓴다. HUD 모양은 이 클래스의 파생 Blueprint로 교체 가능하다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
 	TSoftClassPtr<UCommonActivatableWidget> RaidHUDClass;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidOutcomeClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidSpectatorClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidDebriefClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End", meta = (ClampMin = "0"))
+	float RaidEndSceneHoldSeconds = 0.8f;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
 	FKey ExtractionListKey = EKeys::O;
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")

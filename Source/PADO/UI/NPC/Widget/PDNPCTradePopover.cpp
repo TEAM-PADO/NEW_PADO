@@ -17,7 +17,7 @@
 bool UPDNPCTradePage::IsMinimalBuyShown() const
 {
 	if (PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody"))) return false;
-	return !Screen().IsDialogShown() && Screen().GetActiveTab() == EPDServiceTab::Trade && !bShowInventoryInBuy
+	return !Screen().IsDialogShown() && Screen().GetActiveTab() == EPDServiceTab::Trade
 		&& (!Screen().ViewModel || Screen().ViewModel->Mode == EPDTradeMode::Buy);
 }
 

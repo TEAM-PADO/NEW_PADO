@@ -9,6 +9,7 @@ class UPDUITheme;
 
 namespace PDInputKey
 {
+ PADO_API FText KeyLabel(const FKey& Key);
  PADO_API FVector2D Measure(const FText& Label, float Height, const UPDUITheme* Theme = nullptr);
  PADO_API FVector2D Measure(const FKey& Key, float Height, const UPDUITheme* Theme = nullptr);
  PADO_API void Draw(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, FVector2D Position, const FText& Label, float Height, float Scale = 1.f, FKey Key = FKey(), const UPDUITheme* Theme = nullptr);

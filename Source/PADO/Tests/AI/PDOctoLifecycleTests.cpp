@@ -10,6 +10,7 @@
 #include "AI/Boss/Octo/PDOctoStateTreeTasks.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AI/Components/PDAITargetSensingComponent.h"
+#include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -146,6 +147,9 @@ bool FPDOctoLifecycleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Idle before raid init"), Driver.State == EState::Idle);
 	TestEqual(TEXT("Dormant before raid init"), Octo->GetEncounterPhase(), EPDBossEncounterPhase::Dormant);
 	TestTrue(TEXT("1-player raid init"), Octo->InitializeForRaid(1));
+	TestEqual(TEXT("Raid init applies the Octo body armor"), OctoASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 2.0f);
+	// This test checks health bookkeeping with exact damage values; armor is covered by PADO.AI.CarcassBalance.
+	OctoASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 0.0f);
 	const float MaxHealth = OctoASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute());
 
 	// 구역 밖 플레이어는 보여도, 구역 밖에서 쏴도 교전하지 않는다. 기절자도 표적이 아니다.

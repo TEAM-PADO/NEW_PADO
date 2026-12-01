@@ -114,7 +114,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float SectionSpacing = 5.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float AccessorySectionSpacing = 16.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float StashScrollbarAllowance = 16.f;
-	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 ArmorColumns = 2;
+	/** 조끼 칸 격자의 최대 열 수다. 실제 열 수는 조끼 칸 수에 맞춰 줄마다 고르게 나뉘도록 정한다(6칸→3x2). */
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 ArmorMaxColumns = 4;
 	UPROPERTY(EditAnywhere, Category = "Layout") bool bFitStashColumnsToWidth = true;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMinColumns = 4;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMaxColumns = 14;

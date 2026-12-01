@@ -2,35 +2,46 @@
 
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 
-#include "Blueprint/WidgetTree.h"
+#include "Character/PDPlayerController.h"
+#include "CommonInputSubsystem.h"
+#include "EnhancedActionKeyMapping.h"
+#include "EnhancedPlayerInput.h"
+#include "Engine/LocalPlayer.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UObject/ConstructorHelpers.h"
 #include "CommonTextBlock.h"
-#include "Components/Border.h"
 #include "Components/BorderSlot.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
 #include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDInputKeyWidget.h"
-#include "Styling/CoreStyle.h"
 
 namespace PDInteractionPromptWidget
 {
 	const TCHAR* const TableId = TEXT("/Game/PADO/UI/Localization/ST_NPC.ST_NPC");
-	const FMargin PanelPadding(8.f, 6.f);
-	const FMargin KeyPadding(8.f, 4.f);
-	const FMargin ActionPadding(10.f, 0.f, 4.f, 0.f);
-	/** 의뢰 표시 색이다(노랑). */
-	const FLinearColor MarkerColor(1.f, .8f, .25f);
+
+	FKey FindInteractionKey(const ULocalPlayer* Player)
+	{
+		const auto* Controller = Player ? Cast<APDPlayerController>(Player->GetPlayerController(Player->GetWorld())) : nullptr;
+		const auto* Input = Controller ? Cast<UEnhancedPlayerInput>(Controller->PlayerInput) : nullptr;
+		if (!Input || !Controller->GetInteractionAction()) return {};
+
+		const auto* CommonInput = UCommonInputSubsystem::Get(Player);
+		const auto Device = CommonInput ? CommonInput->GetCurrentInputType() : ECommonInputType::MouseAndKeyboard;
+		for (const FEnhancedActionKeyMapping& Mapping : Input->GetEnhancedActionMappingsView())
+		{
+			if (Mapping.Action != Controller->GetInteractionAction()) continue;
+			const FKey Key = Mapping.Key.GetVirtualKey();
+			if (Key.IsValid() && Key.IsGamepadKey() == (Device == ECommonInputType::Gamepad)
+				&& Key.IsTouch() == (Device == ECommonInputType::Touch)) return Key;
+		}
+		return {};
+	}
 }
 
 UPDInteractionPromptWidget::UPDInteractionPromptWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// 이름 규칙으로 크기를 바꾸지 않고, 아래에서 화면 공간용 본문 크기를 직접 적용한다.
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCPrompt"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;
 }
@@ -55,7 +66,6 @@ TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 	LootKeyText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("LootKeyText")));
 	if (LootKeyText)
 	{
-		LootKeyText->SetText(EKeys::E.GetDisplayName());
 		LootKeyText->SetJustification(ETextJustify::Center);
 		if (auto* KeySlot = Cast<UBorderSlot>(LootKeyText->Slot))
 		{
@@ -63,14 +73,38 @@ TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 			KeySlot->SetVerticalAlignment(VAlign_Center);
 		}
 	}
-	if (auto* Key = Cast<UPDInputKeyWidget>(PDNPCDesigner::FindWidget(this, TEXT("PromptKey")))) Key->SetKey(EKeys::E);
+	PromptKey = Cast<UPDInputKeyWidget>(PDNPCDesigner::FindWidget(this, TEXT("PromptKey")));
+	const TSharedRef<SWidget> Widget = Super::RebuildWidget();
+	if (!IsDesignTime()) UpdateKeyPresentation();
 	SetVisibility(ESlateVisibility::HitTestInvisible);
-	return Super::RebuildWidget();
+	return Widget;
 }
 
-void UPDInteractionPromptWidget::NativePreConstruct()
+void UPDInteractionPromptWidget::RefreshInteractionKey(const ULocalPlayer* LocalPlayer)
 {
-	Super::NativePreConstruct();
+	const FKey Key = PDInteractionPromptWidget::FindInteractionKey(LocalPlayer);
+	if (InteractionKey != Key)
+	{
+		InteractionKey = Key;
+		UpdateKeyPresentation();
+	}
+}
+
+void UPDInteractionPromptWidget::UpdateKeyPresentation()
+{
+	const bool bVisible = bWantsKey && InteractionKey.IsValid();
+	const auto KeyVisibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (PromptKey)
+	{
+		if (bVisible && PromptKey->Key != InteractionKey) PromptKey->SetKey(InteractionKey);
+		PromptKey->SetVisibility(KeyVisibility);
+	}
+	if (LootKeyText)
+	{
+		if (bVisible) LootKeyText->SetText(PDInputKey::KeyLabel(InteractionKey));
+		LootKeyText->SetVisibility(KeyVisibility);
+		RefreshLootMarkerWidth();
+	}
 }
 
 void UPDInteractionPromptWidget::SetName(const FText& Name)
@@ -96,7 +130,7 @@ FText UPDInteractionPromptWidget::GetMarker() const
 	return MarkerText && MarkerText->GetVisibility() != ESlateVisibility::Collapsed ? MarkerText->GetText() : FText::GetEmpty();
 }
 
-void UPDInteractionPromptWidget::SetPrompt(const FText& Action, bool bShow)
+void UPDInteractionPromptWidget::SetPrompt(const FText& Action, bool bShow, bool bShowKey)
 {
 	if (ActionText)
 	{
@@ -107,9 +141,10 @@ void UPDInteractionPromptWidget::SetPrompt(const FText& Action, bool bShow)
 	{
 		PromptRow->SetVisibility(PromptVisibility);
 	}
-	if (LootKeyText)
+	if (bWantsKey != (bShow && bShowKey))
 	{
-		LootKeyText->SetVisibility(PromptVisibility);
+		bWantsKey = bShow && bShowKey;
+		UpdateKeyPresentation();
 	}
 }
 
@@ -139,4 +174,31 @@ void UPDInteractionPromptWidget::FitLootDetailsToViewport(
 	const double ShiftY = FMath::Clamp(MarkerPosition.Y, InsetY, ViewportSize.Y - InsetY) - MarkerPosition.Y;
 	const FVector2D Translation(ShiftX, ShiftY);
 	if (!PromptRow->GetRenderTransform().Translation.Equals(Translation)) PromptRow->SetRenderTranslation(Translation);
+}
+
+void UPDInteractionPromptWidget::RefreshLootMarkerWidth()
+{
+	if (!LootKeyText) return;
+	auto* Marker = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("MarkerSize")));
+	if (!Marker || !Marker->IsWidthOverride()) return;
+	if (SizedLootMarker.Get() != Marker)
+	{
+		SizedLootMarker = Marker;
+		AuthoredLootMarkerWidth = Marker->GetWidthOverride();
+	}
+
+	float Width = AuthoredLootMarkerWidth;
+	if (LootKeyText->IsVisible())
+	{
+		// Leave room on both sides of longer bindings inside the outlined marker.
+		constexpr float KeyInset = 4.f;
+		LootKeyText->ForceLayoutPrepass();
+		const float TextWidth = static_cast<float>(LootKeyText->GetDesiredSize().X);
+		Width = FMath::Max(Width, FMath::CeilToFloat(TextWidth + 2.f * KeyInset));
+	}
+	if (Width != Marker->GetWidthOverride())
+	{
+		Marker->SetWidthOverride(Width);
+		ForceLayoutPrepass();
+	}
 }

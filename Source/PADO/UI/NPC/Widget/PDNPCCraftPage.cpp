@@ -100,7 +100,12 @@ void UPDNPCCraftPage::Refresh()
 		const auto* Row = Items->FindRow<FPDServiceItemData>(Id, TEXT("Craft UI"), false);
 		if (Row && Row->CraftNPC == NPC->GetDataHandle().RowName && Row->CraftYield > 0 && Catalog->FindDefinition(Row->ItemId)) Recipes.Add(Row);
 	}
-	Recipes.StableSort([Binding](const FPDServiceItemData& A, const FPDServiceItemData& B) { return Binding->IsUnlocked(A) && !Binding->IsUnlocked(B); });
+	// Keep the catalog's category groups (weapon, ammo, gear, consumable, other); unlocked recipes lead only within their group.
+	Recipes.StableSort([Binding](const FPDServiceItemData& A, const FPDServiceItemData& B)
+	{
+		if (A.ShopTab != B.ShopTab) return A.ShopTab < B.ShopTab;
+		return Binding->IsUnlocked(A) && !Binding->IsUnlocked(B);
+	});
 	if (auto* Count = Cast<UCommonTextBlock>(Find(TEXT("CraftRecipeCount"))))
 		Count->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftRecipeCount", "전체 {0}개"), FText::AsNumber(Recipes.Num())));
 	BeginRows({Entries, Materials, RecipeSlots, MaterialSlots, ResultSlots});

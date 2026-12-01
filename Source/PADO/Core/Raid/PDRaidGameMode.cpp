@@ -51,6 +51,14 @@ void APDRaidGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	PendingExtractionCompletions.Reset();
 	UnbindExtractionPoints();
+	GetWorldTimerManager().ClearTimer(RaidBossClearTimer);
+	for (const TWeakObjectPtr<APDBossCharacterBase>& Boss : RaidBosses)
+	{
+		if (Boss.IsValid())
+		{
+			Boss->OnBossDied.RemoveDynamic(this, &ThisClass::HandleRaidBossDied);
+		}
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -269,6 +277,7 @@ bool APDRaidGameMode::EnsureRaidStartSaved()
 	{
 		bRaidStartSaveRequested = true;
 		RaidId = FGuid::NewGuid();
+		InventoryBeforeCorpseLoot.Reset();
 		InitializeRaidParticipants();
 		State->SetRaidStartPending(RaidId, true);
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -382,6 +391,10 @@ void APDRaidGameMode::InitializeRaidBosses()
 			continue;
 		}
 		RaidBosses.Add(Boss);
+		if (Boss->EndsRaidOnDeath())
+		{
+			Boss->OnBossDied.AddUniqueDynamic(this, &ThisClass::HandleRaidBossDied);
+		}
 		const bool bInitialized = Boss->InitializeForRaid(StartingPlayerCount);
 		if (bInitialized)
 		{
@@ -711,14 +724,89 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 	FinalizeRaidIfResolved();
 }
 
-void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
+void APDRaidGameMode::HandleRaidBossDied(APDBossCharacterBase* Boss)
+{
+	if (!HasAuthority() || !IsValid(Boss) || !Boss->EndsRaidOnDeath() || bRaidBossClearStarted || !CanRunRaidBossClear())
+	{
+		return;
+	}
+	bRaidBossClearStarted = true;
+	RaidClearBoss = Boss;
+	UE_LOG(LogPDSession, Display, TEXT("Raid boss defeated, raid clear pending: Boss=%s"), *GetNameSafe(Boss));
+	/** 사망 Broadcast 직후 보스가 참가자별 퀘스트 처치를 기록하므로, 탈출 확정은 다음 Tick으로 미룹니다. */
+	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartRaidBossClear);
+}
+
+void APDRaidGameMode::StartRaidBossClear()
+{
+	if (!CanRunRaidBossClear())
+	{
+		return;
+	}
+	BeginRaidBossClear(RaidClearBoss.Get());
+}
+
+void APDRaidGameMode::BeginRaidBossClear_Implementation(APDBossCharacterBase* Boss)
+{
+	// TODO(cinematic): 보스 처치 컷신은 여기서 재생하고, 끝나면 CompleteRaidBossClear()를 호출합니다.
+	CompleteRaidBossClear();
+}
+
+bool APDRaidGameMode::CanRunRaidBossClear() const
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	return HasAuthority() && IsMatchInProgress() && !bHostClosing && !bRaidResultFinalized && !bRaidBossClearCompleted
+		&& ExitCheckpoints.IsEmpty() && State && !State->IsRaidClosing();
+}
+
+bool APDRaidGameMode::CompleteRaidBossClear()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!bRaidBossClearStarted || !CanRunRaidBossClear() || !State)
+	{
+		return false;
+	}
+	bRaidBossClearCompleted = true;
+
+	/** 사망자는 이번 판정에서 실패로 먼저 확정하고, 살아 있는(기절 포함) 미확정 참가자만 정상 탈출합니다. */
+	TArray<TObjectPtr<APlayerState>> Survivors;
+	TArray<TObjectPtr<APlayerState>> DeadPlayers;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		if (Participant.bLeaving || !IsValid(Participant.PlayerState)
+			|| (Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting))
+		{
+			continue;
+		}
+		(IsParticipantDead(Participant.PlayerState) ? DeadPlayers : Survivors).Add(Participant.PlayerState);
+	}
+	for (APlayerState* PlayerState : DeadPlayers)
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		if (State->FailParticipant(PlayerState))
+		{
+			EnterSpectating(PlayerState, false);
+		}
+	}
+	for (APlayerState* PlayerState : Survivors)
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		CompletePlayerExtraction(PlayerState, true);
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Raid cleared by boss defeat: Boss=%s Extracted=%d Failed=%d"),
+		*GetNameSafe(RaidClearBoss.Get()), Survivors.Num(), DeadPlayers.Num());
+	FinalizeRaidIfResolved();
+	return true;
+}
+
+void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState, const bool bRaidBossClear)
 {
 	static const FName CaveEntryQuest(TEXT("Quest_CarcassCaveEntry"));
 	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
 	const UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
-	const bool bCaveEntryInProgress = Service && Service->IsQuestInProgress(CaveEntryQuest);
-	if (!State || !Controller || !State->CompleteExtraction(PlayerState))
+	const bool bCaveEntryInProgress = !bRaidBossClear && Service && Service->IsQuestInProgress(CaveEntryQuest);
+	if (!State || !Controller || !State->CompleteExtraction(PlayerState, bRaidBossClear))
 	{
 		return;
 	}
@@ -776,6 +864,13 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 			}
 		}
 	}
+	const APlayerState* Finisher = State->GetRaidDebriefGate().Finisher.Get();
+	const FPDRaidParticipant* Last = IsValid(Finisher) ? State->FindRaidParticipant(Finisher) : nullptr;
+	if (!Last || Last->bLeaving || !IsValid(Finisher->GetPlayerController())
+		|| Finisher->GetPlayerController()->IsPendingKillPending())
+	{
+		State->ReleaseRaidDebrief();
+	}
 	const double Now = State->GetServerWorldTimeSeconds();
 	if (bReturnRequested || Now < NextReturnRetryServerTime || !AreRaidResultsAcknowledged())
 	{
@@ -825,23 +920,54 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
 	const APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
 	const UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
-	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
-	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
-	if (!Controller || !Inventory || !Profiles || !State || !RaidId.IsValid())
+	FPDRaidResultPresentation Result;
+	if (!Controller || !Inventory || !BuildRaidResultPresentation(PlayerState, bExtracted, EndReason,
+		BeforeResolutionItems, Inventory->MakeSnapshot(), Result))
 	{
 		return;
 	}
+	UE_LOG(LogPDSession, Display,
+		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
+		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
+		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
+		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount, Result.bHasKillCount, Result.KillCount);
+	Controller->ClientReceiveRaidResultPresentation(Result);
+}
 
-	FPDRaidResultPresentation Result;
+void APDRaidGameMode::RememberInventoryBeforeCorpseLoot(const UPDInventoryComponent& Inventory)
+{
+	APlayerState* PlayerState = Cast<APlayerState>(Inventory.GetOwner());
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = PlayerState && State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (HasAuthority() && IsMatchInProgress() && RaidId.IsValid() && Participant && Participant->IsUnresolved()
+		&& !InventoryBeforeCorpseLoot.Contains(PlayerState))
+	{
+		InventoryBeforeCorpseLoot.Add(PlayerState, Inventory.MakeSnapshot());
+	}
+}
+
+bool APDRaidGameMode::BuildRaidResultPresentation(APlayerState* PlayerState, const bool bExtracted,
+	const EPDRaidResultEndReason EndReason, const FPDPersonalItemSnapshot& Before,
+	const FPDPersonalItemSnapshot& Final, FPDRaidResultPresentation& Result) const
+{
+	const APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (!Controller || !Profiles || !Participant || !RaidId.IsValid())
+	{
+		return false;
+	}
 	FString Error;
 	const bool bPartyResolved = !HasUnresolvedParticipant(State->GetRaidParticipants());
+	const FPDPersonalItemSnapshot* BeforeDeath = bExtracted ? nullptr : InventoryBeforeCorpseLoot.Find(PlayerState);
 	if (!Profiles->BuildRaidResultPresentation(Controller->GetSessionProfileParticipantId(), RaidId, RaidRegionId,
-		bExtracted, bPartyResolved, EndReason, RaidStartedServerTime, State->GetServerWorldTimeSeconds(), BeforeResolutionItems,
-		Inventory->MakeSnapshot(), Result, Error))
+		bExtracted, bPartyResolved, EndReason, RaidStartedServerTime, Participant->ResolvedAtServerTime,
+		BeforeDeath ? *BeforeDeath : Before, Final, Result, Error))
 	{
 		UE_LOG(LogPDSession, Warning, TEXT("Raid result presentation unavailable: Player=%s Error=%s"),
 			*GetNameSafe(PlayerState), *Error);
-		return;
+		return false;
 	}
 	FGuid StartedRaidId;
 	int32 StartingPlayerCount = 0;
@@ -852,24 +978,22 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 		Result.KillCount = KillCounts->GetKillCount(PlayerState);
 		Result.bHasKillCount = true;
 	}
-	UE_LOG(LogPDSession, Display,
-		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
-		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
-		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
-		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount, Result.bHasKillCount, Result.KillCount);
-	Controller->ClientReceiveRaidResultPresentation(Result);
+	return true;
 }
 
 void APDRaidGameMode::AcknowledgeRaidResult(APDPlayerController* Controller, const FGuid& ResultRaidId)
 {
-	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APlayerState* Player = Controller ? Controller->PlayerState.Get() : nullptr;
 	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Player) : nullptr;
 	if (!HasAuthority() || !IsMatchInProgress() || bHostClosing || bReturnRequested
 		|| !RaidId.IsValid() || ResultRaidId != RaidId || !Controller || Controller->GetWorld() != GetWorld()
 		|| !Player || Player->GetPlayerController() != Controller || !Participant || Participant->bLeaving
-		|| (Participant->State != EPDRaidParticipantState::Extracted && Participant->State != EPDRaidParticipantState::Failed)) return;
+		|| Participant->IsUnresolved() || HasUnresolvedParticipant(State->GetRaidParticipants())) return;
+	const FPDRaidDebriefGate& Gate = State->GetRaidDebriefGate();
+	if (!Gate.bReleased && Gate.Finisher != Player) return;
 	AcknowledgedRaidResults.Add(Player);
+	State->ReleaseRaidDebrief();
 	UE_LOG(LogPDSession, Display, TEXT("Raid result acknowledged: Raid=%s Player=%s"),
 		*RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(Player));
 	// The next normal server tick performs the existing finalization/return once everyone is ready.
@@ -878,7 +1002,8 @@ void APDRaidGameMode::AcknowledgeRaidResult(APDPlayerController* Controller, con
 bool APDRaidGameMode::AreRaidResultsAcknowledged() const
 {
 	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
-	if (!State || State->GetRaidParticipants().IsEmpty() || HasUnresolvedParticipant(State->GetRaidParticipants())) return false;
+	if (!State || !State->GetRaidDebriefGate().bReleased || State->GetRaidParticipants().IsEmpty()
+		|| HasUnresolvedParticipant(State->GetRaidParticipants())) return false;
 	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
 	{
 		APlayerState* Player = Participant.PlayerState;
@@ -898,14 +1023,38 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 		return;
 	}
 
-	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APDPlayerController* Player = Cast<APDPlayerController>(Controller);
+	const bool bLast = State && !HasUnresolvedParticipant(State->GetRaidParticipants());
+	if (bLast && Player && State->FindRaidParticipant(PlayerState))
+	{
+		State->SetRaidDebriefFinisher(PlayerState);
+	}
 	const auto NotifyResult = [&]
 	{
 		if (const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr; Player && Participant)
 		{
-			Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
-				!HasUnresolvedParticipant(State->GetRaidParticipants()), bPlayExtractionCinematic);
+			const bool bExtracted = Participant->State == EPDRaidParticipantState::Extracted;
+			if (!bExtracted && !bLast)
+			{
+				const APDPlayerState* PDState = Cast<APDPlayerState>(PlayerState);
+				if (const UPDInventoryComponent* Inventory = PDState ? PDState->GetInventoryComponent() : nullptr)
+				{
+					const FPDPersonalItemSnapshot Before = Inventory->MakeSnapshot();
+					FPDRaidResultPresentation Preview;
+					if (BuildRaidResultPresentation(PlayerState, false, EPDRaidResultEndReason::Death,
+						Before, UPDProfileSubsystem::MakeFailedRaidSnapshot(Before), Preview))
+					{
+						// Preview only. Actual loss and save remain in party finalization.
+						Preview.FinalItems.Reset();
+						Preview.ReturnedItems.Reset();
+						Preview.AcquiredItems.Reset();
+						Preview.LostItems.Reset();
+						Player->ClientReceiveRaidOutcomePreview(Preview);
+					}
+				}
+			}
+			Player->ClientNotifyRaidResult(bExtracted, bLast, bPlayExtractionCinematic);
 		}
 	};
 	if (!bPlayExtractionCinematic) NotifyResult();
@@ -997,6 +1146,10 @@ void APDRaidGameMode::RefreshRaidSpectatingTargets()
 		AActor* Target = Next ? static_cast<AActor*>(Next) : Viewer;
 		if (Viewer->GetViewTarget() != Target)
 		{
+			if (!Next && !HasUnresolvedParticipant(State->GetRaidParticipants()))
+			{
+				if (APDPlayerController* Player = Cast<APDPlayerController>(Viewer)) Player->ClientHoldRaidSpectatorView();
+			}
 			/** 서버 SetViewTarget이 기존 ClientSetViewTarget과 TargetViewRotation 복제를 사용합니다. */
 			Viewer->SetViewTarget(Target);
 			UE_LOG(LogPDSession, Display, TEXT("PD.Raid.Spectating: Viewer=%s Target=%s"),
@@ -1048,8 +1201,7 @@ bool APDRaidGameMode::HasUnresolvedParticipant(const TArray<FPDRaidParticipant>&
 {
 	return Participants.ContainsByPredicate([](const FPDRaidParticipant& Participant)
 	{
-		return Participant.State == EPDRaidParticipantState::Active
-			|| Participant.State == EPDRaidParticipantState::Extracting;
+		return Participant.IsUnresolved();
 	});
 }
 
@@ -1314,6 +1466,7 @@ void APDRaidGameMode::Logout(AController* Exiting)
 			}
 		}
 	}
+	InventoryBeforeCorpseLoot.Remove(Exiting ? Exiting->PlayerState.Get() : nullptr);
 	Super::Logout(Exiting);
 }
 

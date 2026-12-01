@@ -188,10 +188,16 @@ namespace PDSessionProfiles
 			{
 				OutAcquired.Add(MakeResultItem(AfterTotal->Sample, AfterQuantity - BeforeQuantity));
 			}
-			else if (BeforeQuantity > AfterQuantity)
-			{
-				OutLost.Add(MakeResultItem(BeforeTotal->Sample, BeforeQuantity - AfterQuantity));
-			}
+		}
+		// ID가 달라진 채 남은 수량만 상쇄하고, 잃은 각 슬롯은 원래 ID·장전 상태로 표시한다.
+		for (int32 Index = 0; Index < Before.Num(); ++Index)
+		{
+			const FPDItemInstance& Item = Before[Index];
+			if (MatchedBefore.Contains(Index) || !Item.IsSet()) { continue; }
+			FTypeTotal* AfterTotal = RemainingAfter.Find(Item.ItemId);
+			const int32 Kept = AfterTotal ? FMath::Min(AfterTotal->Quantity, Item.Quantity) : 0;
+			if (AfterTotal) { AfterTotal->Quantity -= Kept; }
+			if (Item.Quantity > Kept) { OutLost.Add(MakeResultItem(Item, Item.Quantity - Kept)); }
 		}
 	}
 }
