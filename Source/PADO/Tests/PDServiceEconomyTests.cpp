@@ -328,7 +328,13 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 		TestEqual(TEXT("Advanced-only purchase is still rejected"), Send().Code, EPDServiceResultCode::Locked);
 		TestTrue(TEXT("Armored raider report unlocks this caliber"), APQuest->UnlockItems.Contains(Row->ItemId.GetTagName()));
 		Service->RuntimeState.UnlockedItems.AddTag(Row->ItemId);
-		TestTrue(TEXT("Quest unlock opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
+		const FGameplayTag BasicId = FGameplayTag::RequestGameplayTag(*FString::Printf(TEXT("Item.Id.Ammo.%s.Basic"), Offer.Caliber));
+		TestEqual(TEXT("AP offer requires its caliber's basic ammo"), Row->RequiredUnlockItemId, BasicId);
+		Service->RuntimeState.UnlockedItems.RemoveTag(BasicId);
+		TestFalse(TEXT("Quest unlock alone keeps an unopened caliber's AP locked"), Service->IsServiceItemUnlocked(*Row));
+		TestEqual(TEXT("AP purchase for an unopened caliber is rejected"), Send().Code, EPDServiceResultCode::Locked);
+		Service->RuntimeState.UnlockedItems.AddTag(BasicId);
+		TestTrue(TEXT("Quest unlock plus the opened caliber opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
 		const int64 Wallet = Service->RuntimeState.Money;
 		TestTrue(TEXT("One unlocked AP magazine can be bought from Livia"), Send().IsSuccess());
 		TestEqual(TEXT("Matching AP magazine delivered"), Inventory->CountByItemId(Row->ItemId), Offer.Rounds);
