@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Abilities/GameplayAbility.h"
 #include "Curves/CurveFloat.h"
+#include "PDRangedTacticTypes.h"
 #include "PDAIRangedAttackAbility.generated.h"
 
 class APDRangedEnemy;
@@ -50,6 +51,11 @@ public:
 
 	/** 지금 조준 오차(도). 디버그·시험용. */
 	float GetAimErrorDegrees() const { return AimError; }
+
+	/** Enemy가 쓰는 사격 능력 클래스의 아군 사선 여유(기본 사격 능력이 아니면 기본값). */
+	static const FPDAllyLineClearance& GetAllyLineClearanceFor(const APDRangedEnemy& Enemy);
+	/** Enemy 눈에서 Point로 쏘는 사선 가까이 아군이 있는가(GetAllyLineClearanceFor의 여유). Threat는 아군에서 뺀다. */
+	static bool IsAllyInFireLine(const APDRangedEnemy& Enemy, const FVector& Eye, const FVector& Point, const AActor* Threat);
 
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
@@ -130,6 +136,9 @@ protected:
 	/** 총을 든 자세로 바꾼 뒤 이 시간이 지나야 쏜다(총을 올리는 동작 시간). 쏘려는데 총을 내리고 있으면 스스로 든다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="s"))
 	float RaiseWeaponSeconds = 0.35f;
+	/** 제압 사격에서 사선 가까이 아군이 있으면 쏘지 않는다. 제압 사격 행동이 각이 나오는 자리를 찾을 때도 이 값을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim")
+	FPDAllyLineClearance AllyLineClearance;
 
 	/** 거리 구간별 연사 리듬(거리 오름차순). 마지막 구간은 그보다 먼 거리에도 쓴다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cadence")
@@ -157,6 +166,8 @@ protected:
 	// 조준 상태
 	TWeakObjectPtr<AActor> TrackedTarget;
 	FVector LastAimDirection = FVector::ForwardVector;
+	/** 지금 겨누는 점(보이는 표적의 부위 또는 지시받은 점). */
+	FVector LastAimPoint = FVector::ZeroVector;
 	FVector LastTargetDirection = FVector::ForwardVector;
 	float AimError = 0.0f;
 	float WobblePhase = 0.0f;

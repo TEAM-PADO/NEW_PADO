@@ -1,6 +1,7 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
 #include "PDRangedEnemyController.h"
+#include "PDRangedPositionQuery.h"
 #include "PADO/AI/PDAIAim.h"
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
@@ -220,6 +221,7 @@ void UPDAIRangedAttackAbility::UpdateAim(APDRangedEnemy& Enemy, APDRangedEnemyCo
 		return;
 	}
 
+	LastAimPoint = AimPoint;
 	// 오차의 바닥값: 거리, 내 움직임, 표적의 각속도, 피격 흔들림.
 	const float Distance = FVector::Dist(Eye, AimPoint);
 	const FVector Direction = (AimPoint - Eye).GetSafeNormal();
@@ -311,6 +313,14 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 		bSuppress = !Target;
 		Distance = FVector::Dist(Enemy.GetActorLocation(), Order.AimPoint);
 		if (Target) bWantFire = S.bHasFireLine && Now >= ReactionReadyTime;
+		if (bWantFire)
+		{
+			// 사선 가까이 아군이 있으면 쏘지 않는다(제압 사격 행동이 각이 나오는 자리로 옮긴다).
+			FVector Eye;
+			FRotator EyeRotation;
+			Enemy.GetActorEyesViewPoint(Eye, EyeRotation);
+			if (IsAllyInFireLine(Enemy, Eye, LastAimPoint, S.Threat.Get())) bWantFire = false;
+		}
 		break;
 	default:
 		break;
@@ -347,6 +357,22 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	}
 	if (Now < NextBurstTime) return;
 	StartBurst(Distance, bSuppress);
+}
+
+const FPDAllyLineClearance& UPDAIRangedAttackAbility::GetAllyLineClearanceFor(const APDRangedEnemy& Enemy)
+{
+	static const FPDAllyLineClearance Default;
+	const UClass* Class = Enemy.GetAttackAbilityClass().Get();
+	const UPDAIRangedAttackAbility* Ability = Class ? Cast<UPDAIRangedAttackAbility>(Class->GetDefaultObject()) : nullptr;
+	return Ability ? Ability->AllyLineClearance : Default;
+}
+
+bool UPDAIRangedAttackAbility::IsAllyInFireLine(const APDRangedEnemy& Enemy, const FVector& Eye, const FVector& Point, const AActor* Threat)
+{
+	TArray<FVector> Friends;
+	PDRangedPositionQuery::GatherFriendlyLinePoints(Enemy, Threat, Friends);
+	const FPDAllyLineClearance& Clearance = GetAllyLineClearanceFor(Enemy);
+	return PDRangedPositionQuery::IsLineNearPoints(Eye, Point, Friends, Clearance.Clearance, Clearance.ClearancePerMeter, Clearance.Overshoot);
 }
 
 bool UPDAIRangedAttackAbility::IsReadyToFire(APDRangedEnemy& Enemy, const double Now)

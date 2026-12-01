@@ -8,6 +8,7 @@
 #include "AI/RangedEnemy/PDRangedBrainComponent.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "AI/RangedEnemy/PDRangedEnemyController.h"
+#include "AI/RangedEnemy/PDRangedPositionQuery.h"
 #include "AI/RangedEnemy/Tactics/PDRangedTactic_Engage.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -22,6 +23,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAIThreatMemoryTest, "PADO.AI.ThreatMemory.Ba
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyKnowledgeTest, "PADO.AI.RangedEnemy.EngageOnSight",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyDownedTargetTest, "PADO.AI.RangedEnemy.DownedTarget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyAllyFireLineTest, "PADO.AI.RangedEnemy.AllyFireLine",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 namespace PDRangedEnemyKnowledgeTests
@@ -289,6 +292,31 @@ bool FPDRangedEnemyDownedTargetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("An active player is targeted over a closer downed one"), AI->GetCurrentTarget() == Active);
 
 	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+bool FPDRangedEnemyAllyFireLineTest::RunTest(const FString& Parameters)
+{
+	// 눈(0,0,150)에서 20m 앞(2000,0,150)을 쏜다. 허용 거리 = 90 + 거리(m) × 5.
+	const FVector Eye(0.0f, 0.0f, 150.0f);
+	const FVector Point(2000.0f, 0.0f, 150.0f);
+	auto Near = [&](const FVector& Ally)
+	{
+		const TArray<FVector> Points = {Ally};
+		return PDRangedPositionQuery::IsLineNearPoints(Eye, Point, Points, 90.0f, 5.0f, 300.0f);
+	};
+	// 10m 앞: 허용 140cm.
+	TestTrue(TEXT("Ally on the line blocks"), Near(FVector(1000.0f, 0.0f, 100.0f)));
+	TestTrue(TEXT("Ally 130cm aside at 10m blocks"), Near(FVector(1000.0f, 130.0f, 100.0f)));
+	TestFalse(TEXT("Ally 160cm aside at 10m is clear"), Near(FVector(1000.0f, 160.0f, 100.0f)));
+	// 쏘는 곳 너머 3m까지는 빗나간 총알을 본다.
+	TestTrue(TEXT("Ally just past the point blocks"), Near(FVector(2200.0f, 50.0f, 100.0f)));
+	TestFalse(TEXT("Ally far past the point is clear"), Near(FVector(2500.0f, 0.0f, 100.0f)));
+	// 뒤와 눈 바로 옆은 보지 않는다.
+	TestFalse(TEXT("Ally behind is clear"), Near(FVector(-300.0f, 0.0f, 100.0f)));
+	TestFalse(TEXT("Ally at the shooter is clear"), Near(FVector(10.0f, 20.0f, 100.0f)));
+	// 높이 차가 몸 높이를 넘으면(다른 층) 걸리지 않는다.
+	TestFalse(TEXT("Ally on another floor is clear"), Near(FVector(1000.0f, 0.0f, 500.0f)));
 	return true;
 }
 

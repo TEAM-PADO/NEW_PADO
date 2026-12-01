@@ -1,6 +1,7 @@
 // 포함 기능
 // - 원거리 적의 판단 후보·사격 능력·컨트롤러가 함께 읽는 상황 요약(FPDRangedSituation)
 // - 행동 후보가 사격 능력에 내리는 사격 지시(FPDRangedFireOrder)와 이동 빠르기(EPDRangedMovePace)
+// - 사격 사선에서 아군을 비키는 거리(FPDAllyLineClearance)
 #pragma once
 
 #include "CoreMinimal.h"
@@ -41,6 +42,22 @@ enum class EPDRangedFireMode : uint8
 	Ambush,
 	/** AimPoint에 짧게 끊어 쏜다(보이지 않는 위협 제압). */
 	Suppress,
+};
+
+/**
+ * 사격 사선에서 아군을 비키는 거리. 아군 몸(중심)이 사선에서 Clearance + 쏘는 곳까지 거리(m) × ClearancePerMeter 안이면 사선이 막힌 것으로 본다.
+ * 사격 능력(방아쇠 직전)과 제압 사격(각이 나오는 자리 찾기)이 같은 값을 쓴다.
+ */
+USTRUCT(BlueprintType)
+struct FPDAllyLineClearance
+{
+	GENERATED_BODY()
+	/** 사선과 아군 몸 중심 사이의 최소 수평 거리. 몸 반지름에 여유를 더한 값이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ally Line", meta=(ClampMin="0", Units="cm")) float Clearance = 90.0f;
+	/** 거리 1m마다 더하는 여유(조준 오차·연사 퍼짐). 5면 20m에서 1m를 더한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ally Line", meta=(ClampMin="0")) float ClearancePerMeter = 5.0f;
+	/** 쏘는 곳 너머로 이 거리까지도 본다(빗나가거나 엄폐물을 넘는 총알). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ally Line", meta=(ClampMin="0", Units="cm")) float Overshoot = 300.0f;
 };
 
 USTRUCT(BlueprintType)
