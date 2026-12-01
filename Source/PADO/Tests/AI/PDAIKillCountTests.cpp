@@ -154,6 +154,75 @@ bool FPDAIKillCountTest::RunTest(const FString& Parameters)
 		FirstService->GetObjectiveCount(TEXT("PersonalKillQuest"), Goal.Id), 2);
 	TestEqual(TEXT("Party credit for the flame raider does not share the ordinary ranged target"),
 		SecondService->GetObjectiveCount(TEXT("PersonalKillQuest"), Goal.Id), 0);
+
+	// Enemies fight each other: a player's earlier damage still earns credit when another enemy lands the final hit.
+	{
+		FPDQuestObjective AssistGoal = Goal;
+		AssistGoal.Id = TEXT("AssistKills");
+		AssistGoal.Count = 10;
+		FPDServiceQuestData AssistQuest;
+		AssistQuest.Objectives = {AssistGoal};
+		Quests->AddRow(TEXT("AssistKillQuest"), AssistQuest);
+		const auto* EliteQuest = LiveQuests->FindRow<FPDServiceQuestData>(TEXT("Quest_CarcassEliteZombie"), TEXT("Assist kill"));
+		if (!TestTrue(TEXT("Elite zombie quest for assist credit"), EliteQuest && EliteQuest->Objectives.Num() == 1
+			&& EliteQuest->Objectives[0].Targets.Num() == 1)) return false;
+		const FName EliteTargetId = EliteQuest->Objectives[0].Targets[0];
+		const auto* EliteTarget = Targets->FindRow<FPDQuestTargetData>(EliteTargetId, TEXT("Assist kill"));
+		UClass* EliteClass = EliteTarget ? EliteTarget->ActorClass.LoadSynchronous() : nullptr;
+		if (!TestNotNull(TEXT("Elite zombie class for assist credit"), EliteClass)) return false;
+		FPDQuestObjective EliteGoal = Goal;
+		EliteGoal.Id = TEXT("EliteAssistKills");
+		EliteGoal.Targets = {EliteTargetId};
+		EliteGoal.Count = 10;
+		FPDServiceQuestData EliteAssistQuest;
+		EliteAssistQuest.Objectives = {EliteGoal};
+		Quests->AddRow(TEXT("EliteAssistQuest"), EliteAssistQuest);
+		for (auto* Service : {FirstService, SecondService})
+		{
+			Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("AssistKillQuest"));
+			Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("EliteAssistQuest"));
+		}
+		auto Assists = [&](UPDServiceComponent* Service) { return Service->GetObjectiveCount(TEXT("AssistKillQuest"), AssistGoal.Id); };
+		auto EliteAssists = [&](UPDServiceComponent* Service) { return Service->GetObjectiveCount(TEXT("EliteAssistQuest"), EliteGoal.Id); };
+		AActor* EnemyKiller = Other; // An AI pawn with no PlayerState.
+
+		auto* Ranged = World->SpawnActor<APDRangedEnemy>(Spawn);
+		if (!TestNotNull(TEXT("Ranged enemy for enemy final hit"), Ranged)) return false;
+		const int32 FirstKills = Counts->GetKillCount(First);
+		const int32 SecondKills = Counts->GetKillCount(Second);
+		Ranged->RecordPlayerDamage(First, nullptr, 30.f);
+		Ranged->RecordPlayerDamage(EnemyKiller, nullptr, 50.f);
+		Ranged->RecordPlayerDamage(Second, nullptr, 10.f);
+		TestTrue(TEXT("AI damage is not recorded as player damage"), Ranged->GetLastPlayerAttacker() == Second);
+		TestTrue(TEXT("Another enemy lands the final hit"), Ranged->GetHealthComponent()->Kill(EnemyKiller, nullptr));
+		TestEqual(TEXT("Last player attacker gets the kill count"), Counts->GetKillCount(Second), SecondKills + 1);
+		TestEqual(TEXT("Earlier contributor gets no kill count"), Counts->GetKillCount(First), FirstKills);
+		TestEqual(TEXT("Earlier contributor gets quest credit"), Assists(FirstService), 1);
+		TestEqual(TEXT("Last player attacker gets quest credit"), Assists(SecondService), 1);
+
+		auto* PlayerFinished = World->SpawnActor<APDRangedEnemy>(Spawn);
+		if (!TestNotNull(TEXT("Ranged enemy for player final hit"), PlayerFinished)) return false;
+		PlayerFinished->RecordPlayerDamage(Second, nullptr, 10.f);
+		TestTrue(TEXT("Player lands the final hit"), PlayerFinished->GetHealthComponent()->Kill(First, nullptr));
+		TestEqual(TEXT("Player final hit keeps the kill count"), Counts->GetKillCount(First), FirstKills + 1);
+		TestEqual(TEXT("Assisting player gets no kill count"), Counts->GetKillCount(Second), SecondKills + 1);
+		TestEqual(TEXT("Final hitter gets quest credit"), Assists(FirstService), 2);
+		TestEqual(TEXT("Assisting player also gets quest credit once"), Assists(SecondService), 2);
+
+		auto* Untouched = World->SpawnActor<APDAICharacterBase>(EliteClass, Spawn);
+		if (!TestNotNull(TEXT("Elite no player touched"), Untouched)) return false;
+		TestTrue(TEXT("Enemy kills an untouched elite"), Untouched->GetHealthComponent()->Kill(EnemyKiller, nullptr));
+		TestEqual(TEXT("Untouched elite gives no kill count"), Counts->GetKillCount(Second), SecondKills + 1);
+		TestEqual(TEXT("Untouched elite gives no quest credit"), EliteAssists(FirstService) + EliteAssists(SecondService), 0);
+
+		auto* Assisted = World->SpawnActor<APDAICharacterBase>(EliteClass, Spawn);
+		if (!TestNotNull(TEXT("Elite a player damaged"), Assisted)) return false;
+		Assisted->RecordPlayerDamage(Second, nullptr, 25.f);
+		TestTrue(TEXT("Enemy finishes the damaged elite"), Assisted->GetHealthComponent()->Kill(EnemyKiller, nullptr));
+		TestEqual(TEXT("Elite kill count goes to the player who damaged it"), Counts->GetKillCount(Second), SecondKills + 2);
+		TestEqual(TEXT("Damaging player gets elite credit"), EliteAssists(SecondService), 1);
+		TestEqual(TEXT("Party member shares elite credit without damage"), EliteAssists(FirstService), 1);
+	}
 	const int32 BeforeUnregister=Counts->GetKillCount(First);
 	Counts->Deinitialize();
 	Message.Character = Enemy;
