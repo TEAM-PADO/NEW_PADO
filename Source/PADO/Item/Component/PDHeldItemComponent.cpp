@@ -225,8 +225,33 @@ bool UPDHeldItemComponent::DestroyHeldItem()
 	return true;
 }
 
+bool UPDHeldItemComponent::InterruptPerRoundReload()
+{
+	UPDWeaponMagazineComponent* Magazine = IsValid(HeldItem) ? HeldItem->GetMagazineComponent() : nullptr;
+	if (!Magazine || !Magazine->IsPerRoundReloading() || Magazine->GetCurrentMagazineAmmo() <= 0 || !GetOwner())
+	{
+		return false;
+	}
+	if (GetOwner()->HasAuthority())
+	{
+		return Magazine->CancelReload();
+	}
+	ServerInterruptPerRoundReload();
+	return true;
+}
+
+void UPDHeldItemComponent::ServerInterruptPerRoundReload_Implementation()
+{
+	InterruptPerRoundReload();
+}
+
 bool UPDHeldItemComponent::PressHeldItemUse()
 {
+	// 한 발씩 장전 중 사격 입력은 장전을 멈춘다(넣은 탄은 남음). 멈춘 뒤 다음 입력부터 쏜다.
+	if (InterruptPerRoundReload())
+	{
+		return false;
+	}
 	if (AreHandsBlocked() || InputPressedItem.IsValid() || !IsValid(HeldItem))
 	{
 		return false;

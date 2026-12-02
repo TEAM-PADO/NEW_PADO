@@ -171,6 +171,10 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> PartComponents;
 
+	/** 리그 뼈를 따라 그리는 팔 메시들(정조준 §23). 총과 함께 보이고 숨는다. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USkeletalMeshComponent>> ArmComponents;
+
 	/** 렌즈 속 확대(배율 조준경): 렌즈 원판, 확대 장면 캡처와 그 렌더 타깃이다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> ScopeLensComponent;

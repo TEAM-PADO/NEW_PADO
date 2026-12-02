@@ -294,6 +294,23 @@ void UPDFirstPersonAimComponent::BuildPresentation()
 		RigAnimation->SetAnimations(Idle, Trait->MoveAnimation.Get(), Trait->FireAnimation.Get());
 	}
 
+	// 정조준 §23: 리그는 숨긴 채, 리그 뼈를 그대로 따라가는 팔 메시(장갑·소매)만 보인다.
+	for (const TSoftObjectPtr<USkeletalMesh>& VisualMesh : Trait->RigVisualMeshes)
+	{
+		USkeletalMesh* Mesh = VisualMesh.Get();
+		if (!Mesh)
+		{
+			continue;
+		}
+		USkeletalMeshComponent* Arm = NewObject<USkeletalMeshComponent>(Owner, NAME_None, RF_Transient);
+		Arm->SetSkeletalMeshAsset(Mesh);
+		PDFirstPersonAim::PrepareFirstPerson(*Arm);
+		Arm->RegisterComponent();
+		Arm->AttachToComponent(RigComponent, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		Arm->SetLeaderPoseComponent(RigComponent);
+		ArmComponents.Add(Arm);
+	}
+
 	GunComponent = NewObject<USkeletalMeshComponent>(Owner, NAME_None, RF_Transient);
 	GunComponent->SetSkeletalMeshAsset(Definition->Presentation.SkeletalMesh);
 	GunComponent->SetAnimationMode(EAnimationMode::AnimationSingleNode);
@@ -360,6 +377,14 @@ void UPDFirstPersonAimComponent::ClearPresentation()
 		}
 	}
 	PartComponents.Reset();
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		if (Arm)
+		{
+			Arm->DestroyComponent();
+		}
+	}
+	ArmComponents.Reset();
 	if (ScopeCapture)
 	{
 		ScopeCapture->DestroyComponent();
@@ -463,6 +488,13 @@ void UPDFirstPersonAimComponent::SetGunShown(bool bShown)
 			Part->SetVisibility(bShown);
 		}
 	}
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		if (Arm)
+		{
+			Arm->SetVisibility(bShown);
+		}
+	}
 	// 총이 나타나는 순간 조준기를 바로 화면 중앙에 둔다(들어 올리기 오프셋은 그 위에 따로 줄어든다).
 	bSightAligned = false;
 	RaiseElapsed = 0.0f;
@@ -518,6 +550,10 @@ void UPDFirstPersonAimComponent::BuildScope()
 	for (UStaticMeshComponent* Part : PartComponents)
 	{
 		ScopeCapture->HideComponent(Part);
+	}
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		ScopeCapture->HideComponent(Arm);
 	}
 	ScopeCapture->RegisterComponent();
 }
@@ -607,7 +643,7 @@ void UPDFirstPersonAimComponent::SetBodyHidden(bool bHidden)
 		for (UPrimitiveComponent* Primitive : Primitives)
 		{
 			if (!Primitive || Primitive == RigComponent || Primitive == GunComponent ||
-				PartComponents.Contains(Primitive) ||
+				PartComponents.Contains(Primitive) || ArmComponents.Contains(Primitive) ||
 				Primitive->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson)
 			{
 				continue;

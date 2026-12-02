@@ -30,6 +30,17 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	float,
 	ReloadEndServerTime);
 
+/** 단계식 장전의 지금 단계다(정조준 §24). 몽타주 장전은 None으로 남는다. */
+UENUM()
+enum class EPDReloadPhase : uint8
+{
+	None,
+	Start,      // 한 발씩 장전 시작
+	Loop,       // 한 발 넣는 중
+	End,        // 다 넣은 뒤(펌프 등)
+	Finish      // 빈 탄창 장전 뒤 마무리(노리쇠 등)
+};
+
 /**
  * Fire Action의 발 하나를 가리킨다. 발 번호는 Ability Spec마다 따로 세므로 Spec과
  * 함께 있어야 다른 줍기(다른 Spec)의 발과 섞이지 않는다.
@@ -170,6 +181,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
 	bool IsReloading() const { return bIsReloading; }
 
+	/** 한 발씩 장전 중인가(정조준 §24 B). 이때는 사격 입력으로 멈출 수 있다. */
+	bool IsPerRoundReloading() const { return bIsReloading && (ReloadPhase == EPDReloadPhase::Start || ReloadPhase == EPDReloadPhase::Loop); }
+
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
 	float GetReloadEndServerTime() const { return ReloadEndServerTime; }
 
@@ -198,6 +212,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_ReloadAnswer();
+
+	UFUNCTION()
+	void OnRep_ReloadPhase();
 
 	/** 몽타주가 끝나거나 끊겼을 때 재장전 상태를 정리한다. */
 	void OnReloadMontageEnded(UAnimMontage* Montage, bool bInterrupted);
@@ -240,6 +257,16 @@ private:
 	bool PlayReloadMontage();
 	void StopReloadMontage();
 
+	// 단계식 장전(정조준 §24): 서버가 단계를 정하고 타이머로 넘긴다. 클라이언트는 복제된 단계로 같은 동작을 재생한다.
+	bool CanLoadOneRound(FGameplayTag TargetAmmoItemId) const;
+	bool LoadOneRound(FGameplayTag TargetAmmoItemId);
+	void SetReloadPhase(EPDReloadPhase NewPhase);
+	void AdvanceReloadPhase();
+	void FinishPhasedReload();
+	float GetReloadPhaseSeconds(EPDReloadPhase Phase) const;
+	void PlayReloadPhaseVisuals();
+	void StopReloadPhaseVisuals();
+
 	void CompleteReload();
 
 	/** 서버가 재장전 요청에 답했으면(몽타주 시작 또는 즉시 장전) 보내 둔 요청을 푼다. */
@@ -278,6 +305,15 @@ private:
 	/** 이번 재장전이 빈 탄창에서 시작했다(정조준 §20 C). 탄 수는 소유자에게만 가므로 관찰자 연출용으로 따로 보낸다. */
 	UPROPERTY(Replicated)
 	bool bReloadFromEmpty = false;
+
+	/** 단계식 장전의 지금 단계와 바뀐 횟수(한 발마다 같은 단계를 다시 재생하려고 센다). */
+	UPROPERTY(ReplicatedUsing = OnRep_ReloadPhase)
+	EPDReloadPhase ReloadPhase = EPDReloadPhase::None;
+
+	UPROPERTY(ReplicatedUsing = OnRep_ReloadPhase)
+	uint8 ReloadPhaseSerial = 0;
+
+	FTimerHandle ReloadPhaseTimer;
 
 	/**
 	 * 취소될 때만 증가한다. 정상 완료와 취소를 구분하려고 둔다. 완료는
