@@ -49,7 +49,7 @@ void UPDCorpseLootComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 
 bool UPDCorpseLootComponent::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
 {
-	return bCorpse && Context.Instigator && Context.Instigator->IsAlive() &&
+	return bCorpse && bLootable && Context.Instigator && Context.Instigator->IsAlive() &&
 		UPDInventoryCommandComponent::FindForPawn(Context.Instigator) != nullptr;
 }
 
