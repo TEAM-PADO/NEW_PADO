@@ -143,9 +143,23 @@ void UPDRaidHUDWidget::BindReticleWidgets()
 }
 
 void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float DeltaSeconds, bool bCircular,
-	bool bUseReferenceFOV)
+	bool bUseReferenceFOV, bool bHidden)
 {
 	UImage* CircleImage = CircularReticleImage.Get();
+	if (bHidden)
+	{
+		// 조준경 조준선이 대신하는 동안 원형·선 십자선을 모두 숨기고, 다시 보일 때는 모인 상태에서 시작한다.
+		Show(CircleImage, false);
+		for (const FReticleArm& Arm : ReticleArms)
+		{
+			if (UImage* Image = Arm.Image.Get(); Image && Image->GetVisibility() != ESlateVisibility::Hidden)
+			{
+				Image->SetVisibility(ESlateVisibility::Hidden);
+			}
+		}
+		DisplayedReticleSpread = 0.f;
+		return;
+	}
 	bCircular = bCircular && CircleImage;
 	const bool bShapeChanged = bCircular != (CircleImage && CircleImage->IsVisible());
 	if (bCircular)
@@ -211,7 +225,7 @@ void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry&
 	if (!bPreview)
 	{
 		const UPDRaidHUDViewModel::FReticle Reticle = Data.GetReticle();
-		RefreshReticle(Reticle.DisplayHalfAngleDegrees, DeltaSeconds, Reticle.bCircular, Reticle.bUseReferenceFOV);
+		RefreshReticle(Reticle.DisplayHalfAngleDegrees, DeltaSeconds, Reticle.bCircular, Reticle.bUseReferenceFOV, Reticle.bHidden);
 	}
 
 	if (auto* Kill = Find<UUserWidget>(this, TEXT("Hit_Kill")))

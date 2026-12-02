@@ -6,6 +6,7 @@
 #include "PDItemMagazineTrait.generated.h"
 
 class UAnimMontage;
+class UAnimSequenceBase;
 
 /**
  * 탄창을 쓰는 아이템에 추가한다.
@@ -65,6 +66,27 @@ public:
 		Category = "Settings",
 		meta = (ClampMin = "0.01", UIMin = "0.1", UIMax = "3.0"))
 	float ReloadSpeed = 1.0f;
+
+	/**
+	 * 재장전 동안 총 메시(아이템 메시)에 재생하는 총 자체 동작이다(탄창 멈치·노리쇠 등).
+	 * 총 메시 골격으로 만든 동작이어야 한다. 비우면 총은 움직이지 않는다(정조준 §12 1-B).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings|Item Animation")
+	TObjectPtr<UAnimSequenceBase> ReloadItemAnimation;
+
+	/**
+	 * 빈 탄창에서 재장전할 때 총 메시 동작이다(노리쇠·슬라이드를 당김, 정조준 §20 C). 비우면 Reload Item Animation을 쓴다.
+	 * 길이 맞추기는 Reload Item Animation과 같다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings|Item Animation")
+	TObjectPtr<UAnimSequenceBase> ReloadItemAnimationEmpty;
+
+	/**
+	 * 켜면 총 동작 길이를 실제 재장전 시간(몽타주 길이·속도·연구 반영)에 맞춰 늘이거나 줄인다.
+	 * 끄면 몽타주와 같은 재생 속도로 재생한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings|Item Animation")
+	bool bFitReloadItemAnimationToReload = true;
 
 	/**
 	 * 몽타주에서 충전이 일어나는 시각이다. 노티파이가 없으면 몽타주 전체

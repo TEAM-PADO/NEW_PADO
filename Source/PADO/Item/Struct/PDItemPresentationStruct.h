@@ -20,6 +20,23 @@ enum class EPDHeldPose : uint8
 	SniperRifle = 6
 };
 
+/**
+ * 왼손이 총을 잡는 손잡이 모양이다(정조준 §21 B). 플레이어 메타휴먼 후처리 애니가 왼손 손가락에만
+ * 이 모양의 자세(/Game/PADO/Player/Anims/Grip/A_PD_LeftGrip_*)를 덮는다. None이면 몸 애니 손 모양 그대로다.
+ * 값 순서는 후처리 애니의 'Blend Poses by int' 자식 순서(값 − 1)와 같아야 한다.
+ */
+UENUM(BlueprintType)
+enum class EPDLeftHandGrip : uint8
+{
+	None = 0,
+	Handguard = 1,
+	Vertical = 2,
+	Angled = 3,
+	Pump = 4,
+	PistolSupport = 5,
+	Forend = 6
+};
+
 /** Weapon-specific targets. Disabled items leave the authored animation untouched. */
 USTRUCT(BlueprintType)
 struct PADO_API FPDWeaponHandIKSettings
@@ -39,6 +56,10 @@ struct PADO_API FPDWeaponHandIKSettings
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK", meta = (ClampMin = "0", ClampMax = "1"))
 	float LeftHandWeight = 1.0f;
+
+	/** 왼손 손가락 모양(정조준 §21 B). 왼손 IK가 켜진 만큼만 덮는다(장전·꺼내기처럼 IK가 꺼지면 몸 애니 손 모양). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK")
+	EPDLeftHandGrip LeftHandGrip = EPDLeftHandGrip::None;
 
 	/** Additive transform in the animated right hand's local space. The weapon follows it. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK")

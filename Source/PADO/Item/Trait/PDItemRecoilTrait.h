@@ -83,6 +83,17 @@ public:
 	float RecoverySpeed = 8.0f;
 
 	/**
+	 * 올라간 반동 중 원래 조준점으로 되돌릴 비율이다. 1이면 완전히 돌아오고, 0.7이면 30%는 위에 남아
+	 * 다시 맞춰야 한다(부분 회복, 끊어 쏘기 밸런스용).
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Settings",
+		meta = (EditCondition = "bEnableRecovery", ClampMin = "0.0", ClampMax = "1.0"))
+	float RecoveryFraction = 1.0f;
+
+	/**
 	 * 연사에서 n번째 탄의 반동 배율이다. X축이 탄 번호, Y축이 배율이다.
 	 *
 	 * 비워 두면 매 발 같은 수치에 무작위 편차만 적용한다. 외울 수 있는 반동

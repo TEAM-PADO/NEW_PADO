@@ -53,6 +53,12 @@ void UPDItemFirstPersonAimTrait::GatherAssetPaths(TArray<FSoftObjectPath>& OutPa
 	Add(MoveAnimation.ToSoftObjectPath());
 	Add(FireAnimation.ToSoftObjectPath());
 	Add(GunFireAnimation.ToSoftObjectPath());
+	Add(FirstPersonMuzzleFlash.ToSoftObjectPath());
+	if (ScopeMagnification > 0.0f)
+	{
+		Add(ScopeLensMesh.ToSoftObjectPath());
+		Add(ScopeLensMaterial.ToSoftObjectPath());
+	}
 	for (const FPDFirstPersonAimPart& Part : Parts)
 	{
 		Add(Part.Mesh.ToSoftObjectPath());

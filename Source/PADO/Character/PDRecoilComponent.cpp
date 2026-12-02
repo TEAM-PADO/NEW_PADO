@@ -166,7 +166,8 @@ void UPDRecoilComponent::ApplyPendingRecoil(float DeltaTime)
 	const UPDItemRecoilTrait* RecoilTrait = RecoveringTrait.Get();
 	if (RecoilTrait && RecoilTrait->bEnableRecovery)
 	{
-		AppliedRecoil += Step;
+		// 부분 회복: 올라간 양 중 RecoveryFraction만 되돌릴 몫으로 쌓는다.
+		AppliedRecoil += Step * RecoilTrait->RecoveryFraction;
 	}
 }
 
