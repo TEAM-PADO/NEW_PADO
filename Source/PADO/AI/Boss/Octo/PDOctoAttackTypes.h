@@ -8,7 +8,7 @@
 #include "Engine/NetSerialization.h"
 #include "PDOctoAttackTypes.generated.h"
 
-class UAnimSequenceBase;
+class UAnimMontage;
 class UCameraShakeBase;
 class UFXSystemAsset;
 class USoundBase;
@@ -109,8 +109,8 @@ enum class EPDOctoAttackPhase : uint8
 	/** 전조. 고정 전에는 표적 쪽으로 돌고, 고정 시점에 방향을 굳힌다. 끝나는 순간 첫 타격을 판정한다. */
 	Windup,
 	/**
-	 * 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 비행, Step 1 실패 낙하.
-	 * 투척: Step 0 돌 솟음, 이후 돌마다 집기·조준·던진 뒤 세 구간(Step = 1 + 돌 순번 × 3 + 구간).
+	 * 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 도움닫기, Step 1 비행, Step 2 실패 낙하.
+	 * 투척: Step 0 돌 솟음, 이후 돌마다 집기·조준·던진 뒤·도발 네 구간(Step = 1 + 돌 순번 × 4 + 구간, 도발은 다음 돌이 있을 때만).
 	 */
 	Execute,
 	/** 회복(후딜). 마무리 동작의 남은 부분을 원래 속도로 재생한다. */
@@ -127,49 +127,72 @@ enum class EPDOctoAttackResult : uint8
 	Cancelled
 };
 
-/** 동작의 한 구간. 여러 구간을 순서대로 이어 재생한다(돌진 전조·구르기·멈춤·벽 충돌). */
+/**
+ * 동작의 한 구간: 몽타주 섹션 하나. 여러 구간을 순서대로 이어 재생한다(구간 사이는 코드가 섞는다).
+ * 섹션 끝에서 다음 섹션으로 흘러가지 않는다. 다음 구간·반복·기본 자세로 돌아가기는 코드가 정한다.
+ */
 USTRUCT(BlueprintType)
 struct FPDOctoAnimClip
 {
 	GENERATED_BODY()
 
+	/** 재생할 몽타주. 슬롯은 ABP_Octo의 DefaultSlot이어야 한다. 구간을 이어 붙이는 패턴은 자동 블렌드 아웃을 끈다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	TObjectPtr<UAnimSequenceBase> Animation;
+	TObjectPtr<UAnimMontage> Montage;
 
-	/** 구간 시작(원본 동작 시간, 초). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
-	float StartSeconds = 0.0f;
-
-	/** 구간 끝(원본 동작 시간, 초). 0이거나 시작보다 작으면 동작 끝까지다. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
-	float EndSeconds = 0.0f;
+	/** Montage의 섹션 이름. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Section;
 
 	/** 목록의 마지막 구간이면 단계가 끝날 때까지 이 구간을 반복한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool bLoop = false;
 
+	/** 이 구간이 앞 동작에서 섞여 들어오는 시간. 음수면 기본값(단계 첫 구간 0.15초, 구간 사이 0.1초). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s"))
+	float BlendInSeconds = -1.0f;
+
+	/** 이 구간에서 다음 동작(다음 구간·다음 단계·기본 자세)으로 섞여 나가는 시간. 다음 동작의 블렌드 인보다 길 때만 쓴다. 음수면 기본값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s"))
+	float BlendOutSeconds = -1.0f;
+
+	/** 재생할 섹션이 있다(Montage·Section이 유효). */
+	bool IsValidClip() const;
+	/** 몽타주 시간으로 본 섹션 시작·끝. 섹션이 없으면 0. */
+	float GetStartSeconds() const;
 	float GetEndSeconds() const;
-	/** 원래 속도 기준 구간 길이. 동작이 없으면 0. */
-	float GetLength() const { return FMath::Max(0.0f, GetEndSeconds() - StartSeconds); }
+	/** 원래 속도 기준 섹션 길이. 섹션이 없으면 0. */
+	float GetLength() const { return FMath::Max(0.0f, GetEndSeconds() - GetStartSeconds()); }
 };
 
-/** 근접 동작 하나. 휘두르는 순간이 서버 판정 시각에 오도록 재생 시작 지점·속도를 맞춘다. */
+/** 근접 동작 하나(몽타주 섹션). 휘두르는 순간이 서버 판정 시각에 오도록 재생 시작 지점·속도를 맞춘다. */
 USTRUCT(BlueprintType)
 struct FPDOctoMeleeAnim
 {
 	GENERATED_BODY()
 
-	/** 원본 애니메이션 시퀀스(또는 몽타주). 옥토 ABP의 근접 슬롯(MeleeAnimSlot)에서 재생한다. */
+	/** 재생할 몽타주. 슬롯은 ABP_Octo의 DefaultSlot이어야 한다. 섹션 끝에서 자동 블렌드 아웃으로 기본 자세로 돌아간다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
-	TObjectPtr<UAnimSequenceBase> Animation;
+	TObjectPtr<UAnimMontage> Montage;
 
-	/** 원래 속도로 재생할 때 휘두르는(맞는) 순간. 0이면 처음부터 원래 속도로 재생한다. 시험값. */
+	/** Montage의 섹션 이름. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName Section;
+
+	/** 원래 속도로 재생할 때 휘두르는(맞는) 순간(섹션 시작 기준). 0이면 처음부터 원래 속도로 재생한다. 시험값. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
 	float StrikeSeconds = 0.0f;
 
 	/** 휘두르는 손 본. 일반 타격 FX를 휘두르는 순간 이 본 위치에 띄운다. 메시에 없으면 옥토 앞쪽에 띄운다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName StrikeBone = TEXT("hand_r");
+
+	/** 재생할 섹션이 있다(Montage·Section이 유효). */
+	bool IsValidAnim() const;
+	/** 동작 길이(원래 속도): 섹션 길이. 섹션이 없으면 0. */
+	float GetLength() const;
+	/** 몽타주 시간으로 본 섹션 시작. 섹션이 없으면 0. */
+	float GetStartSeconds() const;
 };
 
 /** 타격 하나가 맞은 대상에게 주는 효과. */
