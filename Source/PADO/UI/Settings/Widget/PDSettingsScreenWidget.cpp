@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Settings/Widget/PDSettingsScreenWidget.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 
 #include "CommonAnimatedSwitcher.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -327,9 +328,17 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	{
 		// 정거장에서 나가면 메인 메뉴로 돌아간다. 방장은 혼자 나가지 않고 종료 투표를 연다.
 		const UPDStationViewModel* Station = bGameMenu && UI->IsInStation() ? UI->FindStationViewModel() : nullptr;
-		Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInRaid() ? TEXT("GameMenu.LeaveRaid")
-			: !bGameMenu || !UI->IsInStation() ? TEXT("GameMenu.MainMenu")
-			: Station && Station->IsLocalHost() ? TEXT("GameMenu.StartStationVote") : TEXT("GameMenu.LeaveStation")));
+		// 튜토리얼 맵에서는 메인 메뉴로 가기 대신 튜토리얼을 건너뛴다(완료로 기록하고 메뉴로 간다).
+		if (bGameMenu && UPDTutorialSubsystem::IsTutorialWorld(this))
+		{
+			Button_MainMenu->SetButtonText(PDSettingsText::GetOrFallback(TEXT("GameMenu.SkipTutorial"), NSLOCTEXT("PADO.Tutorial", "SkipTutorial", "튜토리얼 건너뛰기")));
+		}
+		else
+		{
+			Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInRaid() ? TEXT("GameMenu.LeaveRaid")
+				: !bGameMenu || !UI->IsInStation() ? TEXT("GameMenu.MainMenu")
+				: Station && Station->IsLocalHost() ? TEXT("GameMenu.StartStationVote") : TEXT("GameMenu.LeaveStation")));
+		}
 	}
 	if (Button_QuitGame)
 	{
@@ -349,6 +358,11 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	if (!UI || !UI->IsGameplayWorld() || !ConfirmDialogClass || bGameExitPending || Stack_Dialogs->GetActiveWidget())
 	{
+		return;
+	}
+	if (!bQuitApplication && UPDTutorialSubsystem::IsTutorialWorld(this))
+	{
+		RequestSkipTutorial();
 		return;
 	}
 	const bool bInStation = UI->IsInStation();
@@ -419,6 +433,27 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 			Screen->SettingsViewModel->Revert();
 			if (!OwnerUI->RequestGameExit(bQuitApplication)) Screen->HandleGameExitFailed(FString());
 		}
+	};
+	ShowConfirmDialog(MoveTemp(Args));
+}
+
+void UPDSettingsScreenWidget::RequestSkipTutorial()
+{
+	// 튜토리얼은 프로필·세션을 쓰지 않으므로 저장 경고 없이 확인만 받는다.
+	FPDConfirmDialogArgs Args;
+	Args.Title = PDSettingsText::GetOrFallback(TEXT("GameMenu.SkipTutorial"), NSLOCTEXT("PADO.Tutorial", "SkipTutorial", "튜토리얼 건너뛰기"));
+	Args.Body = PDSettingsText::GetOrFallback(TEXT("GameMenu.SkipTutorialConfirm"),
+		NSLOCTEXT("PADO.Tutorial", "SkipTutorialConfirm", "튜토리얼을 건너뛰고 메인 메뉴로 갑니다. 튜토리얼은 다시 자동으로 열리지 않습니다."));
+	Args.ConfirmText = PDSettingsText::GetOrFallback(TEXT("GameMenu.SkipTutorialProceed"), NSLOCTEXT("PADO.Tutorial", "SkipTutorialProceed", "건너뛰기"));
+	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
+	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this)](EPDConfirmDialogResult Result)
+	{
+		ThisClass* Screen = WeakThis.Get();
+		if (!Screen || Result != EPDConfirmDialogResult::Confirmed) return;
+		Screen->bGameExitPending = true;
+		Screen->RefreshButtons();
+		Screen->SettingsViewModel->Revert();
+		UPDTutorialSubsystem::CompleteTutorialAndReturnToMenu(Screen);
 	};
 	ShowConfirmDialog(MoveTemp(Args));
 }
