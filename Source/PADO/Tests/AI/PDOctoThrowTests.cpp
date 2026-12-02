@@ -39,6 +39,7 @@ namespace PDOctoThrowTests
 		Config->RockAimSeconds = 0.9f;
 		Config->RockAimLockSeconds = 0.6f;
 		Config->RockFollowSeconds = 0.3f;
+		Config->RockTauntSeconds = 1.5f;
 		Config->ThrowRecoverySeconds = 1.0f;
 		Config->ThrowCooldownSeconds = 10.0f;
 		Config->RockImpact.Radius = 200.0f;
@@ -59,7 +60,7 @@ namespace PDOctoThrowTests
 
 /**
  * 옥토 돌 투척: 인원별 돌 개수, 시작 조건, 돌을 하나도 놓지 못하면 바로 회복,
- * 돌마다 집기(돌 쪽 방향) → 조준(첫 돌은 현재 표적, 다음 돌은 보이는 다음 플레이어) → 고정 → 던짐(비행) → 던진 뒤,
+ * 돌마다 집기(돌 쪽 방향) → 조준(첫 돌은 현재 표적, 다음 돌은 보이는 다음 플레이어) → 고정 → 던짐(비행) → 던진 뒤 → 돌 사이 도발(마지막 돌 뒤 없음),
  * 꽂힌 지점 범위 피해(원 안·같은 층만, 돌마다 1회), 돌이 꽂히면 범위 피해, 정리(투척 중 이탈·보스 정지)에서 모든 돌 사라짐.
  * 대역: 서버 타이머 대신 단계 함수를 부르고, 시험 월드에 바닥이 없어 돌은 직접 만들어 넣는다.
  * 범위 밖: 고리 자리 검사 성공(바닥·NavMesh), 비행 중 충돌 검사와 시간 흐름, 손 소켓 부착 위치, 동작·FX·복제, StateTree 실행.
@@ -137,11 +138,36 @@ bool FPDOctoThrowTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Facing the first rock"), Attack->GetAttackState().LockedDirection.Equals(FVector(0, 1, 0), 0.01f));
 	TestEqual(TEXT("Grab time"), Timers.GetTimerRemaining(Attack->PhaseTimer), 0.6f, 0.01f);
 	TestEqual(TEXT("The hand takes the rock during the grab"), Timers.GetTimerRemaining(Attack->LockTimer), 0.4f, 0.01f);
+	// 집기도 상체가 돌 쪽(90도)으로 비틀고(한계 60), 한계를 넘는 만큼만 몸이 돈다.
+	{
+		Octo->SetActorRotation(FRotator::ZeroRotator);
+		TestEqual(TEXT("Upper body twists toward the rock"), APDOcto::GetUpperBodyAimYaw(Octo), 60.0f, 0.5f);
+		Attack->TickThrow(0.1f);
+		const float GrabTurnStep = Octo->GetConfig().ThrowTurnRateDegrees * 0.1f;
+		TestEqual(TEXT("The body turns only past the twist limit while grabbing"), static_cast<float>(Octo->GetActorRotation().Yaw),
+			FMath::Min(30.0f, GrabTurnStep), 0.5f);
+		Octo->SetActorRotation(FRotator::ZeroRotator);
+	}
 	Attack->AdvancePhase();
 	TestTrue(TEXT("The first rock is held"), RockA->GetPhase() == EPDOctoRockPhase::Held);
 	TestEqual(TEXT("Aim the first rock"), static_cast<int32>(Attack->GetAttackState().Step), 2);
 	TestTrue(TEXT("The first rock aims at the current target"), Attack->AttackTarget.Get() == First);
 	TestEqual(TEXT("Aim lock timer"), Timers.GetTimerRemaining(Attack->LockTimer), 0.6f, 0.01f);
+	// 상체 비틀기: 조준 표적(복제) 쪽 Yaw 차이를 비틀기 한계(60)로 제한한다. 한계를 넘으면 그 안으로 들어올 만큼만 몸이 돈다.
+	{
+		TestTrue(TEXT("The aim target is replicated for the upper body"), Attack->ThrowAimTarget == First);
+		Octo->SetActorRotation(FRotator(0.0f, 30.0f, 0.0f));
+		TestEqual(TEXT("Upper body twists toward the target"), APDOcto::GetUpperBodyAimYaw(Octo), -30.0f, 0.5f);
+		Attack->TickThrow(0.1f);
+		TestEqual(TEXT("Inside the twist limit the body does not turn"), static_cast<float>(Octo->GetActorRotation().Yaw), 30.0f, 0.01f);
+		Octo->SetActorRotation(FRotator(0.0f, 90.0f, 0.0f));
+		TestEqual(TEXT("Twist is clamped to the limit"), APDOcto::GetUpperBodyAimYaw(Octo), -60.0f, 0.5f);
+		Attack->TickThrow(0.1f);
+		const float TurnStep = Octo->GetConfig().ThrowTurnRateDegrees * 0.1f;
+		TestEqual(TEXT("Past the limit the body turns toward it"), static_cast<float>(Octo->GetActorRotation().Yaw),
+			FMath::Max(60.0f, 90.0f - TurnStep), 0.5f);
+		Octo->SetActorRotation(FRotator::ZeroRotator);
+	}
 	Attack->LockThrowTarget();
 	TestTrue(TEXT("Aim locked at the target's feet"), Attack->bHasThrowGoal
 		&& FVector::Dist2D(Attack->ThrowGoal, First->GetActorLocation()) < 1.0f);
@@ -149,11 +175,24 @@ bool FPDOctoThrowTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The first rock flies"), RockA->GetPhase() == EPDOctoRockPhase::Flying);
 	TestTrue(TEXT("The flying rock passes through its target"), RockA->FlightIgnored.Contains(TWeakObjectPtr<AActor>(First)));
 	TestEqual(TEXT("Follow through"), static_cast<int32>(Attack->GetAttackState().Step), 3);
+	// 다음 돌이 남아 있으면 도발(딜 타임) 뒤에 집는다.
 	Attack->AdvancePhase();
-	TestEqual(TEXT("Grab the second rock"), static_cast<int32>(Attack->GetAttackState().Step), 4);
+	TestEqual(TEXT("Taunt between rocks"), static_cast<int32>(Attack->GetAttackState().Step),
+		static_cast<int32>(UPDOctoAttackComponent::MakeThrowStep(0, UPDOctoAttackComponent::EThrowStage::Taunt)));
+	TestEqual(TEXT("Taunt time"), Timers.GetTimerRemaining(Attack->PhaseTimer), 1.5f, 0.01f);
+	Attack->AdvancePhase();
+	TestEqual(TEXT("Grab the second rock"), static_cast<int32>(Attack->GetAttackState().Step),
+		static_cast<int32>(UPDOctoAttackComponent::MakeThrowStep(1, UPDOctoAttackComponent::EThrowStage::Grab)));
 	Attack->AdvancePhase();
 	TestTrue(TEXT("The second rock aims at the next visible player"), Attack->AttackTarget.Get() == Second);
 	TestTrue(TEXT("The controller follows the new target"), AI->GetCurrentTarget() == Second);
+	// 마지막 돌을 던진 뒤에는 도발 없이 회복한다.
+	Attack->LockThrowTarget();
+	Attack->AdvancePhase();
+	TestEqual(TEXT("Follow through the last rock"), static_cast<int32>(Attack->GetAttackState().Step),
+		static_cast<int32>(UPDOctoAttackComponent::MakeThrowStep(1, UPDOctoAttackComponent::EThrowStage::Follow)));
+	Attack->AdvancePhase();
+	TestTrue(TEXT("No taunt after the last rock"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Recovery);
 
 	// 투척 중 이탈: 모든 돌이 사라진다.
 	Attack->CancelAttack();

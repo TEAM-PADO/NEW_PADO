@@ -13,7 +13,6 @@
 #include "AI/Navigation/NavigationTypes.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -36,6 +35,9 @@ namespace PDOctoChargeRules
 	constexpr int32 SegmentSweepAttempts = 4;
 	/** 남은 거리가 이 안이면 도착으로 본다. */
 	constexpr float ArrivalTolerance = 50.0f;
+	/** 감속 중: 남은 거리가 이 안이거나 속도가 이 아래면 멈춘다(도착 판정보다 작게 둬 끝까지 미끄러진다). */
+	constexpr float BrakeArrivalTolerance = 5.0f;
+	constexpr float MinBrakeSpeed = 20.0f;
 	/** 돌진 종료 뒤 겹침 해소 확인 주기. */
 	constexpr float OverlapGraceCheckInterval = 0.1f;
 	/** 연계 예약 유효 시간. 돌진 상태가 끝나자마자 근접 상태가 시작하므로 짧게 둔다. */
@@ -310,6 +312,11 @@ void UPDOctoAttackComponent::UpdateCharge(const float DeltaSeconds)
 	}
 	ApplyChargeDamage(ChargeLastSweepCenter, DamageEnd);
 	ChargeLastSweepCenter = DamageEnd;
+	if (bChargeBraking)
+	{
+		UpdateChargeBrake(DeltaSeconds, Remaining, Lateral);
+		return;
+	}
 	ChargeElapsed += DeltaSeconds;
 
 	if (Remaining <= PDOctoChargeRules::ArrivalTolerance)
@@ -327,6 +334,12 @@ void UPDOctoAttackComponent::UpdateCharge(const float DeltaSeconds)
 	if (ChargeElapsed > ChargeTimeoutSeconds)
 	{
 		EndCharge(EPDOctoChargeEnd::Halted);
+		return;
+	}
+	// 종료점이 감속 거리 안에 들어오면 정지 동작을 시작하며 미끄러져 멈춘다(관성).
+	if (Config.ChargeBrakeSeconds > 0.0f && Remaining <= Config.ChargeSpeed * Config.ChargeBrakeSeconds * 0.5f)
+	{
+		BeginChargeBrake(Remaining);
 		return;
 	}
 	const float Speed = FMath::Max(Octo->GetCharacterMovement()->Velocity.Size2D(), Config.ChargeSpeed);
@@ -407,9 +420,7 @@ void UPDOctoAttackComponent::ApplyChargeDamage(const FVector& From, const FVecto
 
 void UPDOctoAttackComponent::EndCharge(const EPDOctoChargeEnd End)
 {
-	bCharging = false;
-	RestoreChargeMovement();
-	if (const APDOcto* Octo = GetOcto(); Octo && Octo->GetCharacterMovement()) Octo->GetCharacterMovement()->StopMovementImmediately();
+	StopChargeMovement();
 	LastChargeEnd = End;
 	State.ChargeEnd = End;
 	SetPhase(EPDOctoAttackPhase::Recovery, 0);
@@ -423,7 +434,59 @@ void UPDOctoAttackComponent::EndCharge(const EPDOctoChargeEnd End)
 	BeginPawnOverlapGraceCheck();
 }
 
-void UPDOctoAttackComponent::RestoreChargeMovement()
+void UPDOctoAttackComponent::BeginChargeBrake(const float RemainingDistance)
+{
+	const APDOcto* Octo = GetOcto();
+	const UPDOctoConfigData& Config = GetConfig();
+	// 지금 속도에서 남은 거리를 일정하게 감속하면 걸리는 시간(거리 = 속도 × 시간 ÷ 2). 출발 직후처럼 느리면 감속 시간의 두 배까지만 쓴다.
+	const float Speed = FMath::Clamp(static_cast<float>(Octo->GetCharacterMovement()->Velocity.Size2D()), 1.0f, Config.ChargeSpeed);
+	ChargeBrakeStartSpeed = Speed;
+	ChargeBrakeDuration = FMath::Min(2.0f * FMath::Max(RemainingDistance, 0.0f) / Speed, Config.ChargeBrakeSeconds * 2.0f);
+	ChargeBrakeElapsed = 0.0f;
+	bChargeBraking = true;
+	// 정상 종료로 회복(정지 동작)에 들어간다. 회복은 멈춘 뒤부터 정상 종료 회복 시간만큼 이어진다. 이동·피해는 bCharging으로 계속 갱신한다.
+	LastChargeEnd = EPDOctoChargeEnd::Arrived;
+	State.ChargeEnd = EPDOctoChargeEnd::Arrived;
+	SetPhase(EPDOctoAttackPhase::Recovery, 0);
+	GetWorld()->GetTimerManager().SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+		FMath::Max(ChargeBrakeDuration + Config.ChargeArrivedRecoverySeconds, 0.001f), false);
+}
+
+void UPDOctoAttackComponent::UpdateChargeBrake(const float DeltaSeconds, const float RemainingDistance, const float Lateral)
+{
+	APDOcto* Octo = GetOcto();
+	const UPDOctoConfigData& Config = GetConfig();
+	ChargeBrakeElapsed += DeltaSeconds;
+	const float Speed = ChargeBrakeStartSpeed * (1.0f - ChargeBrakeElapsed / FMath::Max(ChargeBrakeDuration, KINDA_SMALL_NUMBER));
+	// 다 멈췄거나 종료점에 닿았거나 벽에 막혔으면 그 자리에서 멈춘다(회복 종류는 정상 종료 그대로).
+	if (Speed <= PDOctoChargeRules::MinBrakeSpeed || RemainingDistance <= PDOctoChargeRules::BrakeArrivalTolerance
+		|| bChargeWallBlocked || Lateral > Config.ChargeMaxLateralDeviation)
+	{
+		StopChargeMovement();
+		BeginPawnOverlapGraceCheck();
+		return;
+	}
+	const FVector Direction = GetStrikeDirection();
+	const float StepDistance = FMath::Min(Speed * DeltaSeconds, RemainingDistance);
+	if (!Octo->IsInsideArena(Octo->GetActorLocation() + Direction * StepDistance) || IsChargeBlockedAhead(StepDistance))
+	{
+		StopChargeMovement();
+		BeginPawnOverlapGraceCheck();
+		return;
+	}
+	const float RequestedSpeed = FMath::Min(Speed, RemainingDistance / FMath::Max(DeltaSeconds, KINDA_SMALL_NUMBER));
+	Octo->GetCharacterMovement()->RequestDirectMove(Direction * RequestedSpeed, false);
+}
+
+void UPDOctoAttackComponent::StopChargeMovement()
+{
+	bCharging = false;
+	bChargeBraking = false;
+	RestoreMoveSettings();
+	if (const APDOcto* Octo = GetOcto(); Octo && Octo->IsAlive() && Octo->GetCharacterMovement()) Octo->GetCharacterMovement()->StopMovementImmediately();
+}
+
+void UPDOctoAttackComponent::RestoreMoveSettings()
 {
 	const APDOcto* Octo = GetOcto();
 	if (UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr)
@@ -492,9 +555,9 @@ void UPDOctoAttackComponent::CheckPawnOverlapGrace()
 		EndPawnOverlapGrace();
 		return;
 	}
-	// 굴러가는 중·낙하 중에는 복원하지 않는다. 복원하면 플레이어가 몸에 막히거나 내려오면서 겹칠 수 있다.
+	// 굴러가는 중·도움닫기 중·낙하 중에는 복원하지 않는다. 복원하면 플레이어가 몸에 막히거나 내려오면서 겹칠 수 있다.
 	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
-	if (bCharging || (Movement && (Movement->IsFalling() || Movement->IsFlying()))) return;
+	if (bCharging || bLeapRunningUp || (Movement && (Movement->IsFalling() || Movement->IsFlying()))) return;
 	if (IsOverlappingAnyPlayer()) return;
 	EndPawnOverlapGrace();
 }
@@ -526,11 +589,27 @@ bool UPDOctoAttackComponent::IsOverlappingAnyPlayer() const
 // ---------------------------------------------------------------------------
 // 돌진 동작 연출 (모든 기기, 데디케이티드 서버 제외)
 
+bool FPDOctoAnimClip::IsValidClip() const
+{
+	return IsValid(Montage) && !Section.IsNone() && Montage->GetSectionIndex(Section) != INDEX_NONE;
+}
+
+float FPDOctoAnimClip::GetStartSeconds() const
+{
+	if (!IsValidClip()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return Start;
+}
+
 float FPDOctoAnimClip::GetEndSeconds() const
 {
-	if (!IsValid(Animation)) return 0.0f;
-	const float Length = Animation->GetPlayLength();
-	return EndSeconds > StartSeconds && EndSeconds < Length ? EndSeconds : Length;
+	if (!IsValidClip()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return End;
 }
 
 void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
@@ -685,10 +764,42 @@ float UPDOctoAttackComponent::GetClipsLength(const EClipSet ClipSet) const
 	return Total;
 }
 
-float UPDOctoAttackComponent::GetLeapFlightClipScale() const
+void UPDOctoAttackComponent::GetLeapFlightClipPlayback(const float TimeRatio, float& OutSequenceSeconds, float& OutRate) const
 {
-	const float Total = GetClipsLength(EClipSet::LeapFlight);
-	return Total > 0.0f ? Total / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f) : 1.0f;
+	const UPDOctoConfigData& Config = GetConfig();
+	const float FlightSeconds = FMath::Max(Config.LeapFlightSeconds, 0.1f);
+	float ProgressRate = 1.0f;
+	const float Progress = GetLeapFlightProgress(TimeRatio, &ProgressRate);
+	// 포물선 진행 비율이 1초에 늘어나는 양.
+	const float ProgressPerSecond = ProgressRate / FlightSeconds;
+	const TArray<FPDOctoAnimClip>& Clips = Config.LeapFlightClips;
+	const int32 Unfurl = Config.LeapUnfurlClipIndex;
+	if (Unfurl <= 0 || Unfurl >= Clips.Num())
+	{
+		// 자세 풀기 구간이 없으면 목록 전체를 비행 시간에 맞춘다(목록이 비면 원래 속도).
+		const float Total = GetClipsLength(EClipSet::LeapFlight);
+		const float Length = Total > 0.0f ? Total : FlightSeconds;
+		OutSequenceSeconds = Progress * Length;
+		OutRate = ProgressPerSecond * Length;
+		return;
+	}
+	// 앞(구르기)은 비행 시작~자세 풀기 시점, 뒤(자세 풀기)는 거기서 착지까지에 맞춘다. 마지막 반복 구간은 착지까지 버티는 자세라 맞추지 않는다.
+	float RollLength = 0.0f;
+	float UnfurlLength = 0.0f;
+	for (int32 Index = 0; Index < Clips.Num(); ++Index)
+	{
+		if (Index < Unfurl) RollLength += Clips[Index].GetLength();
+		else if (!(Index == Clips.Num() - 1 && Clips[Index].bLoop)) UnfurlLength += Clips[Index].GetLength();
+	}
+	const float Split = FMath::Clamp(Config.LeapUnfurlProgress, 0.05f, 0.95f);
+	if (Progress < Split)
+	{
+		OutSequenceSeconds = Progress / Split * RollLength;
+		OutRate = ProgressPerSecond * RollLength / Split;
+		return;
+	}
+	OutSequenceSeconds = RollLength + (Progress - Split) / (1.0f - Split) * UnfurlLength;
+	OutRate = ProgressPerSecond * UnfurlLength / (1.0f - Split);
 }
 
 const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet ClipSet) const
@@ -701,6 +812,7 @@ const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet C
 	case EClipSet::ChargeStop: return &Config.ChargeStopClips;
 	case EClipSet::ChargeWall: return &Config.ChargeWallClips;
 	case EClipSet::LeapWindup: return &Config.LeapWindupClips;
+	case EClipSet::LeapRunUp: return &Config.LeapRunUpClips;
 	case EClipSet::LeapFlight: return &Config.LeapFlightClips;
 	case EClipSet::LeapLand: return &Config.LeapLandClips;
 	case EClipSet::LeapFall: return &Config.LeapFallClips;
@@ -710,6 +822,7 @@ const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet C
 	case EClipSet::ThrowGrab: return &Config.ThrowGrabClips;
 	case EClipSet::ThrowAim: return &Config.ThrowAimClips;
 	case EClipSet::ThrowFollow: return &Config.ThrowFollowClips;
+	case EClipSet::ThrowTaunt: return &Config.ThrowTauntClips;
 	case EClipSet::ThrowRecovery: return &Config.ThrowRecoveryClips;
 	case EClipSet::Transform: return &Config.TransformClips;
 	default: return nullptr;
@@ -751,17 +864,25 @@ void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackP
 	const FPDOctoAnimClip& Clip = (*Clips)[Index];
 	const float Length = Clip.GetLength();
 	if (Length <= 0.0f || OffsetSeconds >= Length) return;
-	// 같은 슬롯의 이전 구간(또는 이전 단계 동작)은 새 구간의 블렌드 인 동안 섞이며 빠진다.
-	const float BlendIn = Index == 0 && OffsetSeconds <= 0.0f ? PDOctoChargeRules::ChargeBlendInSeconds : PDOctoChargeRules::ClipBlendSeconds;
-	// 뒤에 다음 구간·반복이 이어지면 원본 끝에서도 미리 빠지지 않게 한다(기본은 끝나기 전 블렌드 아웃 시간만큼 먼저 기본 자세로 섞인다).
-	// 그래야 앞 구간의 마지막 자세에서 다음 구간이 바로 섞여 들어온다.
+	// 섹션 시작 + 지난 시간부터 재생한다. 같은 슬롯의 이전 구간(또는 이전 단계 동작)은 새 구간의 블렌드 인 동안 섞이며 빠진다.
+	// 섹션 끝에서 다음 섹션으로 흘러가지 않게 끊는다(다음 구간·반복·멈춤은 아래 예약이 정한다).
+	float BlendIn = Clip.BlendInSeconds >= 0.0f ? Clip.BlendInSeconds
+		: Index == 0 && OffsetSeconds <= 0.0f ? PDOctoChargeRules::ChargeBlendInSeconds : PDOctoChargeRules::ClipBlendSeconds;
+	// 앞 구간이 더 길게 섞여 나가도록 정했으면 그 시간으로 섞는다(같은 구간의 반복은 제외).
+	const bool bSameClip = ActiveMontage.IsValid() && ActiveClipSet == ClipSet && ActiveClipIndex == Index;
+	if (ActiveMontage.IsValid() && !bSameClip) BlendIn = FMath::Max(BlendIn, ActiveClipBlendOutSeconds);
 	const bool bLast = Index == Clips->Num() - 1;
-	const float BlendOutTrigger = !bLast || Clip.bLoop ? 0.0f : -1.0f;
-	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Clip.Animation, GetConfig().MeleeAnimSlot,
-		BlendIn, PDOctoChargeRules::ChargeBlendOutSeconds, PlayRate, 1, BlendOutTrigger, Clip.StartSeconds + OffsetSeconds);
+	FMontageBlendSettings BlendSettings;
+	BlendSettings.Blend.BlendTime = BlendIn;
+	AnimInstance->Montage_PlayWithBlendSettings(Clip.Montage, BlendSettings, PlayRate, EMontagePlayReturnType::MontageLength,
+		Clip.GetStartSeconds() + OffsetSeconds, true);
+	AnimInstance->Montage_SetNextSection(Clip.Section, NAME_None, Clip.Montage);
+	ActiveMontage = Clip.Montage;
 	ActiveClipIndex = Index;
+	ActiveClipSet = ClipSet;
+	ActiveClipBlendOutSeconds = Clip.BlendOutSeconds;
 
-	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 원본 끝보다 앞에서 끝나는 마지막 구간이면 멈춘다.
+	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 마지막 구간이면 기본 자세로 되돌린다.
 	const float Remaining = (Length - OffsetSeconds) / PlayRate;
 	FTimerManager& Timers = GetWorld()->GetTimerManager();
 	if (bLast && Clip.bLoop)
@@ -774,8 +895,9 @@ void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackP
 		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
 			AttackId, Phase, Step, ClipSet, Index + 1, 0.0f, PlayRate), Remaining, false);
 	}
-	else if (Clip.GetEndSeconds() < Clip.Animation->GetPlayLength() - KINDA_SMALL_NUMBER)
+	else
 	{
+		// 섹션은 끝에서 그 자세로 멈추므로(자동 블렌드 아웃을 끈 몽타주) 끝에서 기본 자세로 되돌린다.
 		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::StopClip,
 			AttackId, Phase, Step), Remaining, false);
 	}
@@ -824,11 +946,11 @@ void UPDOctoAttackComponent::UpdateClipRate()
 		float Sequence = 0.0f;
 		GetChargeSpinUpPlayback(Elapsed, Rate, Sequence);
 	}
-	else if (State.Type == EPDOctoAttackType::Leap && State.Phase == EPDOctoAttackPhase::Execute && State.Step == 0)
+	else if (State.Type == EPDOctoAttackType::Leap && State.Phase == EPDOctoAttackPhase::Execute && State.Step == LeapFlightStep)
 	{
 		ClipSet = EClipSet::LeapFlight;
-		GetLeapFlightProgress(Elapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), &Rate);
-		Rate *= GetLeapFlightClipScale();
+		float Sequence = 0.0f;
+		GetLeapFlightClipPlayback(Elapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), Sequence, Rate);
 	}
 	else
 	{
