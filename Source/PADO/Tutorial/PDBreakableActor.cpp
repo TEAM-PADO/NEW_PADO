@@ -9,6 +9,8 @@
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameplayEffect.h"
 #include "GeometryCollection/GeometryCollectionComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -106,6 +108,10 @@ void APDBreakableActor::BeginPlay()
 {
 	Super::BeginPlay();
 	UpdateBoundsBlocker();
+	if (bBreakOnPawnImpact && HasAuthority())
+	{
+		GetWorldTimerManager().SetTimer(PawnImpactTimer, this, &ThisClass::CheckPawnImpact, 0.05f, true);
+	}
 
 	AbilitySystem->InitAbilityActorInfo(this, this);
 	if (HasAuthority())
@@ -162,6 +168,12 @@ void APDBreakableActor::HandleDamaged(const FPDDamageEvent& Event)
 		}
 	}
 
+	BreakAt(Point, Direction);
+}
+
+void APDBreakableActor::BreakAt(const FVector& Point, const FVector& Direction)
+{
+	if (!HasAuthority() || BreakState.bBroken) return;
 	BreakState.bBroken = true;
 	BreakState.BreakPoint = Point;
 	BreakState.BreakDirection = Direction;
@@ -170,6 +182,44 @@ void APDBreakableActor::HandleDamaged(const FPDDamageEvent& Event)
 
 	// 서버(호스트)는 OnRep이 불리지 않으므로 직접 반영한다.
 	ApplyBreakState();
+}
+
+void APDBreakableActor::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, const bool bSelfMoved,
+	const FVector HitLocation, const FVector HitNormal, const FVector NormalImpulse, const FHitResult& Hit)
+{
+	Super::NotifyHit(MyComp, Other, OtherComp, bSelfMoved, HitLocation, HitNormal, NormalImpulse, Hit);
+	// 캐릭터 이동 스윕이 막히면 엔진이 부딪힌 쪽(이 물체)에도 알린다. 그 속도가 빠르면 몸으로 깬다.
+	const APawn* Pawn = Cast<APawn>(Other);
+	if (!bBreakOnPawnImpact || !HasAuthority() || BreakState.bBroken || !Pawn) return;
+	const FVector Velocity = Pawn->GetVelocity();
+	UE_LOG(LogTemp, Log, TEXT("PD.Breakable: %s hit by %s at %.0f cm/s (need %.0f)."), *GetName(), *Pawn->GetName(), Velocity.Size2D(), PawnImpactSpeed);
+	if (Velocity.Size2D() < PawnImpactSpeed) return;
+	BreakAt(HitLocation, Velocity.GetSafeNormal2D());
+}
+
+void APDBreakableActor::CheckPawnImpact()
+{
+	if (!bBreakOnPawnImpact || BreakState.bBroken || !BoundsBlocker || !HasAuthority())
+	{
+		GetWorldTimerManager().ClearTimer(PawnImpactTimer);
+		return;
+	}
+	// 막는 상자를 캐릭터 캡슐 반지름 + 여유만큼 키운 범위 안에서, 상자 쪽으로 빠르게 움직이는 캐릭터가 있으면 깬다.
+	const FBox Box = BoundsBlocker->Bounds.GetBox().ExpandBy(FVector(60.f, 60.f, 20.f));
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APawn* Pawn = It->IsValid() ? (*It)->GetPawn() : nullptr;
+		if (!Pawn || !Box.IsInside(Pawn->GetActorLocation())) continue;
+		const FVector Velocity = Pawn->GetVelocity();
+		const FVector ToBox = BoundsBlocker->Bounds.Origin - Pawn->GetActorLocation();
+		const float TowardSpeed = FVector::DotProduct(Velocity.GetSafeNormal2D() * Velocity.Size2D(), ToBox.GetSafeNormal2D());
+		if (Velocity.Size2D() >= PawnImpactSpeed && TowardSpeed > 0.f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("PD.Breakable: %s broken by %s running at %.0f cm/s."), *GetName(), *Pawn->GetName(), Velocity.Size2D());
+			BreakAt(Pawn->GetActorLocation(), Velocity.GetSafeNormal2D());
+			return;
+		}
+	}
 }
 
 void APDBreakableActor::OnRep_BreakState()
