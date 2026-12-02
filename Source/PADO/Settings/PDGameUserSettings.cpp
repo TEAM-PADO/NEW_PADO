@@ -404,6 +404,15 @@ void UPDGameUserSettings::RestoreEditorPresentation()
 }
 #endif
 
+void UPDGameUserSettings::ResetTutorialCompleted()
+{
+	bTutorialCompleted = false;
+	if (IsActiveSettings())
+	{
+		SaveSettings();
+	}
+}
+
 void UPDGameUserSettings::MarkTutorialCompleted()
 {
 	bTutorialCompleted = true;

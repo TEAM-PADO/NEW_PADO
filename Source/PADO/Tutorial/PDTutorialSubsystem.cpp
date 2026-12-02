@@ -26,6 +26,19 @@ namespace PDTutorial
 		TEXT("pd.Tutorial.FirstRunInPIE"),
 		false,
 		TEXT("PIE에서 메인 메뉴를 열 때도 첫 실행 튜토리얼 이동을 적용합니다."));
+
+	/** 시험용: 튜토리얼 완료 기록을 지운다. 다음에 메인 메뉴가 처음 열릴 때(다음 실행) 다시 튜토리얼로 간다. */
+	static FAutoConsoleCommand ResetCommand(
+		TEXT("PD.Tutorial.Reset"),
+		TEXT("튜토리얼 완료 기록을 지웁니다. 다음 실행에서 첫 실행 튜토리얼이 다시 열립니다."),
+		FConsoleCommandDelegate::CreateLambda([]
+		{
+			if (UPDGameUserSettings* Settings = UPDGameUserSettings::Get())
+			{
+				Settings->ResetTutorialCompleted();
+				UE_LOG(LogPDUI, Display, TEXT("PD.Tutorial.Reset: tutorial completion cleared."));
+			}
+		}));
 }
 
 void UPDTutorialSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -232,27 +245,34 @@ void UPDTutorialSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 	}));
 }
 
+bool UPDTutorialSubsystem::ShouldRedirect(const FFirstRunConditions& C)
+{
+	if (!C.bEnabled || !C.bGameWorld || !C.bStandalone || !C.bHasTutorialMap) return false;
+	if (C.bPIE && !C.bAllowInPIE) return false;
+	// 에디터 프로세스에서는 PIE(콘솔 변수로 켰을 때)만 허용한다. 패키징 게임·독립 실행(-game)은 에디터 프로세스가 아니다.
+	if (C.bEditorProcess && !C.bPIE) return false;
+	if (C.bUnattendedOrNoTutorial) return false;
+	return !C.bCompleted;
+}
+
 bool UPDTutorialSubsystem::ShouldRedirectToTutorial(const UWorld* World) const
 {
-	if (!GetDefault<UPDUISettings>()->bEnableFirstRunTutorial)
+	if (World)
 	{
-		return false;
+		const UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
+		FFirstRunConditions C;
+		C.bEnabled = GetDefault<UPDUISettings>()->bEnableFirstRunTutorial;
+		C.bGameWorld = World->IsGameWorld();
+		C.bStandalone = World->GetNetMode() == NM_Standalone;
+		C.bPIE = World->WorldType == EWorldType::PIE;
+		C.bAllowInPIE = PDTutorial::CVarFirstRunInPIE.GetValueOnGameThread();
+		C.bEditorProcess = GIsEditor;
+		C.bUnattendedOrNoTutorial = FApp::IsUnattended() || GIsAutomationTesting || FParse::Param(FCommandLine::Get(), TEXT("NoTutorial"));
+		C.bCompleted = !UserSettings || UserSettings->IsTutorialCompleted();
+		C.bHasTutorialMap = !GetDefault<UPDUISettings>()->TutorialMap.IsNone();
+		return ShouldRedirect(C);
 	}
-	if (!World || !World->IsGameWorld() || World->GetNetMode() != NM_Standalone)
-	{
-		return false;
-	}
-	if (World->WorldType == EWorldType::PIE && !PDTutorial::CVarFirstRunInPIE.GetValueOnGameThread())
-	{
-		return false;
-	}
-	// 자동화 테스트·무인 실행과 명시적 -NoTutorial 실행은 메인 메뉴를 그대로 쓴다.
-	if (FApp::IsUnattended() || GIsAutomationTesting || FParse::Param(FCommandLine::Get(), TEXT("NoTutorial")))
-	{
-		return false;
-	}
-	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
-	return Settings && !Settings->IsTutorialCompleted() && !GetDefault<UPDUISettings>()->TutorialMap.IsNone();
+	return false;
 }
 
 bool UPDTutorialSubsystem::OpenConfiguredMap(const UObject* WorldContextObject, const FName MapName)

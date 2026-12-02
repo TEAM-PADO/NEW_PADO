@@ -138,4 +138,30 @@ bool FPDTutorialLineDataTest::RunTest(const FString&)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDTutorialFirstRunTest, "PADO.Tutorial.FirstRun",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDTutorialFirstRunTest::RunTest(const FString&)
+{
+	using FC = UPDTutorialSubsystem::FFirstRunConditions;
+	FC Packaged; Packaged.bEnabled = true;
+	TestTrue(TEXT("Packaged first run goes to the tutorial"), UPDTutorialSubsystem::ShouldRedirect(Packaged));
+	FC Completed = Packaged; Completed.bCompleted = true;
+	TestFalse(TEXT("Completed tutorial stays on the menu"), UPDTutorialSubsystem::ShouldRedirect(Completed));
+	FC Disabled = Packaged; Disabled.bEnabled = false;
+	TestFalse(TEXT("Disabled setting stays on the menu"), UPDTutorialSubsystem::ShouldRedirect(Disabled));
+	FC PIE = Packaged; PIE.bPIE = true; PIE.bEditorProcess = true;
+	TestFalse(TEXT("PIE does not redirect by default"), UPDTutorialSubsystem::ShouldRedirect(PIE));
+	FC PIEAllowed = PIE; PIEAllowed.bAllowInPIE = true;
+	TestTrue(TEXT("PIE redirects only with pd.Tutorial.FirstRunInPIE"), UPDTutorialSubsystem::ShouldRedirect(PIEAllowed));
+	FC EditorNonPIE = Packaged; EditorNonPIE.bEditorProcess = true;
+	TestFalse(TEXT("Editor process outside PIE never redirects"), UPDTutorialSubsystem::ShouldRedirect(EditorNonPIE));
+	FC Standalone = Packaged;
+	TestTrue(TEXT("Standalone game (-game) behaves like packaged"), UPDTutorialSubsystem::ShouldRedirect(Standalone));
+	FC NoTutorial = Packaged; NoTutorial.bUnattendedOrNoTutorial = true;
+	TestFalse(TEXT("-NoTutorial / unattended stays on the menu"), UPDTutorialSubsystem::ShouldRedirect(NoTutorial));
+	FC Client = Packaged; Client.bStandalone = false;
+	TestFalse(TEXT("Network client stays on the menu"), UPDTutorialSubsystem::ShouldRedirect(Client));
+	return true;
+}
 #endif

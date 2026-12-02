@@ -33,6 +33,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial", meta = (WorldContext = "WorldContextObject"))
 	static bool IsTutorialWorld(const UObject* WorldContextObject);
 
+	/** 첫 실행 튜토리얼로 보낼지 판정에 쓰는 조건들이다(테스트에서 경우별로 확인한다). */
+	struct FFirstRunConditions
+	{
+		bool bEnabled = false;
+		bool bGameWorld = true;
+		bool bStandalone = true;
+		bool bPIE = false;
+		bool bAllowInPIE = false;
+		bool bEditorProcess = false;
+		bool bUnattendedOrNoTutorial = false;
+		bool bCompleted = false;
+		bool bHasTutorialMap = true;
+	};
+	static bool ShouldRedirect(const FFirstRunConditions& Conditions);
+
 	/** 대사 id 목록을 튜토리얼 HUD에 넣는다(트리거와 같다). 한 번 띄운 id는 같은 맵에서 다시 띄우지 않는다. 시퀀스 이벤트·BP에서 부른다. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Tutorial", meta = (WorldContext = "WorldContextObject"))
 	static void PlayTutorialLines(const UObject* WorldContextObject, const TArray<FName>& LineIds);
