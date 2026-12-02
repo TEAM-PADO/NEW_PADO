@@ -139,6 +139,10 @@ private:
 	FName ObjectiveNextTag;
 	FText ObjectiveNextLabel;
 	FName ObjectiveDoneLine;
+	/** 지금 가리키는 목표 태그다. */
+	FName ActiveObjectiveTag;
+	/** 이미 도착(완료)한 목표 태그들이다. 같은 목적지를 다른 줄이 다시 띄우지 않게 한다. */
+	TSet<FName> ReachedObjectiveTags;
 	/** 같은 태그의 액터가 여럿인 목표(코어 줍기)다. 하나를 주울 때마다 남은 것 중 가장 가까운 것으로 옮긴다. */
 	FName ObjectiveGroupTag;
 	int32 ObjectiveGroupTotal = 0;

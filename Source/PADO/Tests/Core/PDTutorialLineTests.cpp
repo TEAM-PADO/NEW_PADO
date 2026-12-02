@@ -107,10 +107,16 @@ bool FPDTutorialLineDataTest::RunTest(const FString&)
 		}
 	}
 
+	// 정문 봉쇄(T10a)는 Light11을 거쳐 쪽문으로, 따로 나뉜 T10b는 쪽문을 바로 가리킨다. 먼저 뜬 쪽이 마커를 정한다.
+	if (const FPDTutorialLine* T10a = Row(TEXT("T10a")); TestNotNull(TEXT("T10a"), T10a))
+	{
+		TestEqual(TEXT("T10a goes past Light11 first"), T10a->ObjectiveTag, FName(TEXT("Tut_Waypoint_Light11")));
+		TestEqual(TEXT("T10a then points at the side door"), T10a->ObjectiveNextTag, FName(TEXT("Tut_SideDoor")));
+	}
 	if (const FPDTutorialLine* T10b = Row(TEXT("T10b")); TestNotNull(TEXT("T10b"), T10b))
 	{
-		TestEqual(TEXT("T10b goes past Light11 first"), T10b->ObjectiveTag, FName(TEXT("Tut_Waypoint_Light11")));
-		TestEqual(TEXT("T10b then points at the side door"), T10b->ObjectiveNextTag, FName(TEXT("Tut_SideDoor")));
+		TestEqual(TEXT("T10b points at the side door"), T10b->ObjectiveTag, FName(TEXT("Tut_SideDoor")));
+		TestTrue(TEXT("T10b has no via point"), T10b->ObjectiveNextTag.IsNone());
 		TestTrue(TEXT("T10b has no map prompt"), T10b->Prompts.IsEmpty());
 	}
 	TestNull(TEXT("T12w renamed to T14"), Row(TEXT("T12w")));
@@ -123,16 +129,12 @@ bool FPDTutorialLineDataTest::RunTest(const FString&)
 		TestEqual(TEXT("T14 points at the window"), Window->ObjectiveTag, FName(TEXT("Tut_Window")));
 		TestFalse(TEXT("T14 has a break prompt"), Window->Prompts.IsEmpty());
 	}
-	// 창문을 깨고 내려가면(T11) 코어 1~5를 차례로 가리키고, 다 주우면 T16이 출구(시네마틱 지점)를 가리킨다.
+	// 창문을 깨고 내려가면(T11) 바닥의 코어는 줍든 말든 두고, 바로 출구(시네마틱 지점)를 가리킨다.
 	TestNull(TEXT("T15 replaced by T11"), Row(TEXT("T15")));
-	if (const FPDTutorialLine* Cores = Row(TEXT("T11")); TestNotNull(TEXT("T11"), Cores))
+	if (const FPDTutorialLine* T11 = Row(TEXT("T11")); TestNotNull(TEXT("T11"), T11))
 	{
-		TestEqual(TEXT("T11 points at the cores"), Cores->ObjectiveTag, FName(TEXT("Tut_Core")));
-		TestEqual(TEXT("T11 then plays T16"), Cores->ObjectiveDoneLine, FName(TEXT("T16")));
-	}
-	if (const FPDTutorialLine* Exit = Row(TEXT("T16")); TestNotNull(TEXT("T16"), Exit))
-	{
-		TestEqual(TEXT("T16 points at the exit"), Exit->ObjectiveTag, FName(TEXT("Tut_Cinematic")));
+		TestEqual(TEXT("T11 points at the exit"), T11->ObjectiveTag, FName(TEXT("Tut_Cinematic")));
+		TestTrue(TEXT("T11 no longer chains to T16"), T11->ObjectiveDoneLine.IsNone());
 	}
 	return true;
 }

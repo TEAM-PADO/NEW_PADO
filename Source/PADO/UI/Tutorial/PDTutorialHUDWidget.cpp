@@ -219,10 +219,11 @@ void UPDTutorialHUDWidget::StartNextLine()
 	}
 
 	float VoiceSeconds = 0.f;
-	if (VoiceComponent) VoiceComponent->Stop();
-	VoiceComponent = nullptr;
+	// 음성이 없는 줄(가방 단계 같은 키 안내)이 이어지면 앞 줄 음성은 끝까지 둔다. 새 음성이 있을 때만 앞 음성을 멈춘다.
 	if (USoundBase* Voice = Line.Voice.LoadSynchronous())
 	{
+		if (VoiceComponent) VoiceComponent->Stop();
+		VoiceComponent = nullptr;
 		VoiceSeconds = Voice->GetDuration();
 		VoiceComponent = UGameplayStatics::SpawnSound2D(this, Voice);
 	}
@@ -502,6 +503,15 @@ bool UPDTutorialHUDWidget::IsStepSatisfied(const FPDTutorialLine& Line) const
 
 void UPDTutorialHUDWidget::SetObjective(const FPDTutorialLine& Line)
 {
+	// 같은 목적지(최종 목표)를 가리키는 줄이 여럿이면(T10a·T10b → 쪽문) 먼저 뜬 줄의 마커를 그대로 둔다.
+	// 이미 도착한 목적지도 다시 띄우지 않는다.
+	const FName Destination = Line.ObjectiveNextTag.IsNone() ? Line.ObjectiveTag : Line.ObjectiveNextTag;
+	const FName ActiveDestination = ObjectiveNextTag.IsNone() ? ActiveObjectiveTag : ObjectiveNextTag;
+	if (ReachedObjectiveTags.Contains(Destination)
+		|| (ObjectiveTarget.IsValid() && ObjectiveSinceArrival < 0.f && ActiveDestination == Destination))
+	{
+		return;
+	}
 	SetObjective(Line.ObjectiveTag, Line.ObjectiveLabel, Line.ObjectiveArrivalRadius, Line.ObjectiveNextTag, Line.ObjectiveNextLabel);
 	ObjectiveDoneLine = Line.ObjectiveDoneLine;
 }
@@ -517,6 +527,7 @@ void UPDTutorialHUDWidget::CompleteObjective()
 {
 	// 도착 표시를 잠깐 보여 주고 사라진다(효과음 없음). 이어질 대사가 있으면 띄운다(그 대사가 다음 목표를 정한다).
 	ObjectiveSinceArrival = 0.f;
+	ReachedObjectiveTags.Add(ActiveObjectiveTag);
 	const FName DoneLine = ObjectiveDoneLine;
 	ObjectiveDoneLine = NAME_None;
 	if (!DoneLine.IsNone())
@@ -569,6 +580,7 @@ void UPDTutorialHUDWidget::SetObjective(const FName Tag, const FText& Label, con
 	TArray<AActor*> Found;
 	UGameplayStatics::GetAllActorsWithTag(this, Tag, Found);
 	ObjectiveTarget = Found.IsEmpty() ? nullptr : Found[0];
+	ActiveObjectiveTag = Tag;
 	ObjectiveGroupTag = NAME_None;
 	ObjectiveGroupTotal = ObjectiveGroupRemaining = 0;
 	ObjectiveDoneLine = NAME_None;
@@ -642,6 +654,7 @@ void UPDTutorialHUDWidget::TickObjective(const float DeltaSeconds)
 		if (bReached && !ObjectiveNextTag.IsNone())
 		{
 			// 중간 지점은 도착 표시 없이 바로 다음 목표로 넘긴다.
+			ReachedObjectiveTags.Add(ActiveObjectiveTag);
 			SetObjective(ObjectiveNextTag, ObjectiveNextLabel, 300.f, NAME_None, FText::GetEmpty());
 			return;
 		}
