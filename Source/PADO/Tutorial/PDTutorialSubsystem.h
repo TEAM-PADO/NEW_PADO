@@ -33,6 +33,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial", meta = (WorldContext = "WorldContextObject"))
 	static bool IsTutorialWorld(const UObject* WorldContextObject);
 
+	/** 튜토리얼에서 플레이어가 쓰러지면 부른다. RestartDelaySeconds 뒤 로딩창을 띄우고 튜토리얼 맵을 처음부터 다시 연다. 대사·목표 상태는 새 맵에서 처음부터 시작한다. */
+	static void RestartTutorialAfterDeath(const UObject* WorldContextObject, float RestartDelaySeconds = 2.5f);
+
 	/** 맵 이름이 튜토리얼 맵 이름과 같은지다. PIE 접두사(UEDPIE_0_)는 무시한다. */
 	static bool IsTutorialMapName(const FString& MapName, FName TutorialMap);
 

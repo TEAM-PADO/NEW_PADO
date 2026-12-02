@@ -27,6 +27,7 @@
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISubsystem.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "TimerManager.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
@@ -255,8 +256,10 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	if (LifeState.State == EPDLifeState::Alive && Event.NewHealth <= 0.0f)
 	{
+		// 튜토리얼은 혼자 하는 맵이라 살려 줄 동료가 없다. 기절 없이 바로 쓰러지고 처음부터 다시 한다.
+		const bool bDown = bCanBeDowned && !UPDTutorialSubsystem::IsTutorialWorld(Owner);
 		SetLifeState(
-			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
+			bDown ? EPDLifeState::Downed : EPDLifeState::Dead,
 			Event.Instigator,
 			Event.EffectCauser);
 	}
@@ -518,6 +521,12 @@ void UPDHealthComponent::ApplyLifeState()
 		}
 
 		if (!TryPlayDeathAnimation()) TryStartRagdoll();
+
+		// 튜토리얼에서 플레이어가 쓰러지면 잠시 뒤 로딩창과 함께 튜토리얼을 처음부터 다시 연다.
+		if (Character->HasAuthority() && Character->IsPlayerControlled() && UPDTutorialSubsystem::IsTutorialWorld(Character))
+		{
+			UPDTutorialSubsystem::RestartTutorialAfterDeath(Character);
+		}
 	}
 
 	BroadcastLifeStateChanged(PreviousState);

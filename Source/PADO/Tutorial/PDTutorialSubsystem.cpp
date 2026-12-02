@@ -71,6 +71,30 @@ void UPDTutorialSubsystem::CompleteTutorialAndReturnToMenu(const UObject* WorldC
 	}
 }
 
+void UPDTutorialSubsystem::RestartTutorialAfterDeath(const UObject* WorldContextObject, const float RestartDelaySeconds)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!World) return;
+	UE_LOG(LogPDUI, Log, TEXT("PD.Tutorial: player died, restarting the tutorial in %.1fs."), RestartDelaySeconds);
+	FTimerHandle Handle;
+	TWeakObjectPtr<UWorld> WeakWorld = World;
+	World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([WeakWorld]()
+	{
+		UWorld* Current = WeakWorld.Get();
+		if (!Current) return;
+		const FName TutorialMap = GetDefault<UPDUISettings>()->TutorialMap;
+		if (!OpenConfiguredMap(Current, TutorialMap))
+		{
+			UE_LOG(LogPDUI, Error, TEXT("PD.Tutorial: cannot reopen the tutorial map after death."));
+			return;
+		}
+		if (UPDLoadingScreenSubsystem* Loading = Current->GetGameInstance() ? Current->GetGameInstance()->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
+		{
+			Loading->ShowForTravel(TutorialMap.ToString());
+		}
+	}), FMath::Max(RestartDelaySeconds, 0.1f), false);
+}
+
 bool UPDTutorialSubsystem::IsTutorialMapName(const FString& MapName, const FName TutorialMap)
 {
 	if (TutorialMap.IsNone()) return false;
