@@ -82,6 +82,9 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     IdleCameraPose.ArmLength = 300.f;
     IdleCameraPose.SocketOffset = FVector(0.f, 55.f, 65.f);
     IdleCameraPose.FieldOfView = 90.f;
+    IndoorIdleCameraPose.ArmLength = 100.f;
+    IndoorIdleCameraPose.SocketOffset = FVector(0.f, 40.f, 65.f);
+    IndoorIdleCameraPose.FieldOfView = 100.f;
     ShoulderedCameraPose.ArmLength = 160.f;
     ShoulderedCameraPose.SocketOffset = FVector(0.f, 60.f, 50.f);
     ShoulderedCameraPose.FieldOfView = 85.f;
@@ -747,7 +750,7 @@ const FPDAimCameraPose& ATPSCharacterBase::GetAimCameraPose(EPDAimState State) c
     case EPDAimState::Shouldered: return ShoulderedCameraPose;
     case EPDAimState::Aiming: return AimingCameraPose;
     case EPDAimState::Idle:
-    default: return IdleCameraPose;
+    default: return bIndoorCamera ? IndoorIdleCameraPose : IdleCameraPose;
     }
 }
 

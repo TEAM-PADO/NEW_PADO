@@ -138,4 +138,47 @@ bool FPDCameraBoomTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDIndoorCameraTest, "PADO.Character.IndoorCamera",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 실내 고정 뷰를 켜면 짧은 거리와 넓은 화각으로 옮기고, 끄면 원래 뷰로 돌아오는지 확인한다. */
+bool FPDIndoorCameraTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ATPSCharacterBase* Body = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World) : nullptr;
+	if (!TestNotNull(TEXT("실내 고정 뷰 시험 몸"), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	const auto Settle = [Body]()
+	{
+		for (int32 Step = 0; Step < 120; ++Step)
+		{
+			Body->Tick(1.f / 60.f);
+		}
+	};
+	Settle();
+	const float NormalArmLength = Body->CameraBoom->TargetArmLength;
+	const FVector NormalOffset = Body->CameraBoom->SocketOffset;
+	const float NormalFieldOfView = Body->FollowCamera->FieldOfView;
+	TestFalse(TEXT("기본은 지금 뷰"), Body->IsIndoorCamera());
+
+	Body->ToggleIndoorCamera();
+	Settle();
+	TestTrue(TEXT("실내 뷰로 전환됨"), Body->IsIndoorCamera());
+	TestTrue(TEXT("실내 뷰의 짧은 거리"), Body->CameraBoom->TargetArmLength < NormalArmLength - 50.f);
+	TestTrue(TEXT("실내 뷰도 어깨 높이 유지"), FMath::IsNearlyEqual(Body->CameraBoom->SocketOffset.Z, NormalOffset.Z, 0.5));
+	TestTrue(TEXT("실내 뷰의 넓은 화각"), Body->FollowCamera->FieldOfView > NormalFieldOfView + 5.f);
+
+	Body->ToggleIndoorCamera();
+	Settle();
+	TestTrue(TEXT("끄면 원래 거리"), FMath::IsNearlyEqual(Body->CameraBoom->TargetArmLength, NormalArmLength, 0.5f));
+	TestTrue(TEXT("끄면 원래 어깨 위치"), Body->CameraBoom->SocketOffset.Equals(NormalOffset, 0.5f));
+	TestTrue(TEXT("끄면 원래 화각"), FMath::IsNearlyEqual(Body->FollowCamera->FieldOfView, NormalFieldOfView, 0.5f));
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
 #endif
