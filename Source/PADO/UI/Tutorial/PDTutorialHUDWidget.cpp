@@ -236,7 +236,7 @@ void UPDTutorialHUDWidget::StartNextLine()
 		if (VoiceComponent) VoiceComponent->Stop();
 		VoiceComponent = nullptr;
 		VoiceSeconds = Voice->GetDuration();
-		VoiceComponent = UGameplayStatics::SpawnSound2D(this, Voice);
+		VoiceComponent = UGameplayStatics::SpawnSound2D(this, Voice, VoiceVolumeMultiplier);
 	}
 	LineRemaining = ResolveLineSeconds(Line, VoiceSeconds);
 

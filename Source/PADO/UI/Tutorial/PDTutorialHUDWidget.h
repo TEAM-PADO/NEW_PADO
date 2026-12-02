@@ -76,6 +76,13 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Tutorial|Objective", meta = (ClampMin = "0"))
 	float ObjectiveEdgeMargin = 70.f;
 
+	/**
+	 * 무전 음성 볼륨 배율이다. 음성은 지금처럼 효과음(SCL_Effects)·마스터 음량 설정을 따르고, 그 위에 이 배율을 곱한다.
+	 * 원본 WAV는 최대 -1.4dBFS로 정규화되어 있어 2.0(+6dB)이면 큰 소리와 겹칠 때 출력 단계에서 깎일 수 있다.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Tutorial", meta = (ClampMin = "0", UIMax = "4"))
+	float VoiceVolumeMultiplier = 2.0f;
+
 
 	/** 대사 사이 기본 여유(초)다. 음성 끝과 다음 줄 사이에 더한다. */
 	UPROPERTY(EditAnywhere, Category = "Tutorial", meta = (ClampMin = "0")) float LineGapSeconds = 0.35f;
