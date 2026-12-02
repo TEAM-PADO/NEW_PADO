@@ -118,6 +118,14 @@ bool UPDExecuteGameplayCueFragment::Execute(
 		return false;
 	}
 
+	// 맞은 대상이 Cue를 막아 둔 ASC(부서지는 물체 등)면 탄착 연출을 내지 않는다.
+	// 연출 전용 경로(ExecuteGameplayCue_NonReplicated)는 엔진의 bSuppressGameplayCues 검사를 거치지 않으므로 여기서 거른다.
+	if ((Context.TargetAbilitySystem && Context.TargetAbilitySystem != Context.SourceAbilitySystem && Context.TargetAbilitySystem->bSuppressGameplayCues)
+		|| (ScopedAbilitySystem != Context.SourceAbilitySystem && ScopedAbilitySystem->bSuppressGameplayCues))
+	{
+		return true;
+	}
+
 	// 주기에 해당하지 않는 발은 건너뛴다. 실패가 아니다.
 	if (!ShouldPlayForShot(Context.ShotIndex))
 	{

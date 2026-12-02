@@ -5,6 +5,7 @@
 #include "GameFramework/Actor.h"
 #include "PDBreakableActor.generated.h"
 
+class UBoxComponent;
 class UGeometryCollectionComponent;
 class UNiagaraSystem;
 class UPDAbilitySystemComponent;
@@ -55,6 +56,7 @@ public:
 	APDBreakableActor();
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -76,6 +78,20 @@ protected:
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
 	TObjectPtr<UGeometryCollectionComponent> Fragments;
+
+	/**
+	 * 깨지기 전 메시의 경계 상자 전체를 막는 충돌이다. bBlockWholeBounds를 켜면 쓴다.
+	 * 창문처럼 메시의 단순 충돌이 틀(창틀)에만 있고 유리 면에는 없을 때, 유리에 맞은 탄도 이 물체를 맞힌 것으로 치고
+	 * 캐릭터도 깨지기 전 유리를 지나가지 못하게 한다. 깨지면 꺼진다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
+	TObjectPtr<UBoxComponent> BoundsBlocker;
+
+	/** 메시 경계 상자 전체를 충돌로 막는다(평평한 창문용). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
+	bool bBlockWholeBounds = false;
+
+	void UpdateBoundsBlocker();
 
 	UPROPERTY(VisibleAnywhere, Category = "PD|Breakable")
 	TObjectPtr<UPDAbilitySystemComponent> AbilitySystem;

@@ -4,6 +4,7 @@
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "CollisionQueryParams.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -46,6 +47,13 @@ APDBreakableActor::APDBreakableActor()
 	IntactMesh->SetCollisionProfileName(PDBreakable::IntactCollisionProfile);
 	SetRootComponent(IntactMesh);
 
+	BoundsBlocker = CreateDefaultSubobject<UBoxComponent>(TEXT("BoundsBlocker"));
+	BoundsBlocker->SetupAttachment(IntactMesh);
+	BoundsBlocker->SetCollisionProfileName(PDBreakable::IntactCollisionProfile);
+	BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BoundsBlocker->SetHiddenInGame(true);
+	BoundsBlocker->SetCanEverAffectNavigation(false);
+
 	Fragments = CreateDefaultSubobject<UGeometryCollectionComponent>(TEXT("Fragments"));
 	Fragments->SetupAttachment(IntactMesh);
 	Fragments->SetHiddenInGame(true);
@@ -62,6 +70,8 @@ APDBreakableActor::APDBreakableActor()
 	AbilitySystem = CreateDefaultSubobject<UPDAbilitySystemComponent>(TEXT("AbilitySystem"));
 	AbilitySystem->SetIsReplicated(true);
 	AbilitySystem->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
+	// 총알의 탄착 Cue(GCN_ImpactDefault)는 몸에 맞은 피 효과다. 맞은 대상의 ASC로 재생되므로 유리·나무 같은 물체에서는 막는다.
+	AbilitySystem->bSuppressGameplayCues = true;
 	HealthAttributes = CreateDefaultSubobject<UPDHealthAttributeSet>(TEXT("HealthAttributes"));
 	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
 }
@@ -71,9 +81,31 @@ UAbilitySystemComponent* APDBreakableActor::GetAbilitySystemComponent() const
 	return AbilitySystem;
 }
 
+void APDBreakableActor::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	UpdateBoundsBlocker();
+}
+
+void APDBreakableActor::UpdateBoundsBlocker()
+{
+	if (!BoundsBlocker || !IntactMesh) return;
+	if (!bBlockWholeBounds || BreakState.bBroken || !IntactMesh->GetStaticMesh())
+	{
+		BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		return;
+	}
+	// 메시 로컬 경계 상자를 그대로 덮는다. 아주 얇은 면(유리)도 탄이 지나치지 않게 최소 두께를 둔다.
+	const FBox Local = IntactMesh->GetStaticMesh()->GetBoundingBox();
+	BoundsBlocker->SetRelativeLocation(Local.GetCenter());
+	BoundsBlocker->SetBoxExtent(Local.GetExtent().ComponentMax(FVector(2.f)));
+	BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+}
+
 void APDBreakableActor::BeginPlay()
 {
 	Super::BeginPlay();
+	UpdateBoundsBlocker();
 
 	AbilitySystem->InitAbilityActorInfo(this, this);
 	if (HasAuthority())
@@ -159,6 +191,7 @@ void APDBreakableActor::ApplyBreakState()
 	// 깨지기 전 모습은 숨기고, 더는 공격을 받지도 길을 막지도 않는다.
 	IntactMesh->SetHiddenInGame(true);
 	IntactMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (BoundsBlocker) BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// 데디케이티드 서버는 보여 줄 화면이 없다. 늦게 받은 쪽은 이미 끝난 파괴를 다시 재생하지 않는다.
 	const double Now = GetServerTime();
