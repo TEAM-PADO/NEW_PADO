@@ -192,6 +192,17 @@ void UPDTutorialHUDWidget::ClearAll()
 	SetSubtitleVisible(false);
 }
 
+void UPDTutorialHUDWidget::CutRadio()
+{
+	if (VoiceComponent) VoiceComponent->Stop();
+	VoiceComponent = nullptr;
+	Queue.Reset();
+	Current.Reset();
+	ClearPrompts();
+	SetSubtitleVisible(false);
+	UE_LOG(LogPDUI, Log, TEXT("PD.Tutorial: radio cut."));
+}
+
 void UPDTutorialHUDWidget::ClearPrompts()
 {
 	for (const FPromptView& View : Prompts)

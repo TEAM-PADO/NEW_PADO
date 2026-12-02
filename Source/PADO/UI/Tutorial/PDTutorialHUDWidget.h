@@ -27,6 +27,8 @@ class PADO_API UPDTutorialHUDWidget : public UPDUserWidget
 public:
 	/** 대사를 차례로 재생한다. 재생 중이면 뒤에 붙인다. */
 	void EnqueueLines(const TArray<FPDTutorialLine>& Lines);
+	/** 무전이 끊긴다: 재생 중인 음성을 멈추고, 지금 줄·기다리는 줄·자막·키 안내를 모두 내린다. 목표 마커는 그대로 둔다. */
+	void CutRadio();
 
 	/** 남은 대사와 키 안내를 모두 지우고 음성을 멈춘다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Tutorial")

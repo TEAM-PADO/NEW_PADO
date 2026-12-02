@@ -71,6 +71,46 @@ void UPDTutorialSubsystem::CompleteTutorialAndReturnToMenu(const UObject* WorldC
 	}
 }
 
+void UPDTutorialSubsystem::PlayTutorialLines(const UObject* WorldContextObject, const TArray<FName>& LineIds)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+	UPDTutorialSubsystem* Self = Instance ? Instance->GetSubsystem<UPDTutorialSubsystem>() : nullptr;
+	APlayerController* Controller = Instance ? Instance->GetFirstLocalPlayerController(World) : nullptr;
+	if (!Self || !Controller) return;
+	if (Self->PlayedLinesWorld.Get() != World)
+	{
+		Self->PlayedLineIds.Reset();
+		Self->PlayedLinesWorld = World;
+	}
+	TArray<FName> Fresh;
+	for (const FName& Id : LineIds)
+	{
+		if (!Self->PlayedLineIds.Contains(Id))
+		{
+			Self->PlayedLineIds.Add(Id);
+			Fresh.Add(Id);
+		}
+	}
+	if (Fresh.IsEmpty()) return;
+	if (UPDTutorialHUDWidget* HUD = Self->FindOrCreateHUD(Controller))
+	{
+		HUD->EnqueueLines(ResolveLines(Fresh, nullptr));
+	}
+}
+
+void UPDTutorialSubsystem::CutTutorialRadio(const UObject* WorldContextObject)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+	UPDTutorialSubsystem* Self = Instance ? Instance->GetSubsystem<UPDTutorialSubsystem>() : nullptr;
+	APlayerController* Controller = Instance ? Instance->GetFirstLocalPlayerController(World) : nullptr;
+	if (UPDTutorialHUDWidget* HUD = Self && Controller ? Self->FindOrCreateHUD(Controller) : nullptr)
+	{
+		HUD->CutRadio();
+	}
+}
+
 void UPDTutorialSubsystem::RestartTutorialAfterDeath(const UObject* WorldContextObject, const float RestartDelaySeconds)
 {
 	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
