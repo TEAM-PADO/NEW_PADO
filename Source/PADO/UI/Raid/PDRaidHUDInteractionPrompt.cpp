@@ -16,6 +16,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
+#include "Interaction/Door/PDDoorActor.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
@@ -220,7 +222,9 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 	const auto* Gate = Cast<APDFieldExitGate>(Target);
 	const auto* ChargePoint = Cast<APDCaveChargePoint>(Target);
 	// The gate's CanInteract has already checked the offset console that E will use.
-	const bool bReady = bHasTarget && (Gate || Interaction->CanReachTarget(Target));
+	// 문·시체처럼 기준점이 바닥에 있는 대상은 기준점까지의 시선이 바닥에 막힌다. 그때는 실제로 잡힌 컴포넌트의 가운데로 다시 본다.
+	const bool bReady = bHasTarget && (Gate || Interaction->CanReachTarget(Target)
+		|| (AimedComponent && Interaction->CanReachTargetComponent(AimedComponent, AimedComponent->Bounds.Origin)));
 	FVector VisibleAnchor = FVector::ZeroVector;
 	FText Name, Action;
 	const auto ProjectAnchor = [&](AActor* Candidate, const FVector& Anchor)
@@ -235,7 +239,9 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 	{
 		const auto* Item = Cast<APDWorldItemActor>(Candidate);
 		const auto* Box = Cast<APDLootBoxActor>(Candidate);
-		if (!Item && !Box && !Candidate->FindComponentByClass<UPDCorpseLootComponent>()) return false;
+		// 문도 상자와 같은 안내를 쓴다. 잠긴 문은 "잠김"으로 알린다(여는 동작·덜컹거림은 문이 맡는다).
+		const auto* Door = Cast<APDDoorActor>(Candidate);
+		if (!Item && !Box && !Door && !Candidate->FindComponentByClass<UPDCorpseLootComponent>()) return false;
 		if (!bReady && Interaction->GetDistanceToTarget(Candidate) <= Interaction->GetInteractionReach()) return false;
 		if (!bReady && !Item && !Box && AllyMarkers.ContainsByPredicate([Candidate](const FAllyMarker& Marker)
 			{ return Marker.Body.Get() == Candidate && Marker.LifeState == EPDLifeState::Dead; })) return false;
@@ -252,7 +258,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 			Context.AimedComponent = Component;
 			const UObject* Interactable = UPDInteractionComponent::FindInteractable(Candidate, Context);
 			Corpse = Cast<UPDCorpseLootComponent>(Interactable);
-			if (Box ? Interactable != Box : (!Corpse || Corpse->GetContainer().IsEmpty())) return false;
+			if (Box || Door ? Interactable != Candidate : (!Corpse || Corpse->GetContainer().IsEmpty())) return false;
 		}
 
 		FVector Anchor;
@@ -260,13 +266,20 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 		{
 			Anchor = Corpse->GetAccessLocation() + FVector(0.f, 0.f, 18.f);
 		}
+		else if (Door)
+		{
+			// 문짝과 문틀을 합친 가운데에 둔다.
+			FVector Extent;
+			Candidate->GetActorBounds(true, Anchor, Extent);
+		}
 		else
 		{
 			FVector Center, Extent;
 			Candidate->GetActorBounds(true, Center, Extent);
 			Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
 		}
-		if (!ProjectAnchor(Candidate, Anchor))
+		// 땅에 누운 시체는 기준점이 지면과 붙어 작은 둔덕에도 가린다. 조금 높인 점도 본다.
+		if (!ProjectAnchor(Candidate, Anchor) && !(Corpse && ProjectAnchor(Candidate, Anchor + FVector(0.f, 0.f, 50.f))))
 		{
 			return false;
 		}
@@ -285,6 +298,18 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 			Name = Box->GetLootContainer() ? Box->GetLootContainer()->GetDisplayName() : FText::GetEmpty();
 			if (Name.IsEmpty()) Name = UPDInteractionPromptWidget::Text(TEXT("Prompt.LootBoxName"));
 			Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
+		}
+		else if (Door && UPDTutorialSubsystem::IsTutorialWorld(Door))
+		{
+			// 튜토리얼은 상태(잠김·열기·닫기) 없이 "문"만 보인다. 레이드 문은 아래처럼 상태를 보인다.
+			Action = NSLOCTEXT("PADO.Door", "Name", "문");
+		}
+		else if (Door)
+		{
+			Name = NSLOCTEXT("PADO.Door", "Name", "문");
+			Action = Door->IsOpen() ? NSLOCTEXT("PADO.Door", "Close", "닫기")
+				: Door->IsLocked() ? NSLOCTEXT("PADO.Door", "Locked", "잠김")
+				: UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
 		}
 		else
 		{
