@@ -40,7 +40,7 @@ Material_ArmorPlate,Item.Id.Material.ArmorPlate,보강판,Material,20,0.8,False,
 Material_ReinforcedFiber,Item.Id.Material.ReinforcedFiber,강화 섬유,Material,20,0.1,False,0,48,-1,,,0,None,"중간 북쪽·시청 접근부, 보스 랜덤 묶음",NPC 구매 불가
 Material_FrameParts,Item.Id.Material.FrameParts,프레임 부품,Material,20,0.6,False,0,48,-1,,,0,None,주차장·정비 보관함,NPC 구매 불가
 Material_CoreFragment,Item.Id.Material.CoreFragment,코어 조각,Material,20,0.2,False,0,20,-1,,,0,None,"남쪽부터 중간·북쪽 코어 보관함, 주민 전리품",NPC 구매 불가
-Core_Lesser,Item.Id.Core.Lesser,하급 코어,Core,20,0.2,False,0,80,-1,첫 코어 의뢰,Material_CoreFragment:4,1,CoreSpecialist,"첫 코어 의뢰 보상, 제작, 보스 공용 전리품",연구 성장에 직접 소비. 환급 없음
+Core_Lesser,Item.Id.Core.Lesser,코어,Core,20,0.2,False,0,80,-1,첫 코어 의뢰,Material_CoreFragment:4,1,CoreSpecialist,"첫 코어 의뢰 보상, 제작, 보스 공용 전리품",연구 성장에 직접 소비. 환급 없음
 Record_WestMaintenance,Item.Id.Material.Record.WestMaintenance,서쪽 정비 기록,Material,1,0.1,False,0,0,-1,원정 가방 의뢰 수락,,0,None,카르카스 서쪽 정비소 작업대,의뢰 수락자마다 개인 회수 1개. 제출 시 소비. 실패·버림으로 잃으면 재회수 가능. 안전주머니 물품은 옮겨 제출
 Record_ProtectiveEquipment,Item.Id.Material.Record.ProtectiveEquipment,보호장비 자료,Material,1,0.1,False,0,0,-1,중장갑 장비 의뢰 수락,,0,None,카르카스 동쪽 전문 보관소,의뢰 수락자마다 개인 회수 1개. 제출 시 소비. 실패·버림으로 잃으면 재회수 가능. 안전주머니 물품은 옮겨 제출
 Record_FirearmMaintenance,Item.Id.Material.Record.FirearmMaintenance,화기 정비 기록,Material,1,0.1,False,0,0,-1,장거리 화기 의뢰 수락,,0,None,카르카스 동쪽 관측·화기 보관 지점,의뢰 수락자마다 개인 회수 1개. 제출 시 소비. 실패·버림으로 잃으면 재회수 가능. 안전주머니 물품은 옮겨 제출

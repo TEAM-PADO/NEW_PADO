@@ -125,7 +125,7 @@ Item.Item.Id.Material.ArmorPlate,보강판
 Item.Item.Id.Material.ReinforcedFiber,강화 섬유
 Item.Item.Id.Material.FrameParts,프레임 부품
 Item.Item.Id.Material.CoreFragment,코어 조각
-Item.Item.Id.Core.Lesser,하급 코어
+Item.Item.Id.Core.Lesser,코어
 Item.Item.Id.Trophy.BossStatue,시청 보스 조각상
 Item.Item.Id.Trophy.OldCamera,오래된 카메라
 Item.Item.Id.Trophy.DeskClock,탁상 시계
@@ -178,7 +178,7 @@ Research.Research_CarryWeight.Unit,kg
 Research.Research_RunNoise.Title,달리기 소리 반경
 Research.Research_RunNoise.Unit,m
 Quest.Quest_FirstAmmo.Briefing,브루노는 지급받는 탄약만으로 매번 원정을 버티기 어렵다고 말합니다. 화약을 가져오면 탄약 제작에 필요한 준비를 도와주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요.
-Quest.Quest_FirstCore.Briefing,공원 조사 보고를 들은 엘리오 박사는 다음 원정에 남길 수 있는 준비를 보여주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 하급 코어 하나로 정제하고 연구를 시작하세요.
+Quest.Quest_FirstCore.Briefing,공원 조사 보고를 들은 엘리오 박사는 다음 원정에 남길 수 있는 준비를 보여주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 코어 하나로 정제하고 연구를 시작하세요.
 Quest.Quest_Shotgun.Briefing,좁은 골목에서는 상대와 거리를 벌리기 어려울 때가 있습니다. 브루노가 가까운 거리에서 쓸 샷건을 준비해 주기로 했습니다. 금속 조각과 장비 부품을 가져오세요.
 Quest.Quest_Rifle.Briefing,넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 장비 부품 두 개를 전달하세요.
 Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 금속 조각과 장비 부품, 정밀 부품을 모아 브루노에게 전달하세요."
