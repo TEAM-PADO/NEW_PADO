@@ -8,7 +8,7 @@ public class PADOEditor : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateIncludePaths.Add(ModuleDirectory);
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "DataValidation" });
-		PrivateDependencyModuleNames.AddRange(new[] { "PADO", "UnrealEd", "EngineSettings", "MessageLog", "AssetRegistry", "StateTreeModule", "UMG", "UMGEditor", "Slate", "SlateCore", "ToolMenus", "InputCore", "CommonInput", "RenderCore", "RHI", "ImageCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "PADO", "UnrealEd", "EngineSettings", "MessageLog", "AssetRegistry", "StateTreeModule", "UMG", "UMGEditor", "Slate", "SlateCore", "ToolMenus", "InputCore", "CommonInput", "RenderCore", "RHI", "ImageCore", "PythonScriptPlugin" });
 
 		// Tutorial: 부서지는 오브젝트 조각 도구(UPDFractureToolLibrary)
 		PrivateDependencyModuleNames.AddRange(new[] { "GeometryCollectionEngine", "FractureEngine", "PlanarCut", "DataflowCore", "DataflowEngine", "Chaos" });
