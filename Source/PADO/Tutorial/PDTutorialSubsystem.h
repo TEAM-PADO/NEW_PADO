@@ -29,7 +29,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial")
 	static bool IsTutorialCompleted();
 
+	/** 이 월드가 UPDUISettings::TutorialMap인지다. ESC 메뉴의 "튜토리얼 건너뛰기" 표시에 쓴다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial", meta = (WorldContext = "WorldContextObject"))
+	static bool IsTutorialWorld(const UObject* WorldContextObject);
+
+	/** 맵 이름이 튜토리얼 맵 이름과 같은지다. PIE 접두사(UEDPIE_0_)는 무시한다. */
+	static bool IsTutorialMapName(const FString& MapName, FName TutorialMap);
+
+	/** 이 플레이어의 튜토리얼 무전 HUD를 찾거나 만든다. UPDUISettings::TutorialHUDClass가 없으면 nullptr이다. */
+	class UPDTutorialHUDWidget* FindOrCreateHUD(APlayerController* PlayerController);
+
+	/** 대사 표에서 id 순서대로 대사를 찾는다. 없는 id는 경고하고 건너뛴다. Table이 없으면 설정의 TutorialLineTable을 쓴다. */
+	static TArray<struct FPDTutorialLine> ResolveLines(const TArray<FName>& LineIds, const class UDataTable* Table = nullptr);
+
 private:
+	TWeakObjectPtr<class UPDTutorialHUDWidget> HUD;
+
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 
 	/** 첫 실행 튜토리얼로 보내야 하는 메인 메뉴 월드인지 판정한다. */

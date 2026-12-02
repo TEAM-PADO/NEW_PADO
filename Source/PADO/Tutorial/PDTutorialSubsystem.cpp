@@ -12,6 +12,12 @@
 #include "TimerManager.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
+#include "UI/Loading/PDLoadingScreenSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "UI/Tutorial/PDTutorialHUDWidget.h"
+#include "Engine/DataTable.h"
+#include "Tutorial/Struct/PDTutorialLine.h"
+#include "GameFramework/PlayerController.h"
 
 namespace PDTutorial
 {
@@ -51,10 +57,85 @@ void UPDTutorialSubsystem::CompleteTutorialAndReturnToMenu(const UObject* WorldC
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("PD.Tutorial: GameUserSettings is not UPDGameUserSettings; completion was not saved."));
 	}
-	if (!OpenConfiguredMap(WorldContextObject, GetDefault<UPDUISettings>()->MainMenuMap))
+	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
+	if (!OpenConfiguredMap(WorldContextObject, MenuMap))
 	{
 		UE_LOG(LogPDUI, Error, TEXT("PD.Tutorial: cannot resolve the main menu map after the tutorial."));
+		return;
 	}
+	// 시네마틱이 끝나 카메라가 돌아온 월드가 보이지 않도록 이동을 부른 이 프레임에 로딩창을 덮는다.
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (UPDLoadingScreenSubsystem* Loading = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
+	{
+		Loading->ShowForTravel(MenuMap.ToString());
+	}
+}
+
+bool UPDTutorialSubsystem::IsTutorialMapName(const FString& MapName, const FName TutorialMap)
+{
+	if (TutorialMap.IsNone()) return false;
+	const FString Wanted = FPackageName::GetShortName(TutorialMap.ToString());
+	// PIE 월드 이름은 UEDPIE_<n>_ 접두사가 붙는다. 다른 맵이 이름 끝만 같아지지 않도록 접두사를 떼고 비교한다.
+	FString Name = FPackageName::GetShortName(MapName);
+	if (Name.StartsWith(TEXT("UEDPIE_")))
+	{
+		int32 Separator = INDEX_NONE;
+		if (Name.RightChop(7).FindChar(TEXT('_'), Separator)) Name.RightChopInline(7 + Separator + 1);
+	}
+	return Name.Equals(Wanted, ESearchCase::IgnoreCase);
+}
+
+bool UPDTutorialSubsystem::IsTutorialWorld(const UObject* WorldContextObject)
+{
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	return World && IsTutorialMapName(World->GetMapName(), GetDefault<UPDUISettings>()->TutorialMap);
+}
+
+UPDTutorialHUDWidget* UPDTutorialSubsystem::FindOrCreateHUD(APlayerController* PlayerController)
+{
+	if (!PlayerController || !PlayerController->IsLocalController()) return nullptr;
+	if (UPDTutorialHUDWidget* Existing = HUD.Get();
+		Existing && Existing->GetOwningPlayer() == PlayerController && Existing->IsInViewport())
+	{
+		return Existing;
+	}
+	TSubclassOf<UPDTutorialHUDWidget> Class = GetDefault<UPDUISettings>()->TutorialHUDClass.LoadSynchronous();
+	if (!Class)
+	{
+		// WBP가 없어도 기본 레이아웃으로 자막과 키 안내를 보여 준다.
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Tutorial: TutorialHUDClass is not set or failed to load; using the native default layout."));
+		Class = UPDTutorialHUDWidget::StaticClass();
+	}
+	UPDTutorialHUDWidget* Created = CreateWidget<UPDTutorialHUDWidget>(PlayerController, Class);
+	if (!Created) return nullptr;
+	// 기본 레이아웃(HUD·메뉴)과 별도로 플레이어 화면에 올린다. HUD 층 스택에 넣으면 기존 레이드 HUD가 비활성화된다.
+	Created->AddToPlayerScreen(5);
+	HUD = Created;
+	return Created;
+}
+
+TArray<FPDTutorialLine> UPDTutorialSubsystem::ResolveLines(const TArray<FName>& LineIds, const UDataTable* Table)
+{
+	TArray<FPDTutorialLine> Lines;
+	if (!Table) Table = GetDefault<UPDUISettings>()->TutorialLineTable.LoadSynchronous();
+	if (!Table || Table->GetRowStruct() != FPDTutorialLine::StaticStruct())
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Tutorial: tutorial line table is missing or has the wrong row struct."));
+		return Lines;
+	}
+	for (const FName& Id : LineIds)
+	{
+		if (const FPDTutorialLine* Row = Table->FindRow<FPDTutorialLine>(Id, TEXT("PD.Tutorial"), false))
+		{
+			FPDTutorialLine& Line = Lines.Add_GetRef(*Row);
+			Line.Id = Id;
+		}
+		else
+		{
+			UE_LOG(LogPDUI, Warning, TEXT("PD.Tutorial: line '%s' is not in %s."), *Id.ToString(), *Table->GetName());
+		}
+	}
+	return Lines;
 }
 
 void UPDTutorialSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)

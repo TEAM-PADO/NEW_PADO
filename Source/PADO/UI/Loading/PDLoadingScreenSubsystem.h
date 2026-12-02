@@ -34,6 +34,12 @@ public:
 	virtual UWorld* GetTickableGameObjectWorld() const override;
 
 	bool IsShowing() const { return bShowing; }
+
+	/**
+	 * 맵 이동을 부른 바로 그 프레임에 로딩창을 띄우고 한 번 그린다. 이동 요청과 실제 맵 읽기 사이에
+	 * 지금 월드가 한 프레임이라도 보이지 않게 한다(예: 튜토리얼 시네마틱이 끝나고 메인 메뉴로 갈 때).
+	 */
+	void ShowForTravel(const FString& MapName);
 	bool RememberRaidResult(UWorld* RaidWorld, bool bExtracted);
 	void AcknowledgeRaidResult(const UWorld* RaidWorld);
 	bool IsShowingRaidReturn() const;
