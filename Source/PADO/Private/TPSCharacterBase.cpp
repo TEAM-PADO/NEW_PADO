@@ -18,6 +18,7 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/Character/PDCameraBoomComponent.h"
 #include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDFirstPersonAimComponent.h"
@@ -87,7 +88,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     AimingCameraPose.ArmLength = 110.f;
     AimingCameraPose.SocketOffset = FVector(0.f, 45.f, 45.f);
     AimingCameraPose.FieldOfView = 60.f;
-    CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+    CameraBoom = CreateDefaultSubobject<UPDCameraBoomComponent>(TEXT("CameraBoom"));
     CameraBoom->SetupAttachment(GetRootComponent());
     CameraBoom->TargetArmLength = IdleCameraPose.ArmLength;
     CameraBoom->SocketOffset = IdleCameraPose.SocketOffset;
