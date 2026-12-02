@@ -5,6 +5,7 @@
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
@@ -142,6 +143,10 @@ void APDGunAICharacter::ApplyMaxHealth()
 	if (!ASC || !ASC->GetSet<UPDHealthAttributeSet>()) return;
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), MaxHealth);
+	if (AttackPowerBonus > 0.f && ASC->GetSet<UPDCombatAttributeSet>())
+	{
+		ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetAttackPowerAttribute(), AttackPowerBonus);
+	}
 	bHealthApplied = true;
 }
 
