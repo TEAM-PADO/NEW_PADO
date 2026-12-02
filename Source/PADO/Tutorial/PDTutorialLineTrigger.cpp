@@ -8,6 +8,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Tutorial/PDTutorialSubsystem.h"
 #include "UI/PDUILog.h"
+#include "UI/Loading/PDLoadingScreenSubsystem.h"
+#include "TimerManager.h"
 #include "UI/Tutorial/PDTutorialHUDWidget.h"
 
 APDTutorialLineTrigger::APDTutorialLineTrigger()
@@ -26,6 +28,33 @@ void APDTutorialLineTrigger::BeginPlay()
 	Super::BeginPlay();
 	Trigger->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::HandleBeginOverlap);
 	if (bHideActorsOnBeginPlay) HideActors();
+	if (bPlayOnStart)
+	{
+		GetWorldTimerManager().SetTimer(StartTimer, this, &ThisClass::PollPlayOnStart, 0.1f, true);
+	}
+}
+
+void APDTutorialLineTrigger::PollPlayOnStart()
+{
+	if (bTriggered)
+	{
+		GetWorldTimerManager().ClearTimer(StartTimer);
+		return;
+	}
+	if (bStartCountdown)
+	{
+		// 기다린 뒤 한 번 띄운다. 그 사이 상자를 밟아 이미 떴으면 위에서 끝난다.
+		GetWorldTimerManager().ClearTimer(StartTimer);
+		const APlayerController* Controller = GetGameInstance() ? GetGameInstance()->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+		TriggerFor(Controller ? Controller->GetPawn() : nullptr);
+		return;
+	}
+	const UGameInstance* Instance = GetGameInstance();
+	const APlayerController* Controller = Instance ? Instance->GetFirstLocalPlayerController(GetWorld()) : nullptr;
+	const UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr;
+	if (!Controller || !Controller->GetPawn() || (Loading && Loading->IsShowing())) return;
+	bStartCountdown = true;
+	GetWorldTimerManager().SetTimer(StartTimer, this, &ThisClass::PollPlayOnStart, FMath::Max(StartDelay, 0.01f), false);
 }
 
 void APDTutorialLineTrigger::HandleBeginOverlap(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, int32, bool, const FHitResult&)

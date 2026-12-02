@@ -611,7 +611,13 @@ void UPDTutorialHUDWidget::TickObjective(const float DeltaSeconds)
 	const APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
 	if (!Target || !Pawn || !Controller->PlayerCameraManager) return;
 
-	const FVector TargetLocation = Target->GetActorLocation();
+	// 문·창문처럼 상호작용 안내가 뜨는 대상은 안내와 같은 자리(충돌 경계 가운데)를 가리킨다. 기준점은 바닥·경첩에 있다.
+	FVector TargetLocation = Target->GetActorLocation();
+	if (Target->IsA<APDDoorActor>() || Target->IsA<APDBreakableActor>())
+	{
+		FVector Extent;
+		Target->GetActorBounds(true, TargetLocation, Extent);
+	}
 	const float Distance = FVector::Dist(Pawn->GetActorLocation(), TargetLocation);
 	if (ObjectiveSinceArrival < 0.f)
 	{

@@ -21,6 +21,16 @@ public:
 	APDTutorialLineTrigger();
 
 	/** 차례로 재생할 대사 id(대사 표의 행 이름)다. 줄 사이 간격은 각 행의 Delay가 정한다(예: T10a → T10b). */
+	/**
+	 * 튜토리얼이 시작되면(플레이어가 몸을 받고 로딩창이 사라진 뒤) StartDelay초 뒤에 저절로 띄운다.
+	 * 시작 지점이 상자 안이면 겹침 시작이 오지 않아 움직여야만 뜨던 첫 대사(T01)에 쓴다. 한 번만 뜨는 규칙은 같다.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Tutorial")
+	bool bPlayOnStart = false;
+
+	UPROPERTY(EditAnywhere, Category = "Tutorial", meta = (ClampMin = "0", EditCondition = "bPlayOnStart"))
+	float StartDelay = 1.0f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial")
 	TArray<FName> LineIds;
 
@@ -55,6 +65,10 @@ private:
 		int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
 
 	void HideActors();
+	/** bPlayOnStart: 로컬 플레이어가 몸을 받고 로딩창이 사라질 때까지 기다렸다가 StartDelay 뒤에 띄운다. */
+	void PollPlayOnStart();
+	FTimerHandle StartTimer;
+	bool bStartCountdown = false;
 
 	bool bTriggered = false;
 };
