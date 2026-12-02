@@ -96,6 +96,10 @@ protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyKnowledgeTest;
 	friend class FPDRangedEnemyDownedTargetTest;
+	friend class FPDRangedEnemyDamageAggroTest;
+	friend class FPDRangedEnemyTurnToShooterTest;
+	friend class FPDRangedEnemyTurnNewShotTest;
+	friend class FPDRangedEnemyCheckOtherTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -110,6 +114,12 @@ protected:
 
 	/** 기억에서 주 위협을 고르고 상황을 다시 채운다. */
 	void RefreshSituation();
+	/** 최근 받은 피해를 주 위협 점수로 바꾼다(최대 체력 1%마다 DamageAggroPerPercent, 최대 MaxDamageAggro). */
+	float GetDamageAggro(float RecentDamage, float MaxHealth) const;
+	/** 지금 주 위협에 더하는 점수. 보이는 동안은 CurrentThreatBonus, 보이지 않으면 마지막으로 보거나 맞은 뒤 UnseenBonusFadeSeconds에 걸쳐 0이 된다. */
+	float GetCurrentThreatBonus(const FPDAIThreatRecord& Record, double Time) const;
+	/** 추정 위치가 내 시야각 밖인가(몸을 돌려야 볼 수 있는가). 기억 컴포넌트의 시야각·가까이 느끼는 거리와 같게 잰다. */
+	bool IsOutOfView(const FVector& Location) const;
 	/** 지금 위협까지 사선을 확인한다(선 검사가 많아 시야 갱신 주기에만 한다). */
 	void RefreshFireLine();
 	/** 지금 자리가 주 위협 쪽에서 가려지는지 잰다(시야 갱신 주기). */
@@ -142,6 +152,24 @@ protected:
 	/** 시야 갱신 주기(최소~최대 무작위). 여러 적이 같은 프레임에 몰리지 않게 흔든다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Sense", meta=(Units="s"))
 	FVector2D SenseIntervalSeconds = FVector2D(0.1, 0.15);
+	/** 주 위협 점수에 최근 받은 피해를 더한다: 최대 체력 1%마다 이 값. 많이 때리는 쪽을 먼저 상대한다(어그로). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0"))
+	float DamageAggroPerPercent = 1.0f;
+	/** 피해로 더하는 주 위협 점수의 최대값. 보이는 위협 기본 점수는 100 - 거리(m)다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0"))
+	float MaxDamageAggro = 40.0f;
+	/** 주 위협을 바꾼 뒤 이 시간 동안은 다시 바꾸지 않는다(두 위협 사이를 오가지 않게). 지금 주 위협이 쓰러지거나 기억에서 사라지면 예외다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0", Units="s"))
+	float ThreatSwitchHoldSeconds = 2.0f;
+	/** 지금 주 위협에 더하는 점수. 점수가 비슷한 위협 사이를 오가지 않게 한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0"))
+	float CurrentThreatBonus = 12.0f;
+	/** 주 위협이 보이지 않으면 CurrentThreatBonus가 이 시간에 걸쳐 0이 된다(숨은 상대를 계속 붙들지 않게). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0.1", Units="s"))
+	float UnseenBonusFadeSeconds = 4.0f;
+	/** 주 위협이 아닌 보이지 않는 위협이 이 시간 안에 나를 쐈으면 옆 위협으로 본다(돌아보기·엄폐 판단). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0", Units="s"))
+	float SideShooterMemorySeconds = 6.0f;
 	/** 직접 확정한 위협을 이 반경 안 원거리 적에게 알린다(발견한 적 위치 기준). */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Ally Alert", meta=(ClampMin="0.0", Units="cm"))
 	float AllyAlertRadiusCm = 1500.0f;
@@ -163,6 +191,8 @@ protected:
 
 	FPDRangedSituation Situation;
 	FPDRangedFireOrder FireOrder;
+	/** 이 시각까지는 주 위협을 바꾸지 않는다(ThreatSwitchHoldSeconds). */
+	double ThreatHoldUntil = -1.0;
 	int32 CachedNearbyAllies = 0;
 	bool bCachedInCover = false;
 	bool bCachedCoverNeedsCrouch = false;

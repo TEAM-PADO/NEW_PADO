@@ -97,6 +97,8 @@ struct FPDRangedSituation
 
 	// 몸
 	float HealthRatio = 1.0f;
+	/** 최대 체력. 체력 속성이 없으면 0이다(받은 피해를 최대 체력 비율로 볼 때 쓴다). */
+	float MaxHealth = 0.0f;
 	bool bHasWeapon = false;
 	bool bReloading = false;
 	float MagazineRatio = 1.0f;
@@ -135,6 +137,32 @@ struct FPDRangedSituation
 	int32 ThreatHeardCount = 0;
 	bool bThreatNoiseIsGunshot = false;
 
+	// 옆 위협: 주 위협이 아니면서 최근 나를 쏜(피격·근접 탄) 보이지 않는 위협. 여럿이면 가장 최근에 쏜 쪽이다.
+	// 주 위협과 교전하는 동안 옆·뒤에서 쏘는 상대를 돌아볼지, 주 위협에게서 먼저 엄폐할지 정하는 데 쓴다.
+	TWeakObjectPtr<AActor> SideShooter;
+	bool bHasSideShooter = false;
+	/** 추정 위치와 그 오차. */
+	FVector SideShooterLocation = FVector::ZeroVector;
+	float SideShooterError = 0.0f;
+	float SideShooterDistance = 0.0f;
+	/** 마지막으로 나를 쏜 뒤의 시간. */
+	float SinceSideShooterAttacked = Never;
+	/** 마지막으로 쏜 뒤에 그 위협을 본 적이 있다(어디 있는지 이미 확인했다). */
+	bool bSideShooterSeenSinceAttack = false;
+	/** 그 위협이 최근 준 피해량(기억이 4초 시간 상수로 줄인다). */
+	float SideShooterRecentDamage = 0.0f;
+	/** 추정 위치가 내 시야각 밖이다(몸을 돌려야 볼 수 있다). */
+	bool bSideShooterOutOfView = false;
+
+	// 다른 위협: 주 위협이 아니면서 아직 기억하는 보이지 않는 위협 중 신뢰도가 가장 높은 쪽.
+	// 주 위협이 보이지 않고 조용할 때 그쪽을 확인하는 데 쓴다(쏘지 않아도 된다).
+	TWeakObjectPtr<AActor> OtherThreat;
+	bool bHasOtherThreat = false;
+	FVector OtherThreatLocation = FVector::ZeroVector;
+	float OtherThreatConfidence = 0.0f;
+	/** 추정 위치가 내 시야각 밖이다(몸을 돌려야 볼 수 있다). */
+	bool bOtherThreatOutOfView = false;
+
 	// 마지막 경보(잊은 뒤에도 남는다). 순찰 중 그쪽을 돌아보는 데 쓴다.
 	bool bHasAlarm = false;
 	FVector LastAlarmLocation = FVector::ZeroVector;
@@ -152,6 +180,8 @@ struct FPDRangedSituation
 	float RecentDamage = 0.0f;
 
 	bool IsUnderFire(const float Seconds = 1.5f) const { return SinceShotAt <= Seconds; }
+	/** 옆 위협이 Seconds 안에 나를 맞히거나 탄이 스쳤다. */
+	bool IsSideShooterFiring(const float Seconds = 1.5f) const { return bHasSideShooter && SinceSideShooterAttacked <= Seconds; }
 
 	/** 엄폐 판정에서 추정 위치 좌우로 비켜 볼 거리 = 오차 × 이 비율(최대 MaxCoverSpread). */
 	static constexpr float CoverSpreadRatio = 0.5f;
