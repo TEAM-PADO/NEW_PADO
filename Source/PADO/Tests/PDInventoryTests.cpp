@@ -2318,13 +2318,22 @@ bool FPDInventoryQuickslotHealSelfTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("완료하면 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
 	TestFalse(TEXT("완료하면 진행 상태가 풀린다."), AbilitySystem->IsTimedActionActive());
 
-	// 움직이면 중단하고 소모하지 않는다. 움직이는 중에는 시작하지 않는다.
-	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	// 움직이면서 시작하고 이어 가되 느려진다. 끝나면 속도가 돌아온다.
 	Body->GetCharacterMovement()->Velocity = FVector(200.0f, 0.0f, 0.0f);
+	TestTrue(TEXT("움직이면서 시작한다."), PressUse(*Hand));
+	TestEqual(TEXT("진행 중에는 이동이 절반으로 느려진다."),
+		Body->GetTPSMovement()->GetExternalSpeedScale(), 0.5f, 0.001f);
 	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
-	TestFalse(TEXT("움직이면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestTrue(TEXT("움직여도 이어진다."), AbilitySystem->IsTimedActionActive());
+
+	// 땅에서 떨어지면 중단하고 소모하지 않는다. 공중에서는 시작하지 않는다.
+	Body->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
+	TestFalse(TEXT("공중에 뜨면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestEqual(TEXT("끝나면 이동 속도가 돌아온다."),
+		Body->GetTPSMovement()->GetExternalSpeedScale(), 1.0f, 0.001f);
 	PressUse(*Hand);
-	TestFalse(TEXT("움직이는 중에는 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
+	TestFalse(TEXT("공중에서는 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
 	StandStill(Body);
 	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
 	TestEqual(TEXT("중단하면 회복하지 않는다."), HealthOf(Body), 90.0f, 0.01f);
