@@ -1,6 +1,7 @@
 #include "PDRangedPositionQuery.h"
 
 #include "PDRangedEnemyController.h"
+#include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
@@ -61,6 +62,14 @@ namespace
 	bool Covered(const UWorld& World, const FVector& Eye, const FVector& ThreatEye, const FCollisionQueryParams& Params, const AActor* Threat)
 	{
 		return !Visible(World, Eye, ThreatEye, Params, Threat) && IsBlocked(World, Eye, ThreatEye, PDCollisionChannel::Weapon, Params, Threat);
+	}
+
+	/** Eye에서 Point로 쏜 총알이 Point에 닿거나, 맞는 곳이 Point에서 HitRadius 안이다(그 앞 엄폐물). */
+	bool HitsNearPoint(const UWorld& World, const FVector& Eye, const FVector& Point, const float HitRadius, const FCollisionQueryParams& Params)
+	{
+		FHitResult Hit;
+		if (!World.LineTraceSingleByChannel(Hit, Eye, Point, PDCollisionChannel::Weapon, Params)) return true;
+		return FVector::DistSquared(Hit.ImpactPoint, Point) <= FMath::Square(HitRadius);
 	}
 
 	/** 눈 높이와 가슴 높이(눈의 0.6)가 둘 다 가려진다. */
@@ -232,7 +241,8 @@ bool PDRangedPositionQuery::Find(const FRequest& Request, FResult& OutResult)
 	const float CurrentThreatDistance = FVector::Dist2D(Feet, Request.ThreatEye);
 	float StandingEye, CrouchedEye;
 	GetEyeHeights(*Pawn, StandingEye, CrouchedEye);
-	const FCollisionQueryParams Params = MakeParams(Pawn, Request.Threat);
+	FCollisionQueryParams Params = MakeParams(Pawn, Request.Threat);
+	for (const AActor* Ignored : Request.IgnoredActors) Params.AddIgnoredActor(Ignored);
 	const FVector Extent(80.0f, 80.0f, 200.0f);
 	const float MinDistance = FMath::Max(50.0f, Request.MinDistance);
 	const float MaxDistance = FMath::Max(MinDistance + 50.0f, Request.MaxDistance);
@@ -280,6 +290,10 @@ bool PDRangedPositionQuery::Find(const FRequest& Request, FResult& OutResult)
 			// 가까운 엄폐를 먼저 본다. 다가가지 않는 질의면 뒤쪽을 조금 더 좋게 친다.
 			Score = 0.5f * Nearness + (Request.bAvoidApproach ? 0.2f * (1.0f - (Along + 1.0f) * 0.5f) : 0.0f);
 			break;
+		case EGoal::FireAtPoint:
+			// 가까운 자리를 먼저 본다(쏘던 것을 빨리 잇는다). 옆으로 비키는 자리가 사선을 바꾸기 좋다.
+			Score = 0.6f * Nearness + 0.4f * (1.0f - FMath::Abs(Along));
+			break;
 		}
 		Score += Request.FlankPreference * 0.4f * FMath::Min(Bearing / 60.0f, 1.0f);
 		Candidates.Add({Point, Score + FMath::FRandRange(0.0f, 0.15f)});
@@ -294,8 +308,14 @@ bool PDRangedPositionQuery::Find(const FRequest& Request, FResult& OutResult)
 		FResult Result;
 		Result.Location = Candidate.Location;
 		float Score = Candidate.Score;
+		// 선 채로 쏠 때의 사선 가까이 아군이 있는 자리는 버린다.
+		if (Request.LineClearance > 0.0f && IsLineNearPoints(Candidate.Location + FVector(0.0f, 0.0f, StandingEye), Request.ThreatEye,
+			Request.LinePoints, Request.LineClearance, Request.LineClearancePerMeter, Request.LineOvershoot)) continue;
 		switch (Request.Goal)
 		{
+		case EGoal::FireAtPoint:
+			if (!HitsNearPoint(*World, Candidate.Location + FVector(0.0f, 0.0f, StandingEye), Request.ThreatEye, Request.PointHitRadius, Params)) continue;
+			break;
 		case EGoal::SeeThreat:
 			if (!Shootable(*World, Candidate.Location + FVector(0.0f, 0.0f, StandingEye), Request.ThreatEye, Params, Request.Threat)) continue;
 			break;
@@ -336,6 +356,65 @@ bool PDRangedPositionQuery::Find(const FRequest& Request, FResult& OutResult)
 	}
 	OutResult = Best->Key;
 	return true;
+}
+
+void PDRangedPositionQuery::GatherFriendlyLinePoints(const APawn& Pawn, const AActor* Threat, TArray<FVector>& OutPoints,
+	TArray<const AActor*>* OutActors)
+{
+	OutPoints.Reset();
+	if (OutActors) OutActors->Reset();
+	UWorld* World = Pawn.GetWorld();
+	if (!World) return;
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Pawn.GetController());
+	const UPDAIThreatMemoryComponent* Memory = Controller ? Controller->GetThreatMemory() : nullptr;
+	for (TActorIterator<APawn> It(World); It; ++It)
+	{
+		APawn* Other = *It;
+		if (Other == &Pawn || Other == Threat || !IsValid(Other) || UPDAIThreatMemoryComponent::IsIncapacitated(*Other)) continue;
+		const bool bHostile = Memory ? Memory->IsHostile(Other) : Other->IsPlayerControlled();
+		if (bHostile) continue;
+		OutPoints.Add(Other->GetActorLocation());
+		if (OutActors)
+		{
+			// 몸과 든 물건(총 등)을 함께 담는다.
+			OutActors->Add(Other);
+			TArray<AActor*> Attached;
+			Other->GetAttachedActors(Attached, true, true);
+			for (const AActor* Item : Attached) OutActors->Add(Item);
+		}
+	}
+}
+
+bool PDRangedPositionQuery::IsLineNearPoints(const FVector& Eye, const FVector& Point, const TConstArrayView<FVector> Points, const float Clearance,
+	const float ClearancePerMeter, const float Overshoot, FVector* OutPoint)
+{
+	const FVector Line = Point - Eye;
+	const float Length = Line.Size();
+	if (Length < KINDA_SMALL_NUMBER) return false;
+	const FVector Direction = Line / Length;
+	for (const FVector& Other : Points)
+	{
+		const float Along = FVector::DotProduct(Other - Eye, Direction);
+		// 눈 바로 옆과 쏘는 곳 한참 너머는 보지 않는다.
+		if (Along < 30.0f || Along > Length + Overshoot) continue;
+		const FVector Closest = Eye + Direction * Along;
+		const float Allowed = Clearance + Along * 0.01f * ClearancePerMeter;
+		// 높이: 사선이 몸(서 있는 사람 머리~발) 높이를 지나는가.
+		if (FVector::DistSquared2D(Other, Closest) > FMath::Square(Allowed) || FMath::Abs(Other.Z - Closest.Z) > 150.0f) continue;
+		if (OutPoint) *OutPoint = Other;
+		return true;
+	}
+	return false;
+}
+
+bool PDRangedPositionQuery::CanShootPoint(const APawn& Pawn, const FVector& Eye, const FVector& Point, const float HitRadius, const AActor* Threat,
+	const TConstArrayView<const AActor*> Ignored)
+{
+	const UWorld* World = Pawn.GetWorld();
+	if (!World) return false;
+	FCollisionQueryParams Params = MakeParams(&Pawn, Threat);
+	for (const AActor* Actor : Ignored) Params.AddIgnoredActor(Actor);
+	return HitsNearPoint(*World, Eye, Point, HitRadius, Params);
 }
 
 void PDRangedPositionQuery::FindHidingSpots(const APawn& Searcher, const FVector& Center, const float Radius, const int32 MaxSpots,

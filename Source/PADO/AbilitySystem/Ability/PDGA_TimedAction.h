@@ -12,7 +12,7 @@ class UPDAbilitySystemComponent;
  * 한 번 누르면 Definition의 시간 동안 진행하고, 끝까지 가면 결과를 내는 ServerOnly Action이다.
  *
  * 시작할 때, 진행 중 일정 간격으로, 완료 직전에 같은 조건(CanContinue)을 본다. 사용자가
- * 손을 쓸 수 없거나 움직이면, 이벤트로 받은 대상이 사라지거나 거리 밖이면, 필수 Fragment의
+ * 손을 쓸 수 없거나 땅에서 떨어지면, 이벤트로 받은 대상이 사라지거나 거리 밖이면, 필수 Fragment의
  * 실행 조건이 깨지면 결과 없이 끝난다. 입력을 떼거나 다시 눌러도 영향이 없다.
  *
  * 진행 중에는 시간 행동 GE로 `State.TimedAction`을 붙인다. 같은 태그로 다른 시간 행동의
@@ -60,7 +60,8 @@ private:
 
 	/** 지금 행동을 이어 갈 수 있는가. 시작·진행·완료가 같은 판정을 쓴다. */
 	bool CanContinue(FString& OutReason) const;
-	bool IsSourceMoving(const UPDTimedActionDefinition& Definition) const;
+	/** 사용자가 땅에 서 있는가. 점프·낙하·등반이면 false다. 캐릭터가 아니면 막지 않는다. */
+	bool IsSourceOnGround() const;
 
 	/** Hook의 필수 Fragment가 이 대상에서 실행 조건을 만족하는가. Hook이 없으면 true다. */
 	bool PassesRequiredFragments(

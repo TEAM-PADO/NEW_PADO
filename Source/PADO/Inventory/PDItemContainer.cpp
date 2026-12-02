@@ -81,6 +81,12 @@ float FPDItemContainer::GetTotalWeight(const UPDItemCatalog& Catalog) const
 	return Total;
 }
 
+bool FPDItemContainer::IsOverweight(const UPDItemCatalog& Catalog) const
+{
+	return !HasUnlimitedWeight() &&
+		GetTotalWeight(Catalog) > MaxWeight + PDItemContainer::WeightTolerance;
+}
+
 EPDItemContainerResult FPDItemContainer::TryAddAll(
 	const FPDItemInstance& Incoming,
 	const UPDItemCatalog& Catalog, const TSet<FGuid>* MergeableStacks, TArray<FGuid>* OutChangedStacks)
@@ -105,11 +111,6 @@ EPDItemContainerResult FPDItemContainer::TryAddAll(
 	if (!Catalog.ValidateInstance(Probe, Error))
 	{
 		return EPDItemContainerResult::InvalidRequest;
-	}
-
-	if (!FitsWeight(Definition->Weight * Incoming.Quantity, Catalog))
-	{
-		return EPDItemContainerResult::OverWeight;
 	}
 
 	FPDItemContainer Plan = *this;
@@ -395,11 +396,6 @@ EPDItemContainerResult FPDItemContainer::TryTransferToSlot(
 	{
 		return EPDItemContainerResult::InvalidRequest;
 	}
-	if (!Destination.FitsWeight(Definition->Weight * Item.Quantity, Catalog))
-	{
-		return EPDItemContainerResult::OverWeight;
-	}
-
 	Source.Entries.RemoveAt(SourceEntryIndex);
 	Destination.AddEntrySorted(DestinationSlot, Item);
 	return EPDItemContainerResult::Success;
@@ -439,17 +435,6 @@ int32 FPDItemContainer::AddUpTo(FGameplayTag ItemId, int32 Quantity, const UPDIt
 		return 0;
 	}
 
-	// 무게가 허락하는 개수다. 무게가 없거나 한도가 없으면 무게로는 막히지 않는다.
-	auto CountAllowedByWeight = [this, Definition, &Catalog]()
-	{
-		if (HasUnlimitedWeight() || Definition->Weight <= 0.0f)
-		{
-			return MAX_int32;
-		}
-		const float Room = MaxWeight - GetTotalWeight(Catalog) + PDItemContainer::WeightTolerance;
-		return Room > 0.0f ? FMath::FloorToInt32(Room / Definition->Weight) : 0;
-	};
-
 	int32 Remaining = Quantity;
 	if (Definition->SupportsStacking())
 	{
@@ -464,10 +449,9 @@ int32 FPDItemContainer::AddUpTo(FGameplayTag ItemId, int32 Quantity, const UPDIt
 				continue;
 			}
 
-			const int32 Added = FMath::Min3(
+			const int32 Added = FMath::Min(
 				Definition->MaxStackSize - Entry.Item.Quantity,
-				Remaining,
-				CountAllowedByWeight());
+				Remaining);
 			if (Added > 0)
 			{
 				Entry.Item.Quantity += Added;
@@ -479,7 +463,7 @@ int32 FPDItemContainer::AddUpTo(FGameplayTag ItemId, int32 Quantity, const UPDIt
 	while (Remaining > 0)
 	{
 		const int32 EmptySlot = FindFirstEmptySlot();
-		const int32 Added = FMath::Min3(Definition->MaxStackSize, Remaining, CountAllowedByWeight());
+		const int32 Added = FMath::Min(Definition->MaxStackSize, Remaining);
 		if (EmptySlot == INDEX_NONE || Added <= 0)
 		{
 			break;
@@ -583,10 +567,4 @@ void FPDItemContainer::AddEntrySorted(int32 SlotIndex, const FPDItemInstance& It
 	Entry.SlotIndex = SlotIndex;
 	Entry.Item = Item;
 	Entries.Insert(MoveTemp(Entry), InsertIndex);
-}
-
-bool FPDItemContainer::FitsWeight(float AddedWeight, const UPDItemCatalog& Catalog) const
-{
-	return HasUnlimitedWeight() ||
-		GetTotalWeight(Catalog) + AddedWeight <= MaxWeight + PDItemContainer::WeightTolerance;
 }

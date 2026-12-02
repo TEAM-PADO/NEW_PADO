@@ -3,6 +3,7 @@
 #include "PDRangedEnemy.h"
 #include "PDRangedPositionQuery.h"
 #include "PADO/AI/PDAIAim.h"
+#include "PADO/AI/Noise/PDAIShotReconstruction.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
 #include "PADO/AI/Components/PDAIUtilityOption.h"
@@ -94,6 +95,8 @@ void APDRangedEnemyController::ShutdownBrain()
 	bCachedCoverNeedsCrouch = false;
 	MoveGoalId = FAIRequestID::InvalidRequest;
 	LastAlarmTime = -1.0;
+	ThreatHoldUntil = -1.0;
+	SetShotCheckActive(false);
 }
 
 void APDRangedEnemyController::OnUnPossess()
@@ -344,7 +347,8 @@ void APDRangedEnemyController::RefreshSituation()
 	{
 		if (const UPDHealthAttributeSet* Health = ASC->GetSet<UPDHealthAttributeSet>(); Health && Health->GetMaxHealth() > 0.0f)
 		{
-			S.HealthRatio = FMath::Clamp(Health->GetHealth() / Health->GetMaxHealth(), 0.0f, 1.0f);
+			S.MaxHealth = Health->GetMaxHealth();
+			S.HealthRatio = FMath::Clamp(Health->GetHealth() / S.MaxHealth, 0.0f, 1.0f);
 		}
 	}
 	if (const UPDAIWeaponControlComponent* Weapon = Enemy->GetAIWeaponControl())
@@ -361,8 +365,9 @@ void APDRangedEnemyController::RefreshSituation()
 	S.bCrouched = Enemy->bIsCrouched;
 	S.AlertLevel = ThreatMemory->GetAlertLevel();
 
-	// 주 위협: 보이는 활동 가능한 위협 > 최근 정보가 확실한 위협 > 무언가 보인 곳.
+	// 주 위협: 보이는 활동 가능한 위협 > 최근 정보가 확실한 위협 > 무언가 보인 곳. 최근 많이 때린 쪽에 점수를 더한다(어그로).
 	const FPDAIThreatRecord* Best = nullptr;
+	const FPDAIThreatRecord* Previous = nullptr;
 	float BestScore = 0.0f;
 	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
 	{
@@ -374,9 +379,19 @@ void APDRangedEnemyController::RefreshSituation()
 		if (Record.IsSpotted()) Score = 100.0f - FMath::Min(Distance / 100.0f, 60.0f) + (bAttacking ? 20.0f : 0.0f);
 		else if (Record.State == EPDAIThreatState::Unseen) Score = 50.0f * ThreatMemory->GetConfidence(Record) + (bAttacking ? 15.0f : 0.0f);
 		else Score = 30.0f * Record.Awareness;
-		if (Actor == PreviousThreat.Get()) Score += 12.0f;
+		Score += GetDamageAggro(Record.RecentDamage, S.MaxHealth);
+		if (Actor == PreviousThreat.Get())
+		{
+			Score += GetCurrentThreatBonus(Record, S.Time);
+			Previous = &Record;
+		}
 		if (Score > BestScore) { BestScore = Score; Best = &Record; }
 	}
+	// 갈팡질팡 방지: 주 위협을 바꾼 지 얼마 안 됐으면 지금 주 위협을 유지한다.
+	// 지금 주 위협이 쓰러졌거나 기억에서 사라졌으면 위 반복에서 빠져 Previous가 없으므로 바로 바꾼다.
+	if (Previous && Best != Previous && S.Time < ThreatHoldUntil) Best = Previous;
+	// 다른 위협으로 바꿨을 때만 유지 시간을 건다(처음 위협을 고를 때는 걸지 않는다).
+	if (Best && PreviousThreat.IsValid() && Best->Actor != PreviousThreat) ThreatHoldUntil = S.Time + ThreatSwitchHoldSeconds;
 	if (Best)
 	{
 		AActor* Actor = Best->Actor.Get();
@@ -414,6 +429,41 @@ void APDRangedEnemyController::RefreshSituation()
 			S.bCoverNeedsCrouch = bCachedCoverNeedsCrouch;
 		}
 	}
+	// 옆 위협: 주 위협이 아니면서 최근 나를 쏜 보이지 않는 위협 중 가장 최근에 쏜 쪽.
+	const FPDAIThreatRecord* Side = nullptr;
+	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
+	{
+		if (&Record == Best || !Record.Actor.IsValid() || Record.IsSpotted() || Record.bIncapacitated || Record.InfoTime < 0.0) continue;
+		if (Record.LastHostileActTime < 0.0 || S.Time - Record.LastHostileActTime > SideShooterMemorySeconds) continue;
+		if (!Side || Record.LastHostileActTime > Side->LastHostileActTime) Side = &Record;
+	}
+	if (Side)
+	{
+		S.SideShooter = Side->Actor;
+		S.bHasSideShooter = true;
+		S.SideShooterLocation = ThreatMemory->GetEstimatedLocation(*Side);
+		S.SideShooterError = ThreatMemory->GetLocationError(*Side);
+		S.SideShooterDistance = FVector::Dist(Enemy->GetActorLocation(), S.SideShooterLocation);
+		S.SinceSideShooterAttacked = static_cast<float>(S.Time - Side->LastHostileActTime);
+		S.SideShooterRecentDamage = Side->RecentDamage;
+		S.bSideShooterSeenSinceAttack = Side->LastSeenTime >= Side->LastHostileActTime;
+		S.bSideShooterOutOfView = IsOutOfView(S.SideShooterLocation);
+	}
+	// 다른 위협: 주 위협 말고 기억에 남은 보이지 않는 위협 중 가장 확실한 쪽.
+	const FPDAIThreatRecord* Other = nullptr;
+	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
+	{
+		if (&Record == Best || !Record.Actor.IsValid() || Record.IsSpotted() || Record.bIncapacitated || Record.InfoTime < 0.0) continue;
+		if (!Other || ThreatMemory->GetConfidence(Record) > ThreatMemory->GetConfidence(*Other)) Other = &Record;
+	}
+	if (Best && Other)
+	{
+		S.OtherThreat = Other->Actor;
+		S.bHasOtherThreat = true;
+		S.OtherThreatLocation = ThreatMemory->GetEstimatedLocation(*Other);
+		S.OtherThreatConfidence = ThreatMemory->GetConfidence(*Other);
+		S.bOtherThreatOutOfView = IsOutOfView(S.OtherThreatLocation);
+	}
 	// 위험은 모든 위협을 합친다(보이지 않는 저격수도 포함).
 	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
 	{
@@ -435,6 +485,35 @@ void APDRangedEnemyController::RefreshSituation()
 	}
 }
 
+float APDRangedEnemyController::GetDamageAggro(const float RecentDamage, const float MaxHealth) const
+{
+	if (MaxHealth <= 0.0f || RecentDamage <= 0.0f) return 0.0f;
+	return FMath::Min(RecentDamage / MaxHealth * 100.0f * DamageAggroPerPercent, MaxDamageAggro);
+}
+
+float APDRangedEnemyController::GetCurrentThreatBonus(const FPDAIThreatRecord& Record, const double Time) const
+{
+	if (Record.IsSpotted()) return CurrentThreatBonus;
+	double Last = FMath::Max(Record.LastSeenTime, Record.LastHostileActTime);
+	if (Last < 0.0) Last = Record.InfoTime;
+	const double Age = FMath::Max(0.0, Time - Last);
+	return CurrentThreatBonus * static_cast<float>(FMath::Clamp(1.0 - Age / FMath::Max(UnseenBonusFadeSeconds, 0.1f), 0.0, 1.0));
+}
+
+bool APDRangedEnemyController::IsOutOfView(const FVector& Location) const
+{
+	const APDRangedEnemy* Enemy = GetEnemy();
+	if (!Enemy) return false;
+	// 눈 방향은 몸 방향을 따른다. 원거리 적은 AIPerception 시야 설정을 쓰지 않는다.
+	FVector Eye;
+	FRotator EyeRotation;
+	Enemy->GetActorEyesViewPoint(Eye, EyeRotation);
+	const FVector ToLocation = Location - Eye;
+	const float CosHalfAngle = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(ThreatMemory->PeripheralHalfAngle, 0.0f, 180.0f)));
+	return ToLocation.Size() > ThreatMemory->CloseAwarenessRadius
+		&& FVector::DotProduct(EyeRotation.Vector(), ToLocation.GetSafeNormal()) < CosHalfAngle;
+}
+
 void APDRangedEnemyController::RefreshFireLine()
 {
 	// 주변 동료 수도 시야 갱신 주기에만 센다(모든 적을 도는 반복이라 매 프레임 하지 않는다).
@@ -450,6 +529,26 @@ void APDRangedEnemyController::RefreshFireLine()
 	AActor* Target = Situation.bThreatSpotted ? Situation.Threat.Get() : nullptr;
 	FName Bone = NAME_None;
 	Situation.bHasFireLine = Target && FindFireLine(*Target, Bone);
+	// 눈에서는 보여도 총구 앞이 막혔으면 쏴도 맞지 않는다. 총구에서도 열린 부위를 먼저 고르고, 없는 채로 이어지면 사선이 없는 것으로 본다.
+	if (Situation.bHasFireLine && bShotCheckActive)
+	{
+		FName MuzzleBone = NAME_None;
+		if (FindFireLine(*Target, MuzzleBone, true))
+		{
+			Bone = MuzzleBone;
+			ShotBlockedSince = -1.0;
+		}
+		else
+		{
+			const double Time = GetWorld()->GetTimeSeconds();
+			if (ShotBlockedSince < 0.0) ShotBlockedSince = Time;
+			if (Time - ShotBlockedSince >= ShotBlockedToleranceSeconds) Situation.bHasFireLine = false;
+		}
+	}
+	else
+	{
+		ShotBlockedSince = -1.0;
+	}
 	Situation.FireLineBone = Situation.bHasFireLine ? Bone : NAME_None;
 	RefreshCover();
 }
@@ -476,9 +575,15 @@ void APDRangedEnemyController::RefreshCover()
 	Situation.bCoverNeedsCrouch = bCachedCoverNeedsCrouch;
 }
 
-bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone) const
+void APDRangedEnemyController::SetShotCheckActive(const bool bActive)
 {
-	const APawn* Body = GetPawn();
+	bShotCheckActive = bActive;
+	if (!bActive) ShotBlockedSince = -1.0;
+}
+
+bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone, const bool bFromMuzzle) const
+{
+	APawn* Body = GetPawn();
 	if (!Body) return false;
 	FVector Eye;
 	FRotator Rotation;
@@ -493,7 +598,8 @@ bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone
 		FHitResult Hit;
 		const bool bBlocked = World->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
 		const AActor* HitActor = Hit.GetActor();
-		return !bBlocked || HitActor == &Target || (HitActor && HitActor->IsOwnedBy(&Target));
+		if (bBlocked && HitActor != &Target && !(HitActor && HitActor->IsOwnedBy(&Target))) return false;
+		return !bFromMuzzle || PDAIShotReconstruction::CanShotReach(*Body, Target, Point);
 	}, &OutBone);
 }
 
@@ -640,9 +746,11 @@ FString APDRangedEnemyController::GetDebugSummary() const
 			Situation.ThreatConfidence, Situation.ThreatError);
 	}
 	const TCHAR* Cover = Situation.bInCover ? (Situation.bCoverNeedsCrouch ? TEXT(" | low cover") : TEXT(" | cover")) : TEXT("");
-	return FString::Printf(TEXT("%s %s\n%s\nalert %.2f | %s%s"),
+	const FString Side = Situation.bHasSideShooter
+		? FString::Printf(TEXT(" | side %.0fm %.1fs ago"), Situation.SideShooterDistance / 100.0f, Situation.SinceSideShooterAttacked) : FString();
+	return FString::Printf(TEXT("%s %s\n%s\nalert %.2f | %s%s%s"),
 		Active ? *Active->GetDebugLabel() : TEXT("-"), Active ? *Active->GetDebugDetail() : TEXT(""),
-		*Brain->DescribeScores(), Situation.AlertLevel, *Threat, Cover);
+		*Brain->DescribeScores(), Situation.AlertLevel, *Threat, Cover, *Side);
 }
 
 void APDRangedEnemyController::DrawDebug() const

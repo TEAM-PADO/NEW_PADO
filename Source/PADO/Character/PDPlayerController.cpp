@@ -1014,6 +1014,7 @@ void APDPlayerController::SetupInputComponent()
 	{
 		EnhancedInputComponent->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ThisClass::HandleFlashlight);
 	}
+	SetupIndoorCameraToggle(*EnhancedInputComponent);
 
 	// 이하 선택 입력이다. 에셋을 지정하지 않으면 바인딩만 건너뛴다.
 	if (GamepadLookAction)
@@ -1106,6 +1107,11 @@ void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	NPCProfileSubsystem.Reset();
 	UnbindProfileCallbacks();
 	RemoveDefaultMappingContext();
+	if (UEnhancedInputLocalPlayerSubsystem* Subsystem = IndoorCameraMappingContext
+		? ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()) : nullptr)
+	{
+		Subsystem->RemoveMappingContext(IndoorCameraMappingContext);
+	}
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -1374,6 +1380,35 @@ void APDPlayerController::HandleFlashlight()
 	{
 		ControlledCharacter->ToggleFlashlight();
 	}
+}
+
+void APDPlayerController::HandleToggleIndoorCamera()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->ToggleIndoorCamera();
+	}
+}
+
+void APDPlayerController::SetupIndoorCameraToggle(UEnhancedInputComponent& EnhancedInputComponent)
+{
+#if !UE_BUILD_SHIPPING
+	UEnhancedInputLocalPlayerSubsystem* Subsystem =
+		ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer());
+	if (!Subsystem)
+	{
+		return;
+	}
+	if (!IndoorCameraMappingContext)
+	{
+		IndoorCameraAction = NewObject<UInputAction>(this, NAME_None, RF_Transient);
+		IndoorCameraAction->ValueType = EInputActionValueType::Boolean;
+		IndoorCameraMappingContext = NewObject<UInputMappingContext>(this, NAME_None, RF_Transient);
+		IndoorCameraMappingContext->MapKey(IndoorCameraAction, EKeys::Z);
+	}
+	Subsystem->AddMappingContext(IndoorCameraMappingContext, DefaultMappingPriority);
+	EnhancedInputComponent.BindAction(IndoorCameraAction, ETriggerEvent::Started, this, &ThisClass::HandleToggleIndoorCamera);
+#endif
 }
 
 void APDPlayerController::HandleDrop()
