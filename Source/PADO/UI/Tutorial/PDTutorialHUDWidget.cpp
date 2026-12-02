@@ -720,7 +720,9 @@ int32 UPDTutorialHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry&
 	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
 	int32 Layer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
-	if (!bObjectiveVisible) return Layer;
+	// 인벤토리·설정(ESC)·지도 같은 창이 열려 있으면 목표 마커는 그리지 않는다.
+	// 자막·키 안내는 bShowOverWindows 줄(가방 단계)이면 창 위에도 그대로 보인다.
+	if (!bObjectiveVisible || bLastWindowOpen) return Layer;
 	const float Fade = ObjectiveSinceArrival < 0.f ? 1.f
 		: 1.f - FMath::Clamp((ObjectiveSinceArrival - PromptCompleteHoldSeconds) / PromptFadeSeconds, 0.f, 1.f);
 	FLinearColor Color = ObjectiveSinceArrival >= 0.f ? FLinearColor(.49f, .83f, .66f, 1.f) : ObjectiveColor;
