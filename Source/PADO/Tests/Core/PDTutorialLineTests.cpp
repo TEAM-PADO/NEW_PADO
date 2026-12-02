@@ -123,11 +123,12 @@ bool FPDTutorialLineDataTest::RunTest(const FString&)
 		TestEqual(TEXT("T14 points at the window"), Window->ObjectiveTag, FName(TEXT("Tut_Window")));
 		TestFalse(TEXT("T14 has a break prompt"), Window->Prompts.IsEmpty());
 	}
-	// 창문을 깨고 내려가면(T15) 코어 1~5를 차례로 가리키고, 다 주우면 T16이 출구(시네마틱 지점)를 가리킨다.
-	if (const FPDTutorialLine* Cores = Row(TEXT("T15")); TestNotNull(TEXT("T15"), Cores))
+	// 창문을 깨고 내려가면(T11) 코어 1~5를 차례로 가리키고, 다 주우면 T16이 출구(시네마틱 지점)를 가리킨다.
+	TestNull(TEXT("T15 replaced by T11"), Row(TEXT("T15")));
+	if (const FPDTutorialLine* Cores = Row(TEXT("T11")); TestNotNull(TEXT("T11"), Cores))
 	{
-		TestEqual(TEXT("T15 points at the cores"), Cores->ObjectiveTag, FName(TEXT("Tut_Core")));
-		TestEqual(TEXT("T15 then plays T16"), Cores->ObjectiveDoneLine, FName(TEXT("T16")));
+		TestEqual(TEXT("T11 points at the cores"), Cores->ObjectiveTag, FName(TEXT("Tut_Core")));
+		TestEqual(TEXT("T11 then plays T16"), Cores->ObjectiveDoneLine, FName(TEXT("T16")));
 	}
 	if (const FPDTutorialLine* Exit = Row(TEXT("T16")); TestNotNull(TEXT("T16"), Exit))
 	{
