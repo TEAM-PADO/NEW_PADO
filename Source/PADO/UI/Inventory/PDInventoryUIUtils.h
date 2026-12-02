@@ -31,7 +31,7 @@ namespace PDInventoryUI
 	FText GetText(const TCHAR* Key);
 	FText GetEquipmentSlotLabel(int32 Slot);
 
-	/** 가방 칸 제목이다(쓴 칸/전체 칸, 무게/최대 무게). 메고 있는 배낭 칸도 함께 센다. 인벤토리 화면과 NPC 창이 같이 쓴다. */
+	/** 가방과 메고 있는 배낭의 사용 칸 수, 용량, 무게를 요약한다. */
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
 
 	/** 격자 한 칸 안에서 실제 배경·아이템·장비가 차지하는 공통 정사각형 크기다. */
@@ -62,8 +62,14 @@ namespace PDInventoryUI
 	int32 CalcGridColumns(float AvailableWidth, float CellSize, int32 MinColumns, int32 MaxColumns);
 
 	/**
+	 * 칸 수가 정해진 작은 격자(조끼 등)의 한 줄 칸 수다. MaxColumns 안에서 줄 수를 가장 적게 하고,
+	 * 그 줄 수 안에서 줄마다 칸이 고르게 나뉘도록 고른다. 예) 최대 4열: 2칸→2x1, 4칸→4x1, 6칸→3x2, 8칸→4x2.
+	 */
+	int32 CalcBalancedColumns(int32 SlotCount, int32 MaxColumns);
+
+	/**
 	 * 너비를 빈틈없이 채우는 칸 수와 칸 크기다. 칸 크기가 설정값(CellSize)에 가장 가까운 칸 수를 고르고
-	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다. NPC 창의 가방·판매 칸이 같이 쓴다.
+	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다.
 	 */
 	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize, const UObject* Context);
 

@@ -40,6 +40,8 @@ struct PADO_API FPDQuestTargetData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName RegionId;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FText DisplayName;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TSoftClassPtr<AActor> ActorClass;
+	/** Kill only the placed enemy whose QuestTargetId is this row ID, not every enemy of ActorClass. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bPlacedActorOnly = false;
 	/** Visits from an existing extraction box use its saved ExitId; a visit actor uses the row ID. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName ExtractionId;
 };

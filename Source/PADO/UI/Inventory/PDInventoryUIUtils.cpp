@@ -35,8 +35,7 @@ namespace PDInventoryUI
 					return *Presentation;
 			}
 		}
-		// Standalone inventory parts preview the main design. Existing native helper UIs
-		// (quantity dialog / legacy timed action) keep their previous shared inventory palette.
+		// Standalone inventory parts preview the main design. The quantity dialog uses the shared inventory palette.
 		const auto* Settings = GetDefault<UPDInventoryUISettings>();
 		const auto* Default = (bHasProvider ? Settings->MainPresentation : Settings->TradePresentation).LoadSynchronous();
 		return Default ? *Default : *GetDefault<UPDInventoryPresentation>();
@@ -171,6 +170,14 @@ namespace PDInventoryUI
 		const int32 High = FMath::Max(MaxColumns, Low);
 		const int32 Fit = CellSize > 0.f ? FMath::FloorToInt32(AvailableWidth / CellSize) : Low;
 		return FMath::Clamp(Fit, Low, High);
+	}
+
+	int32 CalcBalancedColumns(const int32 SlotCount, const int32 MaxColumns)
+	{
+		const int32 Max = FMath::Max(MaxColumns, 1);
+		if (SlotCount <= 0) return Max;
+		const int32 Rows = FMath::DivideAndRoundUp(SlotCount, Max);
+		return FMath::DivideAndRoundUp(SlotCount, Rows);
 	}
 
 	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)

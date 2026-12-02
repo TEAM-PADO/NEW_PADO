@@ -13,6 +13,7 @@
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimData/CurveIdentifier.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Curves/RealCurve.h"
 #include "Engine/Blueprint.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SCS_Node.h"
@@ -215,6 +216,116 @@ bool UPDAnimationAuthoringLibrary::CopyRetimedAnimationMetadata(UAnimSequence* S
 	Target->RefreshCacheData();
 	Target->MarkPackageDirty();
 	return bSuccess;
+}
+
+FString UPDAnimationAuthoringLibrary::RetimeToFrameRate(UAnimSequence* Sequence, FFrameRate FrameRate)
+{
+	const IAnimationDataModel* Model = Sequence ? Sequence->GetDataModel() : nullptr;
+	if (!Model || !Sequence->GetSkeleton()) return TEXT("An animation sequence with a skeleton is required.");
+	// The controller only changes a populated model's rate by multiples or factors; ResetModel leaves it at 30 fps.
+	const FFrameRate ResetRate(30, 1);
+	if (!FrameRate.IsValid() || !(FrameRate.IsMultipleOf(ResetRate) || FrameRate.IsFactorOf(ResetRate)))
+		return FString::Printf(TEXT("%s is not a multiple or factor of 30 fps."), *FrameRate.ToPrettyText().ToString());
+	const FFrameRate SourceRate = Model->GetFrameRate();
+	if (SourceRate == FrameRate) return FString();
+	if (Model->GetNumberOfTransformCurves() > 0 || Model->GetAttributes().Num() > 0
+		|| !Sequence->Notifies.IsEmpty() || !Sequence->AuthoredSyncMarkers.IsEmpty())
+		return TEXT("Notifies, sync markers, transform curves and attributes are not retimed by this function.");
+	const int32 NumFrames = Model->GetNumberOfFrames();
+	const double OldLength = Model->GetPlayLength();
+	if (NumFrames < 1 || OldLength <= 0.0) return TEXT("The sequence has no frames to retime.");
+	// New length over old length. Applying the same factor to RateScale keeps the playback time of every key.
+	const double TimeScale = FrameRate.AsSeconds(NumFrames) / OldLength;
+
+	TArray<FName> Names;
+	Model->GetBoneTrackNames(Names);
+	if (Names.IsEmpty()) return TEXT("The sequence has no bone tracks.");
+	const FReferenceSkeleton& RefSkeleton = Sequence->GetSkeleton()->GetReferenceSkeleton();
+	// Compressed root extraction requires the root track to be first.
+	Names.Sort([&RefSkeleton](FName A, FName B) { return RefSkeleton.FindBoneIndex(A) < RefSkeleton.FindBoneIndex(B); });
+	TMap<FName, TArray<FTransform>> Tracks;
+	for (FName Name : Names)
+	{
+		TArray<FTransform>& Keys = Tracks.Add(Name);
+		Model->GetBoneTrackTransforms(Name, Keys);
+		if (Keys.Num() != Model->GetNumberOfKeys()) return FString::Printf(TEXT("Track %s has %d keys, expected %d."),
+			*Name.ToString(), Keys.Num(), Model->GetNumberOfKeys());
+	}
+	struct FCurveCopy
+	{
+		FAnimationCurveIdentifier Id;
+		int32 Flags;
+		FLinearColor Color;
+		FString Comment;
+		FCurveAttributes Attributes;
+		TArray<FRichCurveKey> Keys;
+	};
+	TArray<FCurveCopy> Curves;
+	for (const FFloatCurve& Curve : Model->GetFloatCurves())
+	{
+		FCurveAttributes Attributes;
+		Attributes.SetPreExtrapolation(Curve.FloatCurve.PreInfinityExtrap).SetPostExtrapolation(Curve.FloatCurve.PostInfinityExtrap);
+		TArray<FRichCurveKey> Keys = Curve.FloatCurve.GetCopyOfKeys();
+		for (FRichCurveKey& Key : Keys)
+		{
+			// Scaling the time axis divides slopes; a weighted handle keeps its value extent and scales its time extent.
+			auto WeightScale = [TimeScale](float Tangent)
+			{
+				const double Squared = double(Tangent) * double(Tangent);
+				return float(FMath::Sqrt((TimeScale * TimeScale + Squared) / (1.0 + Squared)));
+			};
+			if (Key.TangentWeightMode == RCTWM_WeightedArrive || Key.TangentWeightMode == RCTWM_WeightedBoth)
+				Key.ArriveTangentWeight *= WeightScale(Key.ArriveTangent);
+			if (Key.TangentWeightMode == RCTWM_WeightedLeave || Key.TangentWeightMode == RCTWM_WeightedBoth)
+				Key.LeaveTangentWeight *= WeightScale(Key.LeaveTangent);
+			Key.Time = float(Key.Time * TimeScale);
+			Key.ArriveTangent = float(Key.ArriveTangent / TimeScale);
+			Key.LeaveTangent = float(Key.LeaveTangent / TimeScale);
+		}
+		Curves.Add({FAnimationCurveIdentifier(Curve.GetName(), ERawCurveTrackTypes::RCT_Float), Curve.GetCurveTypeFlags(),
+			Curve.GetColor(), Curve.Comment, Attributes, MoveTemp(Keys)});
+	}
+	const float RateScale = float(Sequence->RateScale * TimeScale);
+
+	Sequence->Modify();
+	IAnimationDataController& Controller = Sequence->GetController();
+	Controller.OpenBracket(FText::FromString(TEXT("Retime animation frame rate")), false);
+	Controller.ResetModel(false);
+	Controller.SetFrameRate(FrameRate, false);
+	Controller.SetNumberOfFrames(FFrameNumber(NumFrames), false);
+	bool bSuccess = true;
+	for (FName Name : Names)
+	{
+		TArray<FVector3f> Positions, Scales;
+		TArray<FQuat4f> Rotations;
+		for (const FTransform& Key : Tracks.FindChecked(Name))
+		{
+			Positions.Add(FVector3f(Key.GetTranslation()));
+			Rotations.Add(FQuat4f(Key.GetRotation()));
+			Scales.Add(FVector3f(Key.GetScale3D()));
+		}
+		bSuccess &= Controller.AddBoneCurve(Name, false);
+		bSuccess &= Controller.SetBoneTrackKeys(Name, Positions, Rotations, Scales, false);
+	}
+	for (const FCurveCopy& Curve : Curves)
+	{
+		bSuccess &= Controller.AddCurve(Curve.Id, Curve.Flags, false);
+		bSuccess &= Controller.SetCurveKeys(Curve.Id, Curve.Keys, false);
+		bSuccess &= Controller.SetCurveAttributes(Curve.Id, Curve.Attributes, false);
+		bSuccess &= Controller.SetCurveColor(Curve.Id, Curve.Color, false);
+		bSuccess &= Controller.SetCurveComment(Curve.Id, Curve.Comment, false);
+	}
+	// Populated makes the sequence sample at the model's new rate instead of the previous one.
+	Controller.NotifyPopulated();
+	Controller.CloseBracket(false);
+	Sequence->RateScale = RateScale;
+	Sequence->RefreshCacheData();
+	Sequence->UpdateRetargetSourceAssetData();
+	Sequence->MarkPackageDirty();
+	if (!bSuccess || Model->GetFrameRate() != FrameRate || Model->GetNumberOfFrames() != NumFrames
+		|| Sequence->GetSamplingFrameRate() != FrameRate)
+		return TEXT("The controller rejected part of the rebuild; the sequence is modified and should be reloaded unsaved.");
+	return FString();
 }
 
 int32 UPDAnimationAuthoringLibrary::CopyTraversalAttachmentTrack(UAnimSequence* Source, UAnimSequence* Target)

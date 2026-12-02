@@ -5,6 +5,7 @@
 #include "Components/ProgressBar.h"
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
+#include "Core/Raid/PDCaveChargePoint.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -84,13 +85,37 @@ TArray<FPDMapQuestEntry> UPDMapQuestPage::BuildQuestEntries(const FPDServiceRunt
 		auto& Entry=Entries.AddDefaulted_GetRef(); Entry.Id=Id;
 		Entry.Title=UPDServiceViewModel::Text(*Quest->TitleKey.ToString());
 		Entry.Evaluation=Service ? Service->EvaluateQuest(Id) : PDQuestEvaluation::Evaluate(Id,Quest,State,Inventory);
+		int32 Installed = 0, InstallTotal = 0;
+		bool bKnownInstallProgress = true;
 		for (const auto& Progress : Entry.Evaluation.Goals)
 		{
+			if (Id == APDCaveChargePoint::QuestId && !Progress.bMaterial
+				&& Quest->Objectives.IsValidIndex(Progress.DefinitionIndex)
+				&& Quest->Objectives[Progress.DefinitionIndex].Type == EPDQuestObjectiveType::Interact)
+			{
+				Installed += Progress.DisplayCount();
+				InstallTotal += Progress.Required;
+				bKnownInstallProgress &= Progress.bKnown;
+				continue;
+			}
 			const FText Name=PDQuestPresentation::GoalLabel(Progress,*Quest,Inventory?Inventory->GetCatalog():nullptr,Service?Service->GetQuestTargets():nullptr);
 			const FText Goal=Progress.bMaterial ? FText::Format(PDMapUI::Text(TEXT("Quest.GoalMaterial")),Name,FText::AsNumber(Progress.Required)) : Name;
 			Entry.Objectives.Add(Goal);
 			auto& Detail=Entry.Details.AddDefaulted_GetRef(); Detail.Description=Name; Detail.Required=Progress.Required;
 			Detail.bHasBagCount=Progress.bKnown; Detail.BagCount=Progress.Current;
+		}
+		if (InstallTotal > 0)
+		{
+			const FText Label = NSLOCTEXT("PADO.CaveCharge", "MapInstallProgress", "TNT 설치");
+			const FText Count = bKnownInstallProgress
+				? FText::Format(PDMapUI::Text(TEXT("Quest.Count")), Installed, InstallTotal)
+				: FText::Format(PDMapUI::Text(TEXT("Quest.UnknownCount")), InstallTotal);
+			Entry.Objectives.Insert(FText::Format(NSLOCTEXT("PADO.CaveCharge", "MapInstallSummary", "{0} {1}"), Label, Count), 0);
+			auto& Detail = Entry.Details.InsertDefaulted_GetRef(0);
+			Detail.Description = Label;
+			Detail.Required = InstallTotal;
+			Detail.BagCount = Installed;
+			Detail.bHasBagCount = bKnownInstallProgress;
 		}
 		if (Entry.Objectives.IsEmpty())
 		{

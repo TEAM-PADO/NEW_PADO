@@ -17,7 +17,7 @@ namespace PDInputKey
   if (!Brush && Theme!=UPDUITheme::Get()) Brush=UPDUITheme::Get()->InputKeyIcons.Find(Key);
   return Brush && Brush->GetResourceObject() && Brush->ImageSize.Y>0.f?Brush:nullptr;
  }
- static FText KeyLabel(const FKey& Key)
+ FText KeyLabel(const FKey& Key)
  {
   // Standard hardware glyph labels, intentionally invariant across UI languages.
   if(Key==EKeys::LeftMouseButton) return FText::AsCultureInvariant(TEXT("LMB"));

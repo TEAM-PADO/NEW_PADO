@@ -74,6 +74,8 @@ public:
 		float DisplayHalfAngleDegrees = 0.f;
 		bool bCircular = false;
 		bool bUseReferenceFOV = false;
+		/** 조준경으로 1인칭 정조준 중처럼 십자선을 아예 그리지 않는다. */
+		bool bHidden = false;
 	};
 
 	/** 장착 무기의 탄 퍼짐과 조준 상태를 HUD 표시 값으로 변환한다. */

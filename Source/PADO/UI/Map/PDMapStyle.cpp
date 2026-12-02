@@ -8,7 +8,7 @@ EDataValidationResult UPDMapStyle::IsDataValid(FDataValidationContext& Context) 
 	const auto Fail = [&](const TCHAR* Message) { Context.AddError(FText::FromString(Message)); bValid = false; };
 	if (!FMath::IsFinite(GridSpacing) || GridSpacing <= 0.f || !FMath::IsFinite(GridThickness) || GridThickness < 0.f)
 		Fail(TEXT("Map grid spacing must be positive and thickness must not be negative."));
-	for (const auto* Marker : {&Teammate, &Ping, &Extraction, &Player, &PlayerCenter})
+	for (const auto* Marker : {&Teammate, &Ping, &Extraction, &CaveCharge, &InstalledCaveCharge, &Player, &PlayerCenter})
 	{
 		const FVector2D Size = Marker->Brush.ImageSize;
 		if (!FMath::IsFinite(Size.X) || !FMath::IsFinite(Size.Y) || Size.X < 0.f || Size.Y < 0.f

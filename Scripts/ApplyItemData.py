@@ -51,12 +51,16 @@ WEAPON_HELD_POSES = {
 }
 # Ammo definitions are named DA_Item_<Ammo.csv Name>. Missing ones start from the listed row's asset.
 NEW_AMMO_SOURCES = {
+    'Ammo_Pistol_ArmorPiercing': 'Ammo_Pistol_Advanced',
+    'Ammo_Rifle_ArmorPiercing': 'Ammo_Rifle_Advanced',
     'Ammo_Shotgun_Basic': 'Ammo_Rifle_Basic',
     'Ammo_Shotgun_Advanced': 'Ammo_Rifle_Advanced',
+    'Ammo_Shotgun_ArmorPiercing': 'Ammo_Shotgun_Advanced',
     'Ammo_Sniper_Advanced': 'Ammo_Sniper_Basic',
+    'Ammo_Sniper_ArmorPiercing': 'Ammo_Sniper_Advanced',
 }
-# Basic is chosen before advanced when loading, as in the existing ammo definitions.
-SELECTION_ORDER = {'Basic': 0, 'Advanced': 1}
+# Automatic reload uses common rounds before the scarcer specialty rounds.
+SELECTION_ORDER = {'Basic': 0, 'Advanced': 1, 'ArmorPiercing': 2}
 # New cue -> (rifle cue it starts from, cue tag).
 SHOTGUN_CUES = {
     'Shotgun/GCN_ShotgunFire': ('AssaultRifle/GCN_AssaultRifleFire', 'GameplayCue.Weapon.Shotgun.Fire'),

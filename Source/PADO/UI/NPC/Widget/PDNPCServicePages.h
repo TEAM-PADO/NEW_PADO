@@ -55,7 +55,6 @@ class UPDNPCQuestPage : public UPDNPCServicePage
 	GENERATED_BODY()
 
 public:
-	void AcknowledgeCompletion();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 	void ResetSelection();

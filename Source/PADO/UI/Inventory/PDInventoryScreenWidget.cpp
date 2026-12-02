@@ -138,7 +138,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(Presentation.ArmorColumns);
+	BodyArmorGrid->SetColumnOverride(Presentation.ArmorMaxColumns);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
 	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, Presentation.AccessorySectionSpacing, 0));
@@ -835,6 +835,8 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 		if (BodyArmorSection && BodyArmorGrid && Data.bShowBodyArmor)
 		{
 			BodyArmorSection->SetSectionTitle(Data.BodyArmorTitle);
+			// 조끼마다 칸 수가 달라(2/4/6) 줄마다 고르게 나뉘는 열 수를 고른다. 6칸은 3x2.
+			BodyArmorGrid->SetColumnOverride(PDInventoryUI::CalcBalancedColumns(Data.BodyArmor.SlotCount, PDInventoryUI::GetPresentation(this).ArmorMaxColumns));
 			BodyArmorGrid->RefreshViewData(Data.BodyArmor, GetCellSize());
 		}
 	}

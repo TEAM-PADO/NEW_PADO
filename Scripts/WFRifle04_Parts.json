@@ -1,0 +1,519 @@
+{
+ "parts": [
+  {
+   "comp": "GunBase_grip",
+   "mesh": "/Game/WeaponFactory/Meshes/Grip/Grip03/SK_Grip03a.SK_Grip03a",
+   "loc": [
+    1.52587890625e-05,
+    -1.1473026275634766,
+    -6.319255828857422
+   ],
+   "rot": [
+    -3.5083548023554983e-15,
+    0.0,
+    -0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Grip03a_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.GunBase_grip.MID_MI_Grip03a_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Grip/Grip03/MI_Grip03a.MI_Grip03a",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Hull",
+   "mesh": "/Game/WeaponFactory/Meshes/Hull/Hull03/SK_Hull03.SK_Hull03",
+   "loc": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rot": [
+    -0.0,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Hull03_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Hull.MID_MI_Hull03_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Hull/Hull03/MI_Hull03.MI_Hull03",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Handguard",
+   "mesh": "/Game/WeaponFactory/Meshes/Handguard/Handguard10/SK_Handguard10.SK_Handguard10",
+   "loc": [
+    0.0,
+    25.541353225708008,
+    5.899023532867432
+   ],
+   "rot": [
+    3.5083548023554983e-15,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Handguard10_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Handguard.MID_MI_Handguard10_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Handguard/Handguard10/MI_Handguard10.MI_Handguard10",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Barrel",
+   "mesh": "/Game/WeaponFactory/Meshes/Barrel/Barrel02/SK_Barrel02b.SK_Barrel02b",
+   "loc": [
+    0.0,
+    53.09081840515137,
+    5.717572331428542
+   ],
+   "rot": [
+    7.0167096047109965e-15,
+    -0.0,
+    0.0
+   ],
+   "scale": [
+    1.1500976085662842,
+    1.1500976085662842,
+    1.1500976085662842
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Barrel02_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Barrel.MID_MI_Barrel02_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Barrel/Barrel02/MI_Barrel02.MI_Barrel02",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Muzzle",
+   "mesh": "/Game/WeaponFactory/Meshes/Muzzle/Muzzle07/SK_Muzzle07.SK_Muzzle07",
+   "loc": [
+    3.509819362079725e-05,
+    61.10089195827754,
+    3.127787951232804
+   ],
+   "rot": [
+    1.0525064407066494e-14,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    0.760068794852856,
+    0.760068794852856,
+    0.760068794852856
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Muzzle07_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Muzzle.MID_MI_Muzzle07_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Muzzle/Muzzle07/MI_Muzzle07.MI_Muzzle07",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "GripAttachment",
+   "mesh": "/Game/WeaponFactory/Meshes/GripAtt/GripAtt03/SK_GripAtt03b.SK_GripAtt03b",
+   "loc": [
+    3.0517578125e-05,
+    36.44278526306152,
+    0.6749367713928223
+   ],
+   "rot": [
+    7.0167096047109965e-15,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_GripAtt03b_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.GripAttachment.MID_MI_GripAtt03b_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/GripAtt/GripAtt03/MI_GripAtt03b.MI_GripAtt03b",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Butt",
+   "mesh": "/Game/WeaponFactory/Meshes/Butt/Butt02/SK_Butt02b.SK_Butt02b",
+   "loc": [
+    -1.33514404296875e-05,
+    -6.722366809844971,
+    5.2708420753479
+   ],
+   "rot": [
+    3.5083548023554983e-15,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Butt02_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Butt.MID_MI_Butt02_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Butt/Butt02/MI_Butt02.MI_Butt02",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "MountMag",
+   "mesh": "/Game/WeaponFactory/Meshes/MagMntMed/MagMntMed03/SK_MagMntMed03.SK_MagMntMed03",
+   "loc": [
+    -7.62939453125e-06,
+    16.49387264251709,
+    0.6334356963634491
+   ],
+   "rot": [
+    3.5083548023554983e-15,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_MagMntMed01_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.MountMag.MID_MI_MagMntMed01_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/MagMntMed/MagMntMed03/MI_MagMntMed01.MI_MagMntMed01",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Mag",
+   "mesh": "/Game/WeaponFactory/Meshes/MagMed/MagMed03/SK_MagMed03.SK_MagMed03",
+   "loc": [
+    -1.52587890625e-05,
+    15.785976648330688,
+    -0.07381907105445862
+   ],
+   "rot": [
+    7.0167096047109965e-15,
+    -0.0,
+    0.0
+   ],
+   "scale": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_MagMed03_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Mag.MID_MI_MagMed03_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/MagMed/MagMed03/MI_MagMed03.MI_MagMed03",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    }
+   ],
+   "anim": null
+  },
+  {
+   "comp": "Scope",
+   "mesh": "/Game/WeaponFactory/Meshes/Scope/Scope05/SK_Scope05.SK_Scope05",
+   "loc": [
+    0.000244140625,
+    10.736083030700684,
+    9.910197257995605
+   ],
+   "rot": [
+    3.5083548023554983e-15,
+    0.0,
+    0.0
+   ],
+   "scale": [
+    1.1419209241867065,
+    1.1419209241867065,
+    1.1419209241867065
+   ],
+   "materials": [
+    {
+     "name": "MID_MI_Scope05_0",
+     "path": "/Game/PADO/Levels/UEDPIE_0_L_Test_OTY.L_Test_OTY:PersistentLevel.BP_WeaponExample04_C_0.Scope.MID_MI_Scope05_0",
+     "class": "MaterialInstanceDynamic",
+     "parent": "/Game/WeaponFactory/Meshes/Scope/Scope05/MI_Scope05.MI_Scope05",
+     "scalars": {
+      "PaintClamp": 1.0
+     },
+     "vectors": {
+      "PlasticTint": [
+       0.08437500149011612,
+       0.07570400089025497,
+       0.07409200072288513,
+       0.0
+      ],
+      "Paint_Tint": [
+       0.5009999871253967,
+       0.5009999871253967,
+       0.5009999871253967,
+       0.0
+      ]
+     },
+     "textures": {
+      "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+     }
+    },
+    {
+     "name": "M_ScopeBase",
+     "path": "/Game/WeaponFactory/Materials/Scope/M_ScopeBase.M_ScopeBase",
+     "class": "Material"
+    }
+   ],
+   "anim": null
+  }
+ ],
+ "ik": {
+  "loc": [
+   5.548854827880859,
+   22.773847579956055,
+   -5.091325759887695
+  ],
+  "rot": [
+   -0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "muzzle": {
+  "loc": [
+   3.509819362079725e-05,
+   72.01521719278765,
+   3.127787951232804
+  ],
+  "rot": [
+   3.508617721565343e-15,
+   -1.4033419206842148e-14,
+   89.99890136718744
+  ]
+ },
+ "grip": {
+  "loc": [
+   1.52587890625e-05,
+   -1.1473026275634766,
+   -6.319255828857422
+  ],
+  "rot": [
+   -3.5083548023554983e-15,
+   0.0,
+   -0.0
+  ]
+ }
+}

@@ -12,8 +12,22 @@
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
 #include "TimerManager.h"
+#include "Tutorial/PDBreakableActor.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDActionProjectile, Log, All);
+
+namespace PDActionProjectileExplosion
+{
+	/**
+	 * 폭발 반경·가림·피해 감쇠를 재는 대상의 기준점이다. 캐릭터는 액터 위치다.
+	 * 부서지는 오브젝트는 피벗이 가장자리에 있을 수 있어 메시 중심을 쓴다.
+	 */
+	FVector GetTargetLocation(const AActor& Target)
+	{
+		const APDBreakableActor* Breakable = Cast<APDBreakableActor>(&Target);
+		return Breakable ? Breakable->GetBreakableCenter() : Target.GetActorLocation();
+	}
+}
 
 APDActionProjectile::APDActionProjectile()
 {
@@ -346,6 +360,29 @@ void APDActionProjectile::GatherExplosionTargets(
 			break;
 		}
 	}
+
+	// 부서지는 오브젝트도 같은 반경·가림 규칙으로 맞는다. 이미 깨진 것은 뺀다.
+	for (TActorIterator<APDBreakableActor> It(World); It; ++It)
+	{
+		if (ActiveExplosionConfig.MaximumTargets > 0 &&
+			OutTargets.Num() >= ActiveExplosionConfig.MaximumTargets)
+		{
+			break;
+		}
+
+		APDBreakableActor* Target = *It;
+		if (!IsValid(Target) ||
+			Target->IsBroken() ||
+			!Target->GetActorEnableCollision() ||
+			FVector::DistSquared(GetActorLocation(), Target->GetBreakableCenter()) >
+				RadiusSquared ||
+			!HasLineOfSightTo(Target))
+		{
+			continue;
+		}
+
+		OutTargets.Add(Target);
+	}
 }
 
 bool APDActionProjectile::HasLineOfSightTo(const AActor* TargetActor) const
@@ -366,7 +403,7 @@ bool APDActionProjectile::HasLineOfSightTo(const AActor* TargetActor) const
 	const bool bBlocked = GetWorld()->LineTraceSingleByChannel(
 		Hit,
 		GetActorLocation(),
-		TargetActor->GetActorLocation(),
+		PDActionProjectileExplosion::GetTargetLocation(*TargetActor),
 		ECC_Visibility,
 		QueryParams);
 	return !bBlocked || Hit.GetActor() == TargetActor;
@@ -384,7 +421,7 @@ void APDActionProjectile::ApplyExplosionToTarget(AActor* TargetActor) const
 	Context.EffectSourceObject = ActiveEffectSourceObject;
 	// 반경 판정·가림 검사와 같은 기준(대상 중심)으로 거리를 잰다.
 	Context.TargetDamageScale = ActiveExplosionConfig.ResolveDamageScale(
-		FVector::Dist(GetActorLocation(), TargetActor->GetActorLocation()));
+		FVector::Dist(GetActorLocation(), PDActionProjectileExplosion::GetTargetLocation(*TargetActor)));
 	ExecuteExplosionFragments(ActiveExplosionTargetFragments, Context);
 }
 

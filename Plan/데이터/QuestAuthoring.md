@@ -29,7 +29,7 @@ ImportServiceProgress.main()              # 검사 후 DT/ST 저장
 
 검사에서 모르는 NPC·아이템·지역·대상·텍스트·그림, 음수/잘못된 수량, 중복 ID, 순환 선행 조건, 미지원 필드를 거절한다. `main(source='plan', dry_run=True)`는 개편 CSV를 명시적으로 검사하는 경로다. 아직 배치되지 않은 지점과 제공되지 않은 지역이 포함되어 있으므로 현재는 통과하지 않아야 한다. 이를 피하려고 가짜 지점이나 임시 지역을 만들지 않는다.
 
-`Title`, `Briefing`, `RecordText`, `AcceptLine`, `CompleteLine`은 가져올 때 `ST_Service`의 해당 의뢰 키에 갱신된다. `Briefing`은 NPC 상세·기록실 공통 본문이고, `AcceptLine`/`CompleteLine`은 NPC 응답이다. 완료 기록은 `RecordText`가 비면 `Briefing`을 유지한다. `Artwork` 필드는 호환을 위해 유지하지만 현재 의뢰에서는 빈 값으로 둔다. 현행 빈 값 폴백은 WBP 기본 아틀라스이므로 그림 없는 화면은 WBP의 대표 그림 영역도 함께 제거해야 한다. 본문·목표는 계속 원본에서 관리한다.
+`Title`, `Briefing`, `RecordText`, `AcceptLine`, `CompleteLine`은 가져올 때 `ST_Service`의 해당 의뢰 키에 갱신된다. `Briefing`은 NPC 의뢰 상세 본문이고, `AcceptLine`/`CompleteLine`은 NPC 응답이다. 완료 기록은 `RecordText`가 비면 `Briefing`을 유지한다. `Artwork` 필드는 호환을 위해 유지하지만 현재 의뢰에서는 빈 값으로 둔다. 현행 빈 값 폴백은 WBP 기본 아틀라스이므로 그림 없는 화면은 WBP의 대표 그림 영역도 함께 제거해야 한다. 본문·목표는 계속 원본에서 관리한다.
 
 ## 목표 예시
 
@@ -66,7 +66,7 @@ ImportServiceProgress.main()              # 검사 후 DT/ST 저장
 
 - 홈 목록과 여백: `WBP_StationHub`의 `HubObjectiveScroll`/`HubObjectiveList`/`ObjectiveLine`, 글자 정렬: `Station/Controls/WBP_StationQuestButton`.
 - NPC 상세: `WBP_NPCQuestView` 및 `_Station`의 `QuestArtwork`, `QuestBriefing`, `QuestDialogue`, 기존 상세 스크롤/버튼.
-- 기록실: `WBP_JournalLayout`의 `JournalStoryImage/JournalStoryImageSize`와 `WBP_JournalRecordCard`의 `RecordImage/RecordImageSize`는 Collapsed다. 호환 이미지 리소스 갱신은 숨김을 해제하지 않으며 보상 아이콘은 유지한다.
+- 의뢰 완료 이력은 해당 NPC 의뢰 화면의 완료 목록에서 확인한다. 의뢰 수락·진행·완료 알림은 `Journal/WBP_QuestFeedbackLayout`에서 편집한다.
 - 설정 종료: `Settings/WBP_SettingsExitAction`, `BP_SettingsExitActionStyle`, 전원 그림 `M_SettingsPower`. 기존 `WBP_Settings.Button_MainMenu`의 입력/세션 투표 동작은 그대로 사용한다.
 - 결과: `Raid/WBP_RaidResult`의 전체 화면 배경, 통계, 물품, 버튼, `OutcomeSweep`/`ResultReveal`/`ResultDismiss` 타임라인과 클래스 기본값의 성공·실패 팔레트. 확인 버튼의 둥근 면·상태별 색은 `Raid/BP_RaidResultContinueStyle`이다. 디자인 변경에 C++ 재빌드는 필요 없다.
 

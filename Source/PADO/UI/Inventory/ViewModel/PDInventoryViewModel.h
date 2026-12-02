@@ -46,9 +46,6 @@ public:
 	bool IsRequestPending() const { return bSubmitting || PendingRequestId != INDEX_NONE; }
 	bool IsStashOpen() const;
 	bool HasExternal() const { return BoundContainer || IsStashOpen(); }
-	int32 GetStashPage() const { return StashPage; }
-	UFUNCTION(BlueprintCallable) void SetStashPage(int32 Page);
-	UFUNCTION(BlueprintCallable) bool MoveStashPage(int32 Step);
 	UFUNCTION(BlueprintCallable) void SetStashSearch(const FText& Text);
 	UFUNCTION(BlueprintCallable) void SortStash();
 	UFUNCTION(BlueprintCallable) void StoreAllInStash();
@@ -123,8 +120,9 @@ private:
 	void SetStatusText(const FText& Message);
 	void RefreshUseProgress();
 	int32 FindEquipmentSlotForAction(const FPDItemInstance& Item) const;
-	/** Set for incoming weapons; INDEX_NONE means both weapon slots are occupied. */
+	/** INDEX_NONE means the item can be equipped but all compatible slots are occupied. */
 	TOptional<int32> GetQuickTransferEquipmentSlot(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
+	TOptional<EPDInventoryLocation> GetQuickTransferStorageTarget(EPDInventoryLocation Source) const;
 	EPDInventoryLocation GetDragSourceLocation(const FPDInventoryDragData& Operation) const;
 	bool IsDragSourceCurrent(const FPDInventoryDragData& Operation) const;
 	/** Preview, menus, drag/drop and quick move all use these same command builders. */
@@ -146,7 +144,6 @@ private:
 	TSet<FGuid> KnownRevealedIds;
 	FGuid SelectedItemId;
 	EPDInventoryLocation SelectedLocation = EPDInventoryLocation::Inventory;
-	int32 StashPage = 0;
 	FString StashFilter;
 	int32 SessionSerial = 0;
 	int32 ActiveSession = 0;

@@ -6,6 +6,7 @@
 #include "PDFirstPersonAimComponent.generated.h"
 
 class APDWorldItemActor;
+class ATPSCharacterBase;
 class UAnimSequenceBase;
 class UPDFirstPersonAimAnimInstance;
 class UPDItemFirstPersonAimTrait;
@@ -51,6 +52,16 @@ public:
 	float GetViewBlendAlpha() const { return ViewBlendAlpha; }
 
 	/**
+	 * 1인칭 화면이면 1인칭 총 Muzzle 소켓이 화면에 보이는 위치(1인칭 크기 보정 포함)를 돌려준다.
+	 * 트레이서 같은 효과의 시작점으로 쓴다. 1인칭 화면이 아니면 false다.
+	 */
+	bool GetFirstPersonMuzzleLocation(FVector& OutLocation) const;
+
+	/** 배율 조준경으로 확대한 만큼 시점 회전 감도에 곱할 값이다(확대 없으면 1). */
+	UFUNCTION(BlueprintPure, Category = "PADO|Aim")
+	float GetLookSensitivityScale() const { return bBodyHidden ? LookSensitivityScale : 1.0f; }
+
+	/**
 	 * 시점 기준 리그 변환이다. 리그 기준 조준기 변환(SightInRig)을 시선 위 SightDistance 지점에 두고
 	 * 조준기의 X축을 시선 방향에 맞춘다.
 	 */
@@ -94,6 +105,45 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim", meta = (ClampMin = "0.1"))
 	float EyeHeightInterpSpeed = 12.0f;
 
+	/** 1인칭 정조준 중 화면 피사계 심도(가까운 물체 흐림)를 끈다. 맵 후처리가 눈앞 조준경 렌즈·조준기를 흐리지 않게 한다(정조준 §9). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim")
+	bool bDisableDepthOfFieldWhileAiming = true;
+
+	/** 총이 이만큼 올라왔을 때(0~1) 피사계 심도를 끈다. 들어 올리는 중에 바꿔 흐림이 꺼지는 순간이 덜 보이게 한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "bDisableDepthOfFieldWhileAiming"))
+	float DepthOfFieldOffRaiseAlpha = 0.5f;
+
+	/**
+	 * 렌즈 속 확대 화면의 해상도 = 렌즈가 지금 화면에서 차지하는 지름(픽셀) × 이 비율이다(정조준 §14).
+	 * 256 ~ 총의 Scope Texture Size 사이로 맞춘다. 1이면 화면과 같은 선명도, 낮출수록 GPU 비용이 준다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Scope", meta = (ClampMin = "0.25", ClampMax = "2.0"))
+	float ScopeResolutionScale = 0.75f;
+
+	/** 1인칭 총이 나타난 뒤 내린 자세에서 조준 위치로 올라오는 시간이다(초). 0이면 바로 조준 위치에 나타난다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise", meta = (ClampMin = "0.0", Units = "s"))
+	float RaiseDuration = 0.2f;
+
+	/** 들어 올리기 시작 자세의 위치 차이(시선 기준 cm, X 앞·Y 오른쪽·Z 위)다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise")
+	FVector RaiseLocationOffset = FVector(-4.0, 3.0, -6.0);
+
+	/** 들어 올리기 시작 자세의 회전 차이(시선 기준, 숙임·기울임)다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise")
+	FRotator RaiseRotationOffset = FRotator(-10.0, 0.0, 15.0);
+
+	/** 배율 조준경 렌즈 속 화면이 어두운 상태에서 밝아지는 시간이다(초). 0이면 바로 보인다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise", meta = (ClampMin = "0.0", Units = "s"))
+	float ScopeFadeInTime = 0.15f;
+
+	/** 총이 나타난 뒤 렌즈가 밝아지기 시작할 때까지 기다리는 시간이다(초). 총이 거의 올라온 뒤 보이게 한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise", meta = (ClampMin = "0.0", Units = "s"))
+	float ScopeFadeInDelay = 0.1f;
+
+	/** 1인칭 총이 다 올라온 비율(0~1, 감속 적용)이다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|First Person Aim")
+	float GetRaiseAlpha() const { return RaiseAlpha; }
+
 private:
 	/** 이 머신에서 이 캐릭터를 조종하는 로컬 플레이어인가. */
 	bool IsLocalPlayerViewer() const;
@@ -121,6 +171,31 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> PartComponents;
 
+	/** 렌즈 속 확대(배율 조준경): 렌즈 원판, 확대 장면 캡처와 그 렌더 타깃이다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> ScopeLensComponent;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USceneCaptureComponent2D> ScopeCapture;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UTextureRenderTarget2D> ScopeTarget;
+
+	/** 렌즈 재질(밝기로 서서히 보이기)과 원래 밝기다. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> LensDynamic;
+	float LensBaseBrightness = 1.0f;
+
+	/** 1인칭 총이 나타난 뒤 지난 시간과 감속을 적용한 들어 올리기 비율이다. */
+	float RaiseElapsed = 0.0f;
+	float RaiseAlpha = 1.0f;
+	void UpdateRaise(float DeltaSeconds);
+	/** 정조준 §15: 무기의 Scope Sway Angle만큼 조준 방향을 8자로 흔든다(지난번 더한 양을 빼고 새 양을 더함). */
+	void UpdateSway(ATPSCharacterBase& Character, float DeltaSeconds);
+
+	void BuildScope();
+	void UpdateScope(const FMinimalViewInfo& View);
+
 	/** 지금 손 아이템의 Trait이다. 아이템 정의가 소유하므로 정의가 살아 있는 동안 유효하다. */
 	UPROPERTY(Transient)
 	TObjectPtr<const UPDItemFirstPersonAimTrait> ActiveTrait;
@@ -136,6 +211,26 @@ private:
 	TArray<TPair<TWeakObjectPtr<UPrimitiveComponent>, EFirstPersonPrimitiveType>> HiddenBodyPrimitives;
 
 	float ViewBlendAlpha = 0.0f;
+	float LookSensitivityScale = 1.0f;
+	/** 흔들림 위상·현재 크기 배수·지금 조준 방향에 더해 둔 양. */
+	float SwayTime = 0.0f;
+	float SwayScale = 0.0f;
+	FRotator AppliedSway = FRotator::ZeroRotator;
+	/** 숨 참기(정조준 §19): 남은 숨(0~1), 숨을 다 써서 더 흔들리는 끝 시각. */
+	float BreathLeft = 1.0f;
+	/** 사격 반동 동작 크기(1 = 방금 쏨, 0으로 되돌아옴, 정조준 §20 D). */
+	float FireKick = 0.0f;
+	double ExhaustedUntil = -1.0;
+	bool bHoldingBreath = false;
+
+public:
+	/** 숨 참는 중인지·남은 숨(0~1). UI 표시용. */
+	bool IsHoldingBreath() const { return bHoldingBreath; }
+	float GetBreathLeft() const { return BreathLeft; }
+private:
+	/** 마지막 1인칭 시점 위치다(1인칭 크기 보정에 쓴다). */
+	FVector LastViewLocation = FVector::ZeroVector;
+	void HideThirdPersonEffectsForOwner();
 	bool bPresentationReady = false;
 	bool bGunShown = false;
 	bool bBodyHidden = false;

@@ -12,6 +12,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/WrapBox.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -29,15 +30,32 @@
 
 namespace PDResearchPage
 {
-	// Display order only. Effect values, costs and maximum levels come from the existing table.
-	const FName Order[] = { TEXT("Research_MaxHealth"), TEXT("Research_HealAmount"), TEXT("Research_HealTime"),
+	// These indices identify the existing artwork and custom layouts' named sockets.
+	const FName IconOrder[] = { TEXT("Research_MaxHealth"), TEXT("Research_HealAmount"), TEXT("Research_HealTime"),
 		TEXT("Research_GunDamage"), TEXT("Research_ReloadTime"), TEXT("Research_InventorySlots"),
 		TEXT("Research_CarryWeight"), TEXT("Research_RunNoise") };
+	// Original station board in reading order, left to right and top to bottom.
+	const FName StationCardOrder[] = {
+		IconOrder[0], IconOrder[1], IconOrder[2], IconOrder[7], IconOrder[6], IconOrder[5], IconOrder[3], IconOrder[4]};
 
 	FText Text(const TCHAR* Key) { return UPDServiceViewModel::Text(Key); }
 	bool IsValidRow(const FPDServiceResearchData* Row)
 	{
 		return Row && !Row->Values.IsEmpty() && Row->Values.Num() == Row->Costs.Num();
+	}
+	void SetTrackIdentity(UUserWidget& Track, FName Id, const FPDServiceResearchData& Row)
+	{
+		const int32 IconIndex = MakeArrayView(IconOrder).Find(Id);
+		if (auto* Icon = Cast<UPDResearchIcon>(Track.GetWidgetFromName(TEXT("TrackIcon"))))
+		{
+			if (IconIndex != INDEX_NONE) Icon->Kind = IconIndex;
+			else Icon->SetVisibility(ESlateVisibility::Hidden);
+		}
+		if (auto* Name = Cast<UCommonTextBlock>(Track.GetWidgetFromName(TEXT("TrackName"))))
+		{
+			Name->SetText(IconIndex == INDEX_NONE ? Text(*Row.TitleKey.ToString())
+				: Text(*(TEXT("Research.UI.") + Id.ToString())));
+		}
 	}
 	FText ValueText(const FPDServiceResearchData& Row, float Value)
 	{
@@ -59,16 +77,24 @@ void UPDNPCResearchPage::Refresh()
 		if (auto* Block = Cast<UCommonTextBlock>(Find(Name))) { Block->SetText(Value); Block->SetVisibility(Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible); }
 	};
 	auto* Tracks = Cast<UHorizontalBox>(Find(TEXT("ResearchTracks")));
-	const bool bRadial = Find(TEXT("ResearchOrbitCanvas")) != nullptr;
+	auto* Cards = Cast<UWrapBox>(Find(TEXT("ResearchCards")));
+	auto* OrbitCanvas = Cast<UPanelWidget>(Find(TEXT("ResearchOrbitCanvas")));
+	const bool bSeparateStagePicker = Cards || OrbitCanvas;
 	auto* StagePicker = Cast<UPanelWidget>(Find(TEXT("ResearchStagePicker")));
 	auto* Purchase = Cast<UPDButtonBase>(Find(TEXT("ResearchPurchase")));
 	auto* Cancel = Cast<UPDButtonBase>(Find(TEXT("ResearchCancel")));
-	if ((!Tracks && !bRadial) || (bRadial && !StagePicker) || !Purchase || !Cancel || !Screen().ResearchTrackClass || !Screen().ResearchStageRowClass) return;
-	BeginRows({Tracks, StagePicker, Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots")))});
+	if ((!Tracks && !bSeparateStagePicker) || (bSeparateStagePicker && !StagePicker) || !Purchase || !Cancel || !Screen().ResearchTrackClass || !Screen().ResearchStageRowClass) return;
+	BeginRows({Tracks, Cards, StagePicker, Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots")))});
 	ON_SCOPE_EXIT { EndRows(); };
-	if (bRadial) for (int32 I = 0; I < 8; ++I)
-		if (auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), I))))
+	if (OrbitCanvas && !Cards)
+	{
+		for (int32 I = 0; ; ++I)
+		{
+			auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), I)));
+			if (!Socket) break;
 			RegisterRows(Socket);
+		}
+	}
 	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
 	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
@@ -91,7 +117,10 @@ void UPDNPCResearchPage::Refresh()
 	if (!bUnlocked) Label(TEXT("ResearchNotice"),Text(TEXT("Research.Locked")));
 	else if (Screen().IsServiceLocked()) Label(TEXT("ResearchNotice"),Text(TEXT("Reject.ReadyLocked")));
 	TArray<FName> Ids;
-	for (FName Id : Order) if (IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
+	for (const FName Id : Cards ? MakeArrayView(StationCardOrder) : MakeArrayView(IconOrder))
+	{
+		if (IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
+	}
 	TArray<FName> Remaining = Table->GetRowNames(); Remaining.Sort(FNameLexicalLess());
 	for (FName Id : Remaining) if (!Ids.Contains(Id) && IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
 	if (Ids.IsEmpty()) { Label(TEXT("ResearchNotice"),Text(TEXT("Progress.Unavailable"))); return; }
@@ -121,7 +150,7 @@ void UPDNPCResearchPage::Refresh()
 		if (bCreated) Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
 		if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		Node->SetStageState(Stage <= Current, Id == SelectedResearch && Stage == SelectedResearchStage, Stage == Current + 1 && bUnlocked && !Screen().IsServiceLocked());
-		if (Id == SelectedResearch && Stage == SelectedResearchStage && (!bRadial || !bResearchFollowNext)) ResearchFocusTarget = Node;
+		if (Id == SelectedResearch && Stage == SelectedResearchStage && (!bSeparateStagePicker || !bResearchFollowNext)) ResearchFocusTarget = Node;
 		Tooltip(*Node, Text(*Row.TitleKey.ToString()), FText::Format(Text(TEXT("Research.UI.Node")), Text(*Row.TitleKey.ToString()), FText::AsNumber(Stage), ValueText(Row, Row.Values[Stage-1])));
 		Node->SetIsEnabled(!bWaiting);
 		BindRowAction(*Node,[this,Id,Stage] {
@@ -138,16 +167,15 @@ void UPDNPCResearchPage::Refresh()
 		const int32 CurrentLevel = State.GetResearchLevel(Id);
 		if (CurrentLevel < 0 || CurrentLevel > Row->Values.Num()) continue;
 		TotalLevels += CurrentLevel; TotalMaximum += Row->Values.Num();
-		if (bRadial)
+		if (bSeparateStagePicker)
 		{
-			auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), Ids.IndexOfByKey(Id))));
+			UPanelWidget* Parent = Cards;
+			if (!Parent) Parent = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), Ids.IndexOfByKey(Id))));
 			bool bCreated = false;
-			auto* Track = Cast<UPDResearchStageButton>(UseRow(Socket, Screen().ResearchTrackClass, Id, &bCreated));
+			auto* Track = Cast<UPDResearchStageButton>(UseRow(Parent, Screen().ResearchTrackClass, Id, &bCreated));
 			if (!Track) continue;
 			if (bCreated) Track->Rename(*MakeUniqueObjectName(Track->GetOuter(), Track->GetClass(), FName(*(TEXT("ResearchOrbit_") + Id.ToString()))).ToString());
-			if (auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon"))))
-				for (int32 I = 0; I < UE_ARRAY_COUNT(Order); ++I) if (Order[I] == Id) Icon->Kind = I;
-			if (auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")))) Name->SetText(Text(*(TEXT("Research.UI.") + Id.ToString())));
+			SetTrackIdentity(*Track, Id, *Row);
 			if (auto* Progress = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackProgress")))) Progress->SetText(FText::Format(Text(TEXT("Research.UI.Count")), FText::AsNumber(CurrentLevel), FText::AsNumber(Row->Values.Num())));
 			Track->SetStageState(CurrentLevel == Row->Values.Num(), Id == SelectedResearch, bUnlocked && !Screen().IsServiceLocked() && CurrentLevel < Row->Values.Num());
 			Track->SetTrackProgress(CurrentLevel, Row->Values.Num());
@@ -166,19 +194,16 @@ void UPDNPCResearchPage::Refresh()
 		auto* Track = UseRow(Tracks, Screen().ResearchTrackClass, Id);
 		if (!Track) continue;
 		auto* Stages = Cast<UVerticalBox>(Track->GetWidgetFromName(TEXT("TrackStages")));
-		auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon")));
-		auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")));
 		auto* Progress = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackProgress")));
-		if (!Stages || !Icon || !Name || !Progress) continue;
+		if (!Stages || !Progress) continue;
 		if (UWidget* Selection = Track->GetWidgetFromName(TEXT("TrackSelection"))) Selection->SetVisibility(Id == SelectedResearch ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		for (int32 I = 0; I < UE_ARRAY_COUNT(Order); ++I) if (Order[I] == Id) Icon->Kind = I;
-		Name->SetText(Text(*(TEXT("Research.UI.") + Id.ToString())));
+		SetTrackIdentity(*Track, Id, *Row);
 		Progress->SetText(FText::Format(Text(TEXT("Research.UI.Count")),FText::AsNumber(CurrentLevel),FText::AsNumber(Row->Values.Num())));
 		for (int32 Stage = 1; Stage <= Row->Values.Num(); ++Stage) AddStage(Id, *Row, CurrentLevel, Stage, *Stages);
 		// Equal widths follow the authored track panel; per-track padding lives in its WBP.
 		if (auto* Slot = Cast<UHorizontalBoxSlot>(Track->Slot)) Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	if (bRadial) for (int32 Stage = 1; Stage <= Selected->Values.Num(); ++Stage) AddStage(SelectedResearch, *Selected, Level, Stage, *StagePicker);
+	if (bSeparateStagePicker) for (int32 Stage = 1; Stage <= Selected->Values.Num(); ++Stage) AddStage(SelectedResearch, *Selected, Level, Stage, *StagePicker);
 	Label(TEXT("ResearchTotalProgress"), FText::Format(NSLOCTEXT("PADO.NPC", "ResearchTotalProgress", "총 연구 단계  {0} / {1}"), FText::AsNumber(TotalLevels), FText::AsNumber(TotalMaximum)));
 	Label(TEXT("ResearchTitle"),Text(*Selected->TitleKey.ToString()));
 	Label(TEXT("ResearchStage"),FText::Format(Text(TEXT("Research.UI.Stage")),FText::AsNumber(Level),FText::AsNumber(SelectedResearchStage)));

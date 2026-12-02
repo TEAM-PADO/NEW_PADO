@@ -1,0 +1,1182 @@
+{
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel01/SK_Barrel01.SK_Barrel01": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    11.71783447265625,
+    -2.3860530853271484
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel02/SK_Barrel02.SK_Barrel02": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    17.619483947753906,
+    -2.2517952919006348
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel02/SK_Barrel02b.SK_Barrel02b": {
+  "MuzzleMnt": {
+   "loc": [
+    3.0517578125e-05,
+    6.964690208435059,
+    -2.2517952919006348
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel03/SK_Barrel03.SK_Barrel03": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    19.395639419555664,
+    1.8559112548828125
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel03/SK_Barrel03b.SK_Barrel03b": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    6.565269947052002,
+    1.8559112548828125
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel04/SK_Barrel04a.SK_Barrel04a": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    29.31330680847168,
+    -1.785862922668457
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel04/SK_Barrel04b.SK_Barrel04b": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    17.67109489440918,
+    -1.785862922668457
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Barrel/Barrel04/SK_Barrel04c.SK_Barrel04c": {
+  "MuzzleMnt": {
+   "loc": [
+    0.0,
+    11.240181922912598,
+    -1.785862922668457
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Butt/Butt02/SK_Butt02.SK_Butt02": {},
+ "/Game/WeaponFactory/Meshes/Butt/Butt02/SK_Butt02b.SK_Butt02b": {},
+ "/Game/WeaponFactory/Meshes/Butt/Butt03/SK_Butt03.SK_Butt03": {},
+ "/Game/WeaponFactory/Meshes/Butt/Butt04/SK_Butt04.SK_Butt04": {},
+ "/Game/WeaponFactory/Meshes/Butt/Butt05/SK_Butt05.SK_Butt05": {},
+ "/Game/WeaponFactory/Meshes/Butt/Butt06/SK_Butt06.SK_Butt06": {},
+ "/Game/WeaponFactory/Meshes/Grip/Grip01/SK_Grip01.SK_Grip01": {
+  "HullMnt": {
+   "loc": [
+    0.0,
+    4.421429634094238,
+    9.28169059753418
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Grip/Grip02/SK_Grip02.SK_Grip02": {
+  "HullMnt": {
+   "loc": [
+    0.0,
+    4.421429634094238,
+    9.753153800964355
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Grip/Grip03/SK_Grip03.SK_Grip03": {
+  "HullMnt": {
+   "loc": [
+    0.0,
+    4.421429634094238,
+    8.610913276672363
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Grip/Grip03/SK_Grip03a.SK_Grip03a": {
+  "HullMnt": {
+   "loc": [
+    0.0,
+    4.421429634094238,
+    8.610913276672363
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Grip/Grip06/SK_Grip06.SK_Grip06": {
+  "HullMnt": {
+   "loc": [
+    0.0,
+    4.421429634094238,
+    9.28169059753418
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/GripAtt/GripAtt01/SK_GripAtt01.SK_GripAtt01": {
+  "HandIKMnt": {
+   "loc": [
+    3.7611026763916016,
+    -9.00035285949707,
+    -9.14105224609375
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/GripAtt/GripAtt02/SK_GripAtt02.SK_GripAtt02": {},
+ "/Game/WeaponFactory/Meshes/GripAtt/GripAtt03/SK_GripAtt03.SK_GripAtt03": {},
+ "/Game/WeaponFactory/Meshes/GripAtt/GripAtt03/SK_GripAtt03b.SK_GripAtt03b": {},
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard02/SK_Handguard02.SK_Handguard02": {
+  "GripMnt": {
+   "loc": [
+    0.0,
+    11.491382598876953,
+    -4.805520057678223
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "BarrelMnt": {
+   "loc": [
+    0.0,
+    39.46596908569336,
+    0.2637609541416168
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard03/SK_Handguard03.SK_Handguard03": {
+  "GripMnt": {
+   "loc": [
+    0.0,
+    14.862896919250488,
+    -4.483056545257568
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "BarrelMnt": {
+   "loc": [
+    0.0,
+    37.163307189941406,
+    0.0
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard04/SK_Handguard04.SK_Handguard04": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    24.724069595336914,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    -3.4332275390625e-05,
+    9.851095199584961,
+    -4.676453113555908
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  },
+  "HandIKMnt": {
+   "loc": [
+    6.389766693115234,
+    -4.6851258277893075,
+    -8.146671295166016
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard04/SK_Handguard04r.SK_Handguard04r": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    24.471332550048828,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    0.0,
+    14.985536575317383,
+    -4.898825645446777
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  },
+  "HandIKMnt": {
+   "loc": [
+    6.087989807128906,
+    -4.821550369262696,
+    -9.056886672973633
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard05/SK_Handguard05.SK_Handguard05": {
+  "GripMnt": {
+   "loc": [
+    0.0,
+    6.470440864562988,
+    -5.449706077575684
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  },
+  "HandIKMnt": {
+   "loc": [
+    7.591228485107422,
+    -3.1507291793823247,
+    -6.91396951675415
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  },
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    24.724069595336914,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard05/SK_Handguard05b.SK_Handguard05b": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    24.724069595336914,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    -1.52587890625e-05,
+    5.692890644073486,
+    -6.013466835021973
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  },
+  "HandIKMnt": {
+   "loc": [
+    8.927532196044922,
+    -2.478867053985596,
+    -6.018576622009277
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard06/SK_Handguard06.SK_Handguard06": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    20.9278507232666,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    0.0,
+    6.470440864562988,
+    -5.449706077575684
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard06/SK_Handguard06b.SK_Handguard06b": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    20.9278507232666,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    0.0,
+    6.470440864562988,
+    -5.449706077575684
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard07/SK_Handguard07.SK_Handguard07": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    3.809131145477295,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    -1.9073486328125e-06,
+    5.197379112243652,
+    -6.984347343444824
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard08/SK_Handguard08.SK_Handguard08": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    38.313350677490234,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard08/SK_Handguard08_2.SK_Handguard08_2": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    38.313350677490234,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard09/SK_Handguard09.SK_Handguard09": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    29.248014450073242,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    0.0,
+    16.4633846282959,
+    -4.521282196044922
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Handguard/Handguard10/SK_Handguard10.SK_Handguard10": {
+  "BarrelMnt": {
+   "loc": [
+    3.068807144165908e-15,
+    26.831172943115234,
+    0.31959402561187744
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "GripMnt": {
+   "loc": [
+    0.0,
+    13.509994506835938,
+    -6.186656951904297
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull01/SK_Hull01.SK_Hull01": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    2.0018224716186523
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    27.775278091430664,
+    4.411315441131592
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -12.023841857910156,
+    4.411315441131592
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -4.737774848937988,
+    17.676395416259766,
+    5.5694580078125
+   ],
+   "rot": [
+    -179.99989318847656,
+    29.989221572875984,
+    -179.9999542236328
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    1.1444091796875e-05,
+    3.6192188262939453,
+    7.014239311218262
+   ],
+   "rot": [
+    -0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull01/SK_Hull01v2.SK_Hull01v2": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    2.0018224716186523
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    27.775278091430664,
+    4.411315441131592
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -12.023841857910156,
+    4.411315441131592
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -4.737774848937988,
+    17.676395416259766,
+    5.5694580078125
+   ],
+   "rot": [
+    -179.99989318847656,
+    29.989221572875984,
+    -179.9999542236328
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    -1.52587890625e-05,
+    4.0551652908325195,
+    10.321600914001465
+   ],
+   "rot": [
+    -0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull02/SK_Hull02.SK_Hull02": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    20.497913360595703,
+    0.7934495806694031
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    38.95499038696289,
+    4.411315441131592
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -6.783782005310059,
+    4.589657306671143
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    0.0,
+    11.114836692810059,
+    9.910197257995605
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -2.3140042941689754e-13,
+    27.9554443359375,
+    10.01567268371582
+   ],
+   "rot": [
+    -0.0,
+    -35.09580230712891,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull03/SK_Hull03.SK_Hull03": {},
+ "/Game/WeaponFactory/Meshes/Hull/Hull04/SK_Hull04.SK_Hull04": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    0.33990904688835144
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    27.402719497680664,
+    6.002100467681885
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -6.768449783325195,
+    3.1964643001556396
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    0.0,
+    1.9101818799972534,
+    9.574610710144043
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -3.046431064605713,
+    16.956464767456055,
+    7.210766792297363
+   ],
+   "rot": [
+    179.9999542236328,
+    32.610649108886726,
+    179.9999542236328
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull04/SK_Hull04v2.SK_Hull04v2": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    0.33990904688835144
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    27.402719497680664,
+    6.18833589553833
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -6.768449783325195,
+    2.2749688625335693
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    0.0,
+    1.9101818799972534,
+    12.271635055541992
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -2.24257230758667,
+    20.929122924804688,
+    5.949207305908203
+   ],
+   "rot": [
+    -179.99989318847656,
+    29.999172210693363,
+    -179.9999542236328
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull05/SK_Hull05.SK_Hull05": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    0.33990904688835144
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    21.538105010986328,
+    5.150949478149414
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -6.768449783325195,
+    2.8565611839294434
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    0.0,
+    0.5026674866676331,
+    10.173553466796875
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ShellExtraction": {
+   "loc": [
+    -2.242572069168091,
+    20.929122924804688,
+    5.949206829071045
+   ],
+   "rot": [
+    -179.99989318847656,
+    29.999172210693363,
+    -179.9999542236328
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Hull/Hull06/SK_Hull06.SK_Hull06": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    15.115900039672852,
+    0.5012052059173584
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "HandguardMnt": {
+   "loc": [
+    0.0,
+    27.21539878845215,
+    5.150949478149414
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ButtMnt": {
+   "loc": [
+    0.0,
+    -6.054026126861572,
+    2.8565611839294434
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  },
+  "ScopeMnt": {
+   "loc": [
+    0.0,
+    12.39606761932373,
+    11.05735969543457
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/MagMed/MagMed01/SK_MagMed01.SK_MagMed01": {},
+ "/Game/WeaponFactory/Meshes/MagMed/MagMed02/SK_MagMed02.SK_MagMed02": {},
+ "/Game/WeaponFactory/Meshes/MagMed/MagMed03/SK_MagMed03.SK_MagMed03": {},
+ "/Game/WeaponFactory/Meshes/MagMed/MagMed04/SK_MagMed04.SK_MagMed04": {},
+ "/Game/WeaponFactory/Meshes/MagMed/MagMed05/SK_MagMed05.SK_MagMed05": {},
+ "/Game/WeaponFactory/Meshes/MagMntMed/MagMntMed01/SK_MagMntMed01.SK_MagMntMed01": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    -0.7078959941864016,
+    -4.424692153930664
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/MagMntMed/MagMntMed03/SK_MagMntMed03.SK_MagMntMed03": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    -0.7078959941864015,
+    -1.3378461599349976
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/MagMountSm/MagMountSm01/SK_MagMntSm01.SK_MagMntSm01": {
+  "MagMnt": {
+   "loc": [
+    0.0,
+    -0.190304607152939,
+    -2.6715598106384277
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/MagSmall/MagSmall01/SK_MagSmall01.SK_MagSmall01": {},
+ "/Game/WeaponFactory/Meshes/MagSmall/MagSmall02/SK_MagSmall02.SK_MagSmall02": {},
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle02/SK_Muzzle02.SK_Muzzle02": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    3.1118552684783936,
+    0.0
+   ],
+   "rot": [
+    3.5083422619113734e-15,
+    -3.508354802348502e-15,
+    90.00011444091795
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle03/SK_Muzzle03.SK_Muzzle03": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    8.426430702209473,
+    0.0
+   ],
+   "rot": [
+    3.5083316739995323e-15,
+    -3.508354802348502e-15,
+    90.00011444091795
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle04/SK_Muzzle04.SK_Muzzle04": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    5.0769805908203125,
+    0.0
+   ],
+   "rot": [
+    3.5083842596430697e-15,
+    -3.5083548023543804e-15,
+    89.9999542236328
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle05/SK_Muzzle05.SK_Muzzle05": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    36.88885498046875,
+    0.0
+   ],
+   "rot": [
+    3.508353928078083e-15,
+    -3.5083548023555002e-15,
+    89.99999999999999
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle05/SK_Muzzle05b.SK_Muzzle05b": {
+  "MuzzleFX": {
+   "loc": [
+    0.00051116943359375,
+    22.92149543762207,
+    0.0
+   ],
+   "rot": [
+    3.5083568201367737e-15,
+    -3.508354802300633e-15,
+    89.99967956542967
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle06/SK_Muzzle06.SK_Muzzle06": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    23.391218185424805,
+    0.0
+   ],
+   "rot": [
+    3.5083392972960584e-15,
+    -3.508354802348502e-15,
+    90.00011444091795
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Muzzle/Muzzle07/SK_Muzzle07.SK_Muzzle07": {
+  "MuzzleFX": {
+   "loc": [
+    0.0,
+    14.359654426574707,
+    0.0
+   ],
+   "rot": [
+    3.5084159059829576e-15,
+    -3.5083548017105398e-15,
+    89.99890136718749
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Scope/Scope03/SK_Scope03.SK_Scope03": {
+  "ScopeCameraMnt": {
+   "loc": [
+    -0.00025177001953125,
+    11.090354919433594,
+    5.209491729736328
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Scope/Scope04/SK_Scope04.SK_Scope04": {
+  "AimPoint": {
+   "loc": [
+    0.0,
+    10.299421310424805,
+    6.8479905128479
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Scope/Scope05/SK_Scope05.SK_Scope05": {
+  "ScopeCameraMnt": {
+   "loc": [
+    -3.814697266870965e-06,
+    12.568895057620466,
+    6.113511907620705
+   ],
+   "rot": [
+    3.5083548023555002e-15,
+    -0.0,
+    0.0
+   ]
+  }
+ },
+ "/Game/WeaponFactory/Meshes/Scope/Scope06/SK_Scope06.SK_Scope06": {}
+}

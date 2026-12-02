@@ -6,8 +6,10 @@
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "PADO/Character/PDFirstPersonAimComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
+#include "TPSCharacterBase.h"
 
 namespace PDTracerCue
 {
@@ -118,6 +120,16 @@ FVector UPDGameplayCueNotify_Tracer::ResolveMuzzleLocation(
 	const FHitResult& ShotHit) const
 {
 	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(Parameters.GetEffectCauser());
+	// 사수가 1인칭 정조준 중이면 화면 속 1인칭 총구에서 시작한다(3인칭 총은 몸 옆에 숨어 있다). 다른 화면은 아래처럼 3인칭 총구.
+	if (const ATPSCharacterBase* Holder = Item ? Cast<ATPSCharacterBase>(Item->GetOwner()) : nullptr)
+	{
+		FVector FirstPersonMuzzle;
+		if (const UPDFirstPersonAimComponent* FirstPerson = Holder->GetFirstPersonAimComponent();
+			FirstPerson && FirstPerson->GetFirstPersonMuzzleLocation(FirstPersonMuzzle))
+		{
+			return FirstPersonMuzzle;
+		}
+	}
 	const UMeshComponent* ItemMesh = Item ? Item->GetItemMesh() : nullptr;
 	if (ItemMesh && !MuzzleSocketName.IsNone() && ItemMesh->DoesSocketExist(MuzzleSocketName))
 	{

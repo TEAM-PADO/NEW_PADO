@@ -2,6 +2,7 @@
 
 #include "PDRaiderStatsData.h"
 #include "AbilitySystemComponent.h"
+#include "PADO/AI/Noise/PDAIShotReconstruction.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AI/Zombie/PDZombie.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemyController.h"
@@ -126,8 +127,8 @@ void UPDRaiderStatsComponent::ApplyCombatStats(UAbilitySystemComponent& ASC) con
 {
 	ASC.SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(),
 		UPDMovementAttributeSet::DefaultMoveSpeed * Stats->MoveSpeedMultiplier);
-	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), Stats->HeadArmorGrade);
-	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), Stats->BodyArmorGrade);
+	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), bArmorFromEquipmentOnly ? 0 : Stats->HeadArmorGrade);
+	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), bArmorFromEquipmentOnly ? 0 : Stats->BodyArmorGrade);
 	if (const UPDRaiderRifleStatsData* Rifle = Cast<UPDRaiderRifleStatsData>(Stats))
 	{
 		ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetGunDamageBonusAttribute(),
@@ -188,8 +189,43 @@ bool UPDRaiderStatsComponent::IsLiveZombie(const AActor* Candidate)
 	return Zombie && Zombie->IsAlive();
 }
 
+void UPDRaiderStatsComponent::RecordDamage(AActor* Source, const float Amount, const double Now)
+{
+	if (Amount <= 0.0f) return;
+	DamageLog.RemoveAll([Now](const FDamageRecord& Record) { return Now - Record.Time > DamageLogSeconds; });
+	DamageLog.Add({Source, Amount, Now});
+}
+
+float UPDRaiderStatsComponent::GetRecentDamage(const double Now, const float Window, const AActor* Source) const
+{
+	float Total = 0.0f;
+	for (const FDamageRecord& Record : DamageLog)
+	{
+		if (Now - Record.Time <= Window && (!Source || Record.Source.Get() == Source)) Total += Record.Amount;
+	}
+	return Total;
+}
+
+APawn* UPDRaiderStatsComponent::GetTopAttacker(const double Now, const float Window, float& OutDamage) const
+{
+	TMap<APawn*, float> ByPlayer;
+	for (const FDamageRecord& Record : DamageLog)
+	{
+		APawn* Pawn = Cast<APawn>(Record.Source.Get());
+		if (Pawn && Pawn->IsPlayerControlled() && Now - Record.Time <= Window) ByPlayer.FindOrAdd(Pawn) += Record.Amount;
+	}
+	APawn* Top = nullptr;
+	OutDamage = 0.0f;
+	for (const TPair<APawn*, float>& Pair : ByPlayer)
+	{
+		if (Pair.Value > OutDamage) { Top = Pair.Key; OutDamage = Pair.Value; }
+	}
+	return Top;
+}
+
 void UPDRaiderStatsComponent::HandleDamaged(AActor* DamageSource, float AppliedDamage)
 {
+	if (GetWorld()) RecordDamage(DamageSource, AppliedDamage, GetWorld()->GetTimeSeconds());
 	if (APawn* Shooter = Cast<APawn>(DamageSource); Shooter && Shooter->IsPlayerControlled()) Notice(*Shooter, true, false);   // the ranged enemy already runs its hit response
 }
 
@@ -272,6 +308,12 @@ void UPDRaiderStatsComponent::SetAwareSight(const bool bOn)
 	bAwareSight = bOn;
 }
 
+void UPDRaiderStatsComponent::KeepAllAroundSight(const double Until)
+{
+	AllAroundUntil = FMath::Max(AllAroundUntil, Until);
+	SetAllAroundSight(true);   // re-applies the sight config only when it was off
+}
+
 void UPDRaiderStatsComponent::SetAllAroundSight(const bool bOn)
 {
 	const APawn* Raider = Cast<APawn>(GetOwner());
@@ -294,10 +336,7 @@ void UPDRaiderStatsComponent::SetAllAroundSight(const bool bOn)
 bool UPDRaiderStatsComponent::IsNearShot(const FVector& Location, const FVector& ShotStart, const FVector& Impact,
 	const float Range, const float SpreadTan)
 {
-	const FVector Closest = FMath::ClosestPointOnSegment(Location, ShotStart, Impact);
-	const float Along = FVector::Dist(ShotStart, Closest);
-	const float ShotLength = FVector::Dist(ShotStart, Impact);
-	return FVector::Dist(Location, Closest) <= Range + Along * SpreadTan || FVector::Dist(Location, Impact) <= Range + ShotLength * SpreadTan;
+	return PDAIShotReconstruction::IsNearShot(Location, ShotStart, Impact, Range, SpreadTan);
 }
 
 bool UPDRaiderStatsComponent::IsHostileForRaider(const APDRangedEnemyController* Controller, AActor* Candidate)

@@ -6,7 +6,7 @@
 #include "Inventory/PDInventoryComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "AI/PDAIAim.h"
-#include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -40,7 +40,14 @@ APDHunterAIController::APDHunterAIController()
 	SightConfig->DetectionByAffiliation.bDetectNeutrals = true;
 	Perception->ConfigureSense(*SightConfig);
 	Perception->SetDominantSense(SightConfig->GetSenseImplementation());
-	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
+	// 보스는 보이는 즉시 확정하고, 시야 거리·각도는 위 Sight 설정을 그대로 쓴다. 소리·근접 탄은 쓰지 않는다.
+	ThreatMemory = CreateDefaultSubobject<UPDAIThreatMemoryComponent>(TEXT("ThreatMemory"));
+	ThreatMemory->bUsePerceptionSightConfig = true;
+	ThreatMemory->bInstantDetection = true;
+	ThreatMemory->CloseAwarenessRadius = 0.0f;
+	ThreatMemory->ForgetSeconds = 600.0f;
+	ThreatMemory->NearMissRadius = 0.0f;
+	ThreatMemory->GunshotHearingDistance = 0.0f;
 	SearchSweep = CreateDefaultSubobject<UPDAISearchSweepComponent>(TEXT("SearchSweep"));
 	// 같은 층 판단은 마지막 목격 위치 도착 판정(IsSameFloorNear)과 같은 캡슐 반 높이 기준이다.
 	SearchSweep->bUseCapsuleHalfHeightAsMaxHeight = true;
@@ -53,6 +60,7 @@ void APDHunterAIController::OnPossess(APawn* InPawn)
 	Super::OnPossess(InPawn);
 	Hunter = Cast<APDHunter>(InPawn);
 	if (!HasAuthority() || !Hunter.IsValid()) return;
+	ThreatMemory->SetHostilityFilter([this](AActor* Candidate) { return IsEligibleTarget(Candidate); });
 
 	// 지각은 교전 중 시야 한계까지 받는다. 전투 전 발견은 UpdateDiscovery가 DetectionRange로 따로 제한한다.
 	SightConfig->SightRadius = FMath::Max3(DetectionRange, AttackRange, CombatSightRange);
@@ -282,8 +290,8 @@ void APDHunterAIController::RefreshBehavior(const float DeltaSeconds)
 {
 	if (!Hunter.IsValid()) return;
 	TArray<AActor*> SeenActors;
-	TargetSensing->CollectVisibleTargets(*this, *Hunter, *Perception, CurrentTarget.Get(),
-		[this](AActor* Candidate) { return IsEligibleTarget(Candidate); }, SeenActors);
+	ThreatMemory->SenseUpdate(DeltaSeconds);
+	ThreatMemory->GetSpottedActors(SeenActors);
 	UpdateBehavior(SeenActors, DeltaSeconds);
 }
 
@@ -377,7 +385,7 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	{
 		if (bTargetVisible)
 		{
-			TargetSensing->RememberVisibleTarget(*CurrentTarget);
+			ThreatMemory->RememberSighting(*CurrentTarget);
 			CurrentTargetSeenTime = BehaviorTime;
 		}
 		SetFocalPoint(Hunter->GetCombatComponent()->GetAimPoint());
@@ -403,7 +411,7 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	bTargetVisible = Target && EligibleVisible.Contains(Target);
 	if (bTargetVisible)
 	{
-		TargetSensing->RememberVisibleTarget(*Target);
+		ThreatMemory->RememberSighting(*Target);
 		CurrentTargetSeenTime = BehaviorTime;
 		// 수색 중 현재 표적을 다시 보면 같은 표적으로 교전을 재개한다(유지시간을 새로 세지 않는다).
 		if (bSearching) { RequestResumeFromSearch(*Target); return; }
@@ -430,7 +438,7 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 		// 가려진 표적을 따라가는 이동(실제 위치 추적)은 마지막 목격 위치로 바꾼다.
 		if (Target && !EligibleVisible.IsEmpty())
 		{
-			if (MoveGoalActor.Get() == Target) MoveToGoal(TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+			if (MoveGoalActor.Get() == Target) MoveToGoal(ThreatMemory->GetLastSeenLocation(CurrentTarget.Get()), SearchAcceptanceRadius);
 			return;
 		}
 		bTargetLostSignal = true;
@@ -444,7 +452,7 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	if (!bSearchApproachDone)
 	{
 		const bool bArrived = bMoveEnded || IsSameFloorNear(Hunter->GetActorLocation(),
-			TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+			ThreatMemory->GetLastSeenLocation(CurrentTarget.Get()), SearchAcceptanceRadius);
 		if (!bArrived) return;
 		bSearchApproachDone = true;
 		// 중심은 접근을 마친 발밑으로 고정한다. 접근 이동이 아직 진행 중이면 컴포넌트가 그 이동이 끝난 뒤 주변 이동을 요청한다.
@@ -596,7 +604,7 @@ AActor* APDHunterAIController::UpdateDiscovery(const TArray<AActor*>& EligibleVi
 		Seconds += DeltaSeconds;
 		if (Seconds >= DetectionSeconds - KINDA_SMALL_NUMBER) Discovered.Add(Actor);
 	}
-	return TargetSensing->SelectNearestTarget(*Hunter, Discovered,
+	return UPDAIThreatMemoryComponent::SelectNearest(*Hunter, Discovered,
 		[this](AActor* Candidate) { return IsEligibleTarget(Candidate); }, false);
 }
 
@@ -743,7 +751,7 @@ void APDHunterAIController::SwitchTarget(AActor* Target, const bool bStartHold, 
 	LastTargetHoldReason = nullptr;
 	SearchElapsed = 0.0f;
 	// 고른 순간의 위치를 기억한다. 피격·덫으로 고른 표적이 보이지 않으면 이 위치부터 수색한다.
-	TargetSensing->RememberVisibleTarget(*Target);
+	ThreatMemory->RememberSighting(*Target);
 }
 
 void APDHunterAIController::NoteTargetHold(const TCHAR* Reason)
@@ -921,14 +929,13 @@ void APDHunterAIController::BeginSearch()
 	bTargetVisible = false;
 	SearchElapsed = 0.0f;
 	ClearFocus(EAIFocusPriority::Gameplay);
-	TargetSensing->MarkTargetLost();
-	MoveToGoal(TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+	MoveToGoal(ThreatMemory->GetLastSeenLocation(CurrentTarget.Get()), SearchAcceptanceRadius);
 }
 
 void APDHunterAIController::BeginReturn()
 {
 	ClearTarget();
-	TargetSensing->ClearLastSeen();
+	ThreatMemory->ForgetAll();
 	Behavior = EPDHunterBehavior::Return;
 	NextReturnMoveTime = 0.0f;
 	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Returning);
