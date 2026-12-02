@@ -250,17 +250,19 @@ bool FPDInventoryAddAllTest::RunTest(const FString& Parameters)
 		TwoSlots.GetEntries().Num() == BeforeSlots.Num() &&
 			TwoSlots.FindBySlot(0)->Quantity == 20);
 
-	// 묶음 전체가 무게 한도를 넘으면 일부만 담지 않는다.
+	// 무게 한도를 넘어도 담는다. 한도는 과적인지만 정한다.
 	FPDItemContainer Heavy(8, 20.0f);
 	for (int32 Index = 0; Index < 6; ++Index)
 	{
 		Heavy.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
 	}
 	TestEqual(TEXT("희귀 재료 6개는 18kg이다."), Heavy.GetTotalWeight(Catalog), 18.0f, 0.001f);
-	TestTrue(TEXT("20kg을 넘으면 거부한다."),
-		Heavy.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog) ==
-			EPDItemContainerResult::OverWeight);
-	TestEqual(TEXT("무게로 거부되면 내용이 그대로다."), Heavy.GetUsedSlotCount(), 6);
+	TestFalse(TEXT("한도 안이면 과적이 아니다."), Heavy.IsOverweight(Catalog));
+	TestTrue(TEXT("20kg을 넘어도 담는다."),
+		IsSuccess(Heavy.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog)));
+	TestEqual(TEXT("담겼다."), Heavy.GetUsedSlotCount(), 7);
+	TestTrue(TEXT("20kg을 넘으면 과적이다."), Heavy.IsOverweight(Catalog));
+	TestFalse(TEXT("한도가 없으면 과적이 아니다."), TwoSlots.IsOverweight(Catalog));
 	return true;
 }
 
@@ -414,14 +416,14 @@ bool FPDInventoryTransferTest::RunTest(const FString& Parameters)
 		Inventory.FindBySlot(1)->InstanceId == Loot.InstanceId);
 	TestTrue(TEXT("상자는 빈다."), Box.IsEmpty());
 
-	// 무게가 넘치면 양쪽 모두 그대로다.
+	// 칸이 모자라면 양쪽 모두 그대로다.
 	for (int32 Index = 0; Index < 6; ++Index)
 	{
 		Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
 	}
 	Box.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
-	TestTrue(TEXT("무게를 넘는 전리품은 거부한다."),
-		FPDItemContainer::TryTransferAll(Box, 0, Inventory, Catalog) == EPDItemContainerResult::OverWeight);
+	TestTrue(TEXT("칸이 없으면 전리품을 거부한다."),
+		FPDItemContainer::TryTransferAll(Box, 0, Inventory, Catalog) == EPDItemContainerResult::NotEnoughSlots);
 	TestEqual(TEXT("거부되면 상자에 남는다."), Box.GetUsedSlotCount(), 1);
 	TestEqual(TEXT("거부되면 인벤토리가 그대로다."), Inventory.GetUsedSlotCount(), 8);
 
@@ -598,9 +600,10 @@ bool FPDInventoryComponentServerApiTest::RunTest(const FString& Parameters)
 	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
 	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
 	const int32 RevisionBeforeOverweight = Inventory->GetRevision();
-	TestTrue(TEXT("무게 한도를 넘으면 담지 않는다."),
-		Inventory->ServerCreateItem(TAG_Test_Rare, 1) == EPDItemContainerResult::OverWeight);
-	TestEqual(TEXT("거부되면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeOverweight);
+	TestEqual(TEXT("한도 안이면 느려지지 않는다."), Inventory->GetCarryWeightSpeedScale(), 1.0f, 0.001f);
+	TestTrue(TEXT("무게 한도를 넘어도 담는다."), IsSuccess(Inventory->ServerCreateItem(TAG_Test_Rare, 1)));
+	TestEqual(TEXT("담으면 Revision이 오른다."), Inventory->GetRevision(), RevisionBeforeOverweight + 1);
+	TestTrue(TEXT("한도를 넘으면 느려진다."), Inventory->GetCarryWeightSpeedScale() <= 0.8f);
 
 	TestTrue(TEXT("재료를 쓴다."), IsSuccess(Inventory->ServerConsumeByItemId(TAG_Test_Material, 5)));
 	TestEqual(TEXT("남은 재료다."), Inventory->CountByItemId(TAG_Test_Material), 20);
@@ -978,13 +981,26 @@ bool FPDInventoryWorldPickUpTest::RunTest(const FString& Parameters)
 	const FPDItemInstance* StoredRifle = Inventory->GetContainer().FindByInstanceId(UsedRifle.InstanceId);
 	TestTrue(TEXT("인벤토리의 무기가 장전 탄을 그대로 갖는다."), StoredRifle && StoredRifle->LoadedAmmo == 5);
 
-	// 재료 7.5kg + 무기 1kg + 희귀 재료 9kg = 17.5kg(장착칸은 빠진다). 재료 10개(5kg)는 한도를 넘는다.
+	// 재료 7.5kg + 무기 1kg + 희귀 재료 9kg = 17.5kg(장착칸은 빠진다). 재료 10개(5kg)를 더하면 한도를 넘지만
+	// 줍고, 대신 과적으로 느려진다.
 	for (int32 Count = 0; Count < 3; ++Count)
 	{
 		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
 	}
-	const FPDItemInstance HeavyStack = MakeInstance(TAG_Test_Material, 10);
-	APDWorldItemActor* Heavy = SpawnGroundItem(World, Items.Material, HeavyStack);
+	TestEqual(TEXT("한도 안이면 이동이 느려지지 않는다."), Picker->GetTPSMovement()->GetExternalSpeedScale(), 1.0f, 0.001f);
+	APDWorldItemActor* Excess = SpawnGroundItem(World, Items.Material, MakeInstance(TAG_Test_Material, 10));
+	TestTrue(TEXT("무게 한도를 넘어도 줍는다."), Interaction->InteractWithTarget(Excess, nullptr));
+	TestEqual(TEXT("재료 25개가 담긴다."), Inventory->CountByItemId(TAG_Test_Material), 25);
+	TestEqual(TEXT("22.5kg이면 이동이 72.5%로 느려진다."),
+		Picker->GetTPSMovement()->GetExternalSpeedScale(), 0.725f, 0.001f);
+
+	// 칸이 모자라면 줍지 않는다. 재료 2칸 + 무기 1칸 + 희귀 재료 5칸으로 8칸이 찬다.
+	for (int32 Count = 0; Count < 2; ++Count)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
+	const FPDItemInstance HeavyStack = MakeInstance(TAG_Test_Rare, 1);
+	APDWorldItemActor* Heavy = SpawnGroundItem(World, Items.Rare, HeavyStack);
 	const int32 RevisionBeforeHeavy = Inventory->GetRevision();
 	TestFalse(TEXT("묶음을 다 담지 못하면 줍지 않는다."), Interaction->InteractWithTarget(Heavy, nullptr));
 	TestEqual(TEXT("거절되면 인벤토리가 그대로다."), Inventory->GetRevision(), RevisionBeforeHeavy);
@@ -1004,7 +1020,7 @@ bool FPDInventoryWorldPickUpTest::RunTest(const FString& Parameters)
 		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
 	}
 	TestTrue(TEXT("손이 풀리면 줍는다."), Interaction->InteractWithTarget(Light, nullptr));
-	TestEqual(TEXT("같은 종류 스택에 합쳐진다."), Inventory->CountByItemId(TAG_Test_Material), 16);
+	TestEqual(TEXT("같은 종류 스택에 합쳐진다."), Inventory->CountByItemId(TAG_Test_Material), 26);
 
 	// 인벤토리가 없는 몸(AI 등)은 무기가 아닌 아이템을 줍지 않는다.
 	ATPSCharacterBase* NoInventory = World->SpawnActor<ATPSCharacterBase>(FVector(0.0f, 500.0f, 0.0f), FRotator::ZeroRotator);
@@ -1015,6 +1031,56 @@ bool FPDInventoryWorldPickUpTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("담을 곳이 없으면 줍기 대상이 아니다."),
 			IPDInteractable::Execute_CanInteract(Heavy, NoInventoryContext));
 	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryOverweightSpeedTest,
+	"PADO.Inventory.Overweight.SpeedScale",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryOverweightSpeedTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem =
+		Body ? Cast<UPDAbilitySystemComponent>(Body->GetAbilitySystemComponent()) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	// 한도 20kg, 재료 한 개 0.5kg이다. 한도 100%에서 150%까지 80%에서 50%로 직선으로 줄어든다.
+	struct FStep { int32 Total; float Scale; };
+	const FStep Steps[] = { { 40, 1.0f }, { 41, 0.785f }, { 50, 0.65f }, { 60, 0.5f }, { 80, 0.5f } };
+	for (const FStep& Step : Steps)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Material, Step.Total - Inventory->CountByItemId(TAG_Test_Material));
+		TestEqual(*FString::Printf(TEXT("재료 %d개의 배율이다."), Step.Total),
+			Inventory->GetCarryWeightSpeedScale(), Step.Scale, 0.001f);
+		TestEqual(*FString::Printf(TEXT("재료 %d개의 이동 속도다."), Step.Total),
+			Body->GetTPSMovement()->GetExternalSpeedScale(), Step.Scale, 0.001f);
+	}
+
+	// 사용 중 감속은 과적과 곱해지고, 끝나면 과적만 남는다.
+	FActiveGameplayEffectHandle TimedState = AbilitySystem->BeginTimedActionState(3.0f, 0.5f);
+	TestEqual(TEXT("과적과 사용 중 감속이 곱해진다."), Body->GetTPSMovement()->GetExternalSpeedScale(), 0.25f, 0.001f);
+	AbilitySystem->EndTimedActionState(TimedState);
+	TestEqual(TEXT("끝나면 과적만 남는다."), Body->GetTPSMovement()->GetExternalSpeedScale(), 0.5f, 0.001f);
+
+	// 덜어 내면 다시 빨라진다.
+	Inventory->ServerConsumeByItemId(TAG_Test_Material, 30);
+	TestEqual(TEXT("줄어든 무게의 속도다."), Body->GetTPSMovement()->GetExternalSpeedScale(), 0.65f, 0.001f);
+	Inventory->ServerConsumeByItemId(TAG_Test_Material, 10);
+	TestEqual(TEXT("한도 안이면 원래 속도다."), Body->GetTPSMovement()->GetExternalSpeedScale(), 1.0f, 0.001f);
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
@@ -1625,7 +1691,7 @@ bool FPDInventoryEquipmentCommandsTest::RunTest(const FString& Parameters)
 	const FPDItemInstance* ReturnedD = Inventory->GetContainer().FindByInstanceId(RifleD.InstanceId);
 	TestTrue(TEXT("해제한 무기가 인벤토리에 장전 탄을 갖고 있다."), ReturnedD && ReturnedD->LoadedAmmo == 2);
 
-	// 다시 C를 장착해 든다. 인벤토리를 20kg로 채우면 해제를 거절하고 장착을 유지한다.
+	// 다시 C를 장착해 든다. 20kg에서 더 담아 과적이 되어도 담기고, 칸이 다 차면 해제를 거절하고 장착을 유지한다.
 	int32 SlotOfC = INDEX_NONE;
 	Inventory->GetContainer().FindByInstanceId(RifleC.InstanceId, &SlotOfC);
 	Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfC, 0));
@@ -1635,11 +1701,13 @@ bool FPDInventoryEquipmentCommandsTest::RunTest(const FString& Parameters)
 	}
 	Inventory->ServerCreateItem(TAG_Test_Material, 3);
 	TestEqual(TEXT("인벤토리가 20kg다."), Inventory->GetTotalWeight(), 20.0f, 0.001f);
-	const FPDInventoryCommandResult OverWeight =
+	TestTrue(TEXT("한도를 넘어도 담는다."), IsSuccess(Inventory->ServerCreateItem(TAG_Test_Rare, 1)));
+	TestEqual(TEXT("8칸이 찬다."), Inventory->GetContainer().GetUsedSlotCount(), 8);
+	const FPDInventoryCommandResult NoRoom =
 		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Unequip, 0));
-	TestTrue(TEXT("무게가 넘으면 해제를 거절한다."),
-		OverWeight.Status == EPDInventoryCommandStatus::Rejected &&
-			OverWeight.ContainerResult == EPDItemContainerResult::OverWeight);
+	TestTrue(TEXT("칸이 없으면 해제를 거절한다."),
+		NoRoom.Status == EPDInventoryCommandStatus::Rejected &&
+			NoRoom.ContainerResult == EPDItemContainerResult::NotEnoughSlots);
 	TestTrue(TEXT("거절되면 장착과 손을 유지한다."),
 		Inventory->GetSelectedEquipmentSlot() == 0 && HeldInstanceId(*Hand) == RifleC.InstanceId);
 
@@ -1807,7 +1875,7 @@ bool FPDInventoryAmmoCatalogTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("스택에 남은 2발만 들어간다."), Small.AddUpTo(TAG_Test_AmmoBasic, 5, *Items.Catalog), 2);
 	TestEqual(TEXT("스택이 가득 찬다."), Small.CountByItemId(TAG_Test_AmmoBasic), 60);
 	FPDItemContainer Light(4, 0.05f);
-	TestEqual(TEXT("무게가 허락하는 만큼만 들어간다."), Light.AddUpTo(TAG_Test_AmmoBasic, 9, *Items.Catalog), 5);
+	TestEqual(TEXT("무게 한도를 넘어도 들어간다."), Light.AddUpTo(TAG_Test_AmmoBasic, 9, *Items.Catalog), 9);
 	return true;
 }
 
@@ -2914,16 +2982,14 @@ bool FPDInventoryLootTransferTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("넣은 사람은 정체를 안다."),
 		PutSlot != INDEX_NONE && Loot->IsRevealedFor(Viewer, Loot->GetContainer().FindBySlot(PutSlot)->InstanceId));
 
-	// 묶음 전체를 담지 못하면 거절하고 둘 다 그대로다.
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
-	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	// 묶음 전체를 담지 못하면 거절하고 둘 다 그대로다. 희귀 재료 8개로 8칸을 채운다.
+	for (int32 Count = 0; Count < 8; ++Count)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
 	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
 	const int32 LootUsedSlots = Loot->GetContainer().GetUsedSlotCount();
-	TestTrue(TEXT("무게를 넘으면 가져오지 않는다."),
+	TestTrue(TEXT("칸이 없으면 가져오지 않는다."),
 		Execute(MakeTake(*Loot, FindLootSlotOf(*Loot, TAG_Test_Rare))) == EPDInventoryCommandStatus::Rejected);
 	TestEqual(TEXT("인벤토리는 그대로다."), Inventory->GetContainer().GetUsedSlotCount(), UsedSlots);
 	TestEqual(TEXT("상자도 그대로다."), Loot->GetContainer().GetUsedSlotCount(), LootUsedSlots);

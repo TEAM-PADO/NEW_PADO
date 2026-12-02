@@ -21,7 +21,7 @@ enum class EPDItemContainerResult : uint8
 	StackFull,
 	/** 빈 슬롯이 모자란다. */
 	NotEnoughSlots,
-	/** 무게 한도를 넘는다. */
+	/** 무게 한도를 넘는다. 무게로는 거절하지 않으므로 지금은 나오지 않는다(과적은 이동 속도로 처리한다). */
 	OverWeight,
 	/** 요청한 수량만큼 갖고 있지 않다. */
 	NotEnoughQuantity,
@@ -45,7 +45,8 @@ struct PADO_API FPDItemContainerEntry
 /**
  * 슬롯형 아이템 보관 공간의 값이다. 인벤토리, 창고, 시체, 상자, 바닥 물품이 모두 이 값을 쓴다.
  *
- * 한 스택이 한 슬롯을 쓰고, 슬롯 수와 무게에 한도를 둘 수 있다. 모든 변경은 사본에서
+ * 한 스택이 한 슬롯을 쓰고, 슬롯 수에 한도를 둘 수 있다. 무게 한도는 담는 것을 막지 않고 과적인지만
+ * 정한다. 모든 변경은 사본에서
  * 끝까지 검사한 뒤 한 번에 반영하므로, 실패하면 관련된 모든 컨테이너가 그대로다.
  * 묶음 전체를 담지 못하면 일부만 담지 않는다.
  *
@@ -89,6 +90,9 @@ struct PADO_API FPDItemContainer
 	int32 CountByItemId(FGameplayTag ItemId) const;
 
 	float GetTotalWeight(const UPDItemCatalog& Catalog) const;
+
+	/** 무게 한도를 넘었는가. 한도가 없으면 언제나 false다. */
+	bool IsOverweight(const UPDItemCatalog& Catalog) const;
 
 	/**
 	 * 묶음 전체를 담는다. 같은 종류 스택부터 채우고 남으면 앞쪽 빈 슬롯에 둔다. 빈 슬롯에
@@ -152,7 +156,7 @@ struct PADO_API FPDItemContainer
 		const UPDItemCatalog& Catalog);
 
 	/**
-	 * 이 종류를 수량만큼 넣되 슬롯과 무게가 허락하는 만큼만 넣는다. 같은 종류 스택부터 채우고
+	 * 이 종류를 수량만큼 넣되 슬롯이 허락하는 만큼만 넣는다. 같은 종류 스택부터 채우고
 	 * 남으면 빈 슬롯에 새 ID 스택을 만든다. 넣은 수량을 돌려준다. 탄종을 바꿀 때 돌려받는
 	 * 탄처럼 일부만 들어가도 되는 경우에 쓴다. 묶음 전체가 들어가야 하면 TryAddAll을 쓴다.
 	 */
@@ -189,5 +193,4 @@ private:
 	int32 FindEntryIndex(int32 SlotIndex) const;
 	FPDItemContainerEntry* FindEntry(int32 SlotIndex);
 	void AddEntrySorted(int32 SlotIndex, const FPDItemInstance& Item);
-	bool FitsWeight(float AddedWeight, const UPDItemCatalog& Catalog) const;
 };
