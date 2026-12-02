@@ -3,6 +3,7 @@
 #include "PDRangedEnemy.h"
 #include "PDRangedPositionQuery.h"
 #include "PADO/AI/PDAIAim.h"
+#include "PADO/AI/Noise/PDAIShotReconstruction.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
 #include "PADO/AI/Components/PDAIUtilityOption.h"
@@ -95,6 +96,7 @@ void APDRangedEnemyController::ShutdownBrain()
 	MoveGoalId = FAIRequestID::InvalidRequest;
 	LastAlarmTime = -1.0;
 	ThreatHoldUntil = -1.0;
+	SetShotCheckActive(false);
 }
 
 void APDRangedEnemyController::OnUnPossess()
@@ -527,6 +529,26 @@ void APDRangedEnemyController::RefreshFireLine()
 	AActor* Target = Situation.bThreatSpotted ? Situation.Threat.Get() : nullptr;
 	FName Bone = NAME_None;
 	Situation.bHasFireLine = Target && FindFireLine(*Target, Bone);
+	// 눈에서는 보여도 총구 앞이 막혔으면 쏴도 맞지 않는다. 총구에서도 열린 부위를 먼저 고르고, 없는 채로 이어지면 사선이 없는 것으로 본다.
+	if (Situation.bHasFireLine && bShotCheckActive)
+	{
+		FName MuzzleBone = NAME_None;
+		if (FindFireLine(*Target, MuzzleBone, true))
+		{
+			Bone = MuzzleBone;
+			ShotBlockedSince = -1.0;
+		}
+		else
+		{
+			const double Time = GetWorld()->GetTimeSeconds();
+			if (ShotBlockedSince < 0.0) ShotBlockedSince = Time;
+			if (Time - ShotBlockedSince >= ShotBlockedToleranceSeconds) Situation.bHasFireLine = false;
+		}
+	}
+	else
+	{
+		ShotBlockedSince = -1.0;
+	}
 	Situation.FireLineBone = Situation.bHasFireLine ? Bone : NAME_None;
 	RefreshCover();
 }
@@ -553,9 +575,15 @@ void APDRangedEnemyController::RefreshCover()
 	Situation.bCoverNeedsCrouch = bCachedCoverNeedsCrouch;
 }
 
-bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone) const
+void APDRangedEnemyController::SetShotCheckActive(const bool bActive)
 {
-	const APawn* Body = GetPawn();
+	bShotCheckActive = bActive;
+	if (!bActive) ShotBlockedSince = -1.0;
+}
+
+bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone, const bool bFromMuzzle) const
+{
+	APawn* Body = GetPawn();
 	if (!Body) return false;
 	FVector Eye;
 	FRotator Rotation;
@@ -570,7 +598,8 @@ bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone
 		FHitResult Hit;
 		const bool bBlocked = World->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
 		const AActor* HitActor = Hit.GetActor();
-		return !bBlocked || HitActor == &Target || (HitActor && HitActor->IsOwnedBy(&Target));
+		if (bBlocked && HitActor != &Target && !(HitActor && HitActor->IsOwnedBy(&Target))) return false;
+		return !bFromMuzzle || PDAIShotReconstruction::CanShotReach(*Body, Target, Point);
 	}, &OutBone);
 }
 

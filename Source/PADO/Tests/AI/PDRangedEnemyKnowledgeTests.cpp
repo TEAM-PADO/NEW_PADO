@@ -4,6 +4,7 @@
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "AI/Components/PDAIThreatMemoryComponent.h"
+#include "AI/Noise/PDAIShotReconstruction.h"
 #include "AI/Components/PDAIUtilityOption.h"
 #include "AI/RangedEnemy/PDRangedBrainComponent.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
@@ -14,6 +15,7 @@
 #include "AI/RangedEnemy/Tactics/PDRangedTactic_Evade.h"
 #include "AI/RangedEnemy/Tactics/PDRangedTactic_TurnToShooter.h"
 #include "AbilitySystemComponent.h"
+#include "Components/BoxComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "Character/PDHealthComponent.h"
@@ -34,6 +36,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyDamageAggroTest, "PADO.AI.RangedE
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyTurnToShooterTest, "PADO.AI.RangedEnemy.TurnToShooter",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyTurnNewShotTest, "PADO.AI.RangedEnemy.TurnOnlyForNewShots",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyShotPathTest, "PADO.AI.RangedEnemy.ShotPath",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRangedEnemyCheckOtherTest, "PADO.AI.RangedEnemy.CheckOther",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -721,6 +725,65 @@ bool FPDRangedEnemyCheckOtherTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("When it goes quiet it checks the other threat"), bChecked);
 	TestTrue(TEXT("It faces the other threat's estimated location"), bFaced);
 	TestTrue(TEXT("Not found: the check ends"), bEnded);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+/**
+ * 맞히려고 쏠 때의 총알 경로: 쏘는 곳에서 겨눈 부위까지 벽이 있으면 막힌 것이고, 겨눈 부위 너머나 옆의 벽은 상관없다.
+ * 눈높이에서는 열려 있어도 총구 높이에서 낮은 벽에 걸리면 막힌 것으로 본다.
+ * 한계: 시험 월드의 적은 무기를 들지 않아 총구 소켓은 쓰이지 않는다(CanShotReach는 시점에서 본다).
+ */
+bool FPDRangedEnemyShotPathTest::RunTest(const FString& Parameters)
+{
+	using namespace PDRangedEnemyKnowledgeTests;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Shot path world"), World)) return false;
+	World->CreateAISystem();
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	FRig Rig;
+	ATPSCharacterBase* Player = SpawnPossessedPlayer(*World, Spawn, FVector(1000, 0, 100));
+	if (!SpawnEnemy(*World, Spawn, Rig) || !Player)
+	{
+		AddError(TEXT("Shot path actors could not be spawned"));
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	const auto MakeWall = [&](const FVector& Center, const FVector& HalfSize)
+	{
+		AActor* Wall = World->SpawnActor<AActor>(Spawn);
+		UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+		Box->SetBoxExtent(HalfSize);
+		Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Box->SetCollisionObjectType(ECC_WorldStatic);
+		Box->SetCollisionResponseToAllChannels(ECR_Block);
+		Wall->SetRootComponent(Box);
+		Box->RegisterComponent();
+		Wall->SetActorLocation(Center);
+		return Wall;
+	};
+	const FVector Eye(0.0f, 0.0f, 170.0f);
+	const FVector Muzzle(0.0f, 0.0f, 90.0f);
+	const FVector Aim(1000.0f, 0.0f, 150.0f);
+	TestTrue(TEXT("Open path reaches"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Eye, Aim));
+
+	AActor* Wall = MakeWall(FVector(500, 0, 150), FVector(10, 200, 200));
+	TestFalse(TEXT("A wall in between blocks"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Eye, Aim));
+	TestFalse(TEXT("The held-weapon check sees the same wall"), PDAIShotReconstruction::CanShotReach(*Rig.Enemy, *Player, Aim));
+	Wall->SetActorLocation(FVector(500, 800, 150));
+	TestTrue(TEXT("A wall to the side does not block"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Eye, Aim));
+	Wall->SetActorLocation(FVector(1500, 0, 150));
+	TestTrue(TEXT("A wall behind the target does not block"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Eye, Aim));
+	Wall->Destroy();
+
+	// 낮은 벽(0~110cm)이 총구 앞에 있다: 눈은 그 위로 보지만 총구 높이의 탄은 벽에 걸린다.
+	AActor* LowWall = MakeWall(FVector(60, 0, 55), FVector(10, 200, 55));
+	TestTrue(TEXT("The eye line passes over a low wall"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Eye, Aim));
+	TestFalse(TEXT("The muzzle line is blocked by the low wall"), PDAIShotReconstruction::IsShotPathClear(*Rig.Enemy, *Player, Muzzle, Aim));
+	LowWall->Destroy();
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

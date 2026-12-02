@@ -3,6 +3,7 @@
 #include "PDRangedEnemyController.h"
 #include "PDRangedPositionQuery.h"
 #include "PADO/AI/PDAIAim.h"
+#include "PADO/AI/Noise/PDAIShotReconstruction.h"
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -96,7 +97,11 @@ void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handl
 	Release();
 	if (const APawn* Enemy = Cast<APawn>(GetAvatarActorFromActorInfo()))
 	{
-		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController())) Controller->ClearShotAim();
+		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
+		{
+			Controller->ClearShotAim();
+			Controller->SetShotCheckActive(false);
+		}
 	}
 	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->OnLocalShotFired.Remove(ShotFiredHandle);
 	ShotFiredHandle.Reset();
@@ -328,6 +333,11 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	if (bWantFire && !Order.bAllowWhileMoving && Enemy.GetVelocity().Size2D() > 50.0f) bWantFire = false;
 	if (!Enemy.IsCombatAiming()) AimingSince = -1.0;
 	else if (AimingSince < 0.0) AimingSince = Now;
+	// 보이는 위협을 맞히려고 쏠 때는 총알이 실제로 닿는지(총구 앞 엄폐물 포함) 본다. 제압 사격(보이지 않는 곳)은 보지 않는다.
+	const bool bAimedShot = Target && Order.Mode != EPDRangedFireMode::HoldFire;
+	const bool bCheckShot = bAimedShot && IsSettledToFire(Enemy, Now);
+	Controller.SetShotCheckActive(bCheckShot);
+	if (bWantFire && bCheckShot && !PDAIShotReconstruction::CanShotReach(Enemy, *Target, LastAimPoint)) bWantFire = false;
 	// 총을 들어 올렸고 몸이 쏠 곳을 향했을 때만 쏜다.
 	if (bWantFire && !IsReadyToFire(Enemy, Now)) bWantFire = false;
 	// 아직 덜 겨눴으면 기다린다. 가까우면 덜 겨눠도 쏜다.
@@ -385,6 +395,16 @@ bool UPDAIRangedAttackAbility::IsReadyToFire(APDRangedEnemy& Enemy, const double
 		return false;
 	}
 	if (AimingSince >= 0.0 && Now - AimingSince < RaiseWeaponSeconds) return false;
+	return IsFacingAim(Enemy);
+}
+
+bool UPDAIRangedAttackAbility::IsSettledToFire(const APDRangedEnemy& Enemy, const double Now) const
+{
+	return Enemy.IsCombatAiming() && AimingSince >= 0.0 && Now - AimingSince >= RaiseWeaponSeconds && IsFacingAim(Enemy);
+}
+
+bool UPDAIRangedAttackAbility::IsFacingAim(const APDRangedEnemy& Enemy) const
+{
 	// 총알 방향(눈 → 조준점)과 몸이 향한 방향이 크게 다르면 아직 돌아서는 중이다.
 	const FVector Forward = Enemy.GetActorForwardVector().GetSafeNormal2D();
 	const FVector AimDirection = LastAimDirection.GetSafeNormal2D();

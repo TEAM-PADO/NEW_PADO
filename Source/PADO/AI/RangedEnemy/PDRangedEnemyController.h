@@ -83,8 +83,13 @@ public:
 	/** 사격 능력이 정한 조준점과 흔들림. GetPlayerViewPoint(사격 판정 시점)가 읽는다. */
 	void SetShotAim(const FVector& Point, const FRotator& Offset);
 	void ClearShotAim();
-	/** 지금 눈에서 맞힐 수 있는 부위를 고른다(PDAIAim). 없으면 false. */
-	bool FindFireLine(const AActor& Target, FName& OutBone) const;
+	/** 지금 눈에서 맞힐 수 있는 부위를 고른다(PDAIAim). bFromMuzzle이면 실제 총구에서도 막히지 않는 부위만 고른다. 없으면 false. */
+	bool FindFireLine(const AActor& Target, FName& OutBone, bool bFromMuzzle = false) const;
+	/**
+	 * 사격 능력이 '총을 들고 쏠 곳을 향했다'를 알린다. 켜져 있는 동안 총구가 막혔는지를 사선 판정에 넣는다.
+	 * 총을 내린 자세의 총구는 사선 판정에 쓸 수 없다.
+	 */
+	void SetShotCheckActive(bool bActive);
 	virtual void GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
 	virtual FVector GetFocalPointOnActor(const AActor* Actor) const override;
 
@@ -167,6 +172,9 @@ protected:
 	/** 주 위협이 보이지 않으면 CurrentThreatBonus가 이 시간에 걸쳐 0이 된다(숨은 상대를 계속 붙들지 않게). */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0.1", Units="s"))
 	float UnseenBonusFadeSeconds = 4.0f;
+	/** 눈에서는 보이지만 총구가 막힌 것이 이 시간을 넘으면 사선이 없는 것으로 본다(자리를 옮긴다). 짧게 스치는 막힘은 넘긴다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0", Units="s"))
+	float ShotBlockedToleranceSeconds = 0.4f;
 	/** 주 위협이 아닌 보이지 않는 위협이 이 시간 안에 나를 쐈으면 옆 위협으로 본다(돌아보기·엄폐 판단). */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Threat", meta=(ClampMin="0", Units="s"))
 	float SideShooterMemorySeconds = 6.0f;
@@ -193,6 +201,10 @@ protected:
 	FPDRangedFireOrder FireOrder;
 	/** 이 시각까지는 주 위협을 바꾸지 않는다(ThreatSwitchHoldSeconds). */
 	double ThreatHoldUntil = -1.0;
+	/** 사격 능력이 총을 들고 쏠 곳을 향한 동안만 참이다(SetShotCheckActive). */
+	bool bShotCheckActive = false;
+	/** 눈에서는 보이지만 총구에서는 막힌 것이 이어지기 시작한 시각. 아니면 -1. */
+	double ShotBlockedSince = -1.0;
 	int32 CachedNearbyAllies = 0;
 	bool bCachedInCover = false;
 	bool bCachedCoverNeedsCrouch = false;

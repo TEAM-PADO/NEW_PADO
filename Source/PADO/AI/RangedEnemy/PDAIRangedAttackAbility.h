@@ -68,6 +68,10 @@ protected:
 	bool HandleAmmo(APDRangedEnemyController& Controller);
 	/** 총을 들어 올렸고 몸이 쏠 곳을 향했는가. 총을 내리고 있으면 든다(그동안은 거짓). */
 	bool IsReadyToFire(APDRangedEnemy& Enemy, double Now);
+	/** 총을 들어 올린 지 충분하고 몸이 쏠 곳을 향했는가. 아무것도 바꾸지 않는다. */
+	bool IsSettledToFire(const APDRangedEnemy& Enemy, double Now) const;
+	/** 몸이 쏠 곳(LastAimDirection)을 향했는가. */
+	bool IsFacingAim(const APDRangedEnemy& Enemy) const;
 	void StartBurst(float Distance, bool bSuppress);
 	void Press();
 	void Release();
