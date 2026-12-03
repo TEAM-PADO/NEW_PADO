@@ -295,8 +295,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 		}
 		else if (Box)
 		{
-			Name = Box->GetLootContainer() ? Box->GetLootContainer()->GetDisplayName() : FText::GetEmpty();
-			if (Name.IsEmpty()) Name = UPDInteractionPromptWidget::Text(TEXT("Prompt.LootBoxName"));
+			// 상자 종류가 많아 이름(수납장·공구함 등) 대신 "열기"만 보인다.
 			Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
 		}
 		else if (Door && UPDTutorialSubsystem::IsTutorialWorld(Door))

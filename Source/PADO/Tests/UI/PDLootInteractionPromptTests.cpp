@@ -224,7 +224,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("Prompt belongs to the exact E target"), HUD->LootPromptTarget.Get() == Selected());
 	TestTrue(TEXT("Selected box shows E inside the square"), HUD->LootPrompt->IsPromptVisible() &&
 		HUD->LootPrompt->LootKeyText->IsVisible() && HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::E.GetDisplayName()));
-	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
+	TestTrue(TEXT("Box card shows only the open action"), HUD->LootPrompt->NameText->GetText().IsEmpty());
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
 	Mappings->UnmapKey(InteractAction, EKeys::E);
 	Mappings->MapKey(InteractAction, EKeys::F);
