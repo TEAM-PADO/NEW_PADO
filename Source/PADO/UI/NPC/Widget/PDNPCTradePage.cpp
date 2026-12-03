@@ -17,6 +17,10 @@
 #include "Components/UniformGridSlot.h"
 #include "Engine/Texture2D.h"
 #include "Widgets/SWidget.h"
+#include "UI/Inventory/PDItemStatRowWidget.h"
+#include "UI/Common/PDItemIconImage.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "Components/PanelWidget.h"
 
 namespace
 {
@@ -384,11 +388,28 @@ void UPDNPCTradePage::Refresh()
 				Block->SetVisibility(Text.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 			}
 		};
-		Value(TEXT("TradeAttributes"), Summary.EquipmentStats);
+		auto* StatList = Cast<UPanelWidget>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeStatList")));
+		const bool bStatBars = StatList && Screen().StatRowClass;
+		if (bStatBars)
+		{
+			TArray<FPDItemStatLine> Lines = Summary.StatLines;
+			if (Item)
+			{
+				// Weight closes the list as a plain value: heavier is not better or worse.
+				FPDItemStatLine& Weight = Lines.AddDefaulted_GetRef();
+				Weight.Key = TEXT("Weight");
+				Weight.Label = PDInventoryUI::GetText(TEXT("Tooltip.WeightLabel"));
+				Weight.Value = Summary.TotalWeight;
+			}
+			PDItemPresentation::ApplyStatLines(Screen(), StatList, Screen().StatRowClass, Lines);
+		}
+		else if (StatList) StatList->SetVisibility(ESlateVisibility::Collapsed);
+		Value(TEXT("TradeTagsText"), Summary.Tags);
+		Value(TEXT("TradeAttributes"), bStatBars ? FText::GetEmpty() : Summary.EquipmentStats);
 		Value(TEXT("TradeHealValue"), Summary.HealAmount);
 		Value(TEXT("TradeUseTimeValue"), Summary.UseTime);
-		for (const auto& Row : {TPair<const TCHAR*, bool>(TEXT("TradeHealRow"), !Summary.HealAmount.IsEmpty()),
-			TPair<const TCHAR*, bool>(TEXT("TradeUseTimeRow"), !Summary.UseTime.IsEmpty())})
+		for (const auto& Row : {TPair<const TCHAR*, bool>(TEXT("TradeHealRow"), !bStatBars && !Summary.HealAmount.IsEmpty()),
+			TPair<const TCHAR*, bool>(TEXT("TradeUseTimeRow"), !bStatBars && !Summary.UseTime.IsEmpty())})
 			if (UWidget* Widget = PDNPCDesigner::FindWidget(&Screen(), Row.Key))
 				Widget->SetVisibility(Row.Value ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
@@ -397,7 +418,9 @@ void UPDNPCTradePage::Refresh()
 		IconHost->SetVisibility(Texture && Screen().bShowLargeDetailIcon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (Texture)
 	{
-		if (bStationCatalog) SelectedImage->SetBrushFromTexture(Texture, true);
+		// Framed icons size themselves to the painted area; plain images keep the station's match-size behavior.
+		const auto* FramedIcon = Cast<UPDItemIconImage>(SelectedImage);
+		if (bStationCatalog && !(FramedIcon && FramedIcon->bFrameToContent)) SelectedImage->SetBrushFromTexture(Texture, true);
 		else PDItemPresentation::SetItemIcon(*SelectedImage, Texture);
 		SelectedImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}

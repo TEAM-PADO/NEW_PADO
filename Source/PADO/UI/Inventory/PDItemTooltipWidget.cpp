@@ -10,6 +10,8 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDUIAccentMotion.h"
+#include "UI/Inventory/PDItemStatRowWidget.h"
+#include "Components/PanelWidget.h"
 
 namespace PDItemTooltip
 {
@@ -87,9 +89,18 @@ void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemT
 	SetText(TEXT("Text_QuantityValue"), Data.Quantity);
 	SetText(TEXT("Text_WeightValue"), Data.TotalWeight);
 	SetText(TEXT("Text_EquipmentStats"), Data.EquipmentStats);
-	Show(TEXT("TooltipHealRow"), !Data.HealAmount.IsEmpty());
-	Show(TEXT("TooltipUseTimeRow"), !Data.UseTime.IsEmpty());
-	Show(TEXT("TooltipEffects"), !Data.HealAmount.IsEmpty() || !Data.UseTime.IsEmpty() || !Data.EquipmentStats.IsEmpty());
+	SetText(TEXT("Text_Tags"), Data.Tags);
+	auto* StatList = Cast<UPanelWidget>(GetWidgetFromName(TEXT("TooltipStatList")));
+	const bool bStatBars = StatList && StatRowClass;
+	if (bStatBars) PDItemPresentation::ApplyStatLines(*this, StatList, StatRowClass, Data.StatLines);
+	else if (StatList) StatList->SetVisibility(ESlateVisibility::Collapsed);
+	// The bar list replaces the text effect rows; WBPs without it keep the old rows.
+	Show(TEXT("TooltipHealRow"), !bStatBars && !Data.HealAmount.IsEmpty());
+	Show(TEXT("TooltipUseTimeRow"), !bStatBars && !Data.UseTime.IsEmpty());
+	Show(TEXT("Text_EquipmentStats"), !bStatBars && !Data.EquipmentStats.IsEmpty());
+	Show(TEXT("TooltipEffectRuleSize"), !bStatBars);
+	Show(TEXT("TooltipEffects"), bStatBars ? !Data.StatLines.IsEmpty()
+		: !Data.HealAmount.IsEmpty() || !Data.UseTime.IsEmpty() || !Data.EquipmentStats.IsEmpty());
 	Show(TEXT("TooltipHint"), !Data.ContextHint.IsEmpty());
 	PDItemTooltip::SetOptionalText(Text_Stats, GetWidgetFromName(TEXT("Text_QuantityValue")) ? FText::GetEmpty() : Data.Stats);
 	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
