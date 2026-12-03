@@ -86,6 +86,35 @@ bool FPDStartingSupplyAtomicTest::RunTest(const FString& Parameters)
 	Supply->Entries.Pop();Supply->Entries[1].QuantityPerPlayer = MAX_int32;
 	TestFalse(TEXT("Quantity multiplication cannot overflow"), Supply->TryPopulate(4, *Catalog, Empty, Error));
 	TestFalse(TEXT("Oversized valid integer quantity rejects without allocating every stack"), Supply->TryPopulate(1, *Catalog, Empty, Error));
+
+	// 의뢰 완료자 몫: 완료자는 탄, 미완료자는 총. 참가자 수를 넘는 완료 수는 잘린다.
+	const FName Quest(TEXT("Quest_SupplyTest"));
+	UPDStartingSupplyDefinition* Upgrade = MakeSupply();
+	Upgrade->Entries[0].QuestRule = EPDStartingSupplyQuestRule::QuestNotCompleted;Upgrade->Entries[0].QuestId = Quest;
+	Upgrade->Entries[1].QuestRule = EPDStartingSupplyQuestRule::QuestCompleted;Upgrade->Entries[1].QuestId = Quest;
+	TestTrue(TEXT("Supply reports its quest"), Upgrade->GetReferencedQuests().Contains(Quest) && Upgrade->GetReferencedQuests().Num() == 1);
+	const int32 Cases[][3] = {{0, 3, 0}, {1, 2, 60}, {3, 0, 180}, {9, 0, 180}};
+	for (const auto& Case : Cases)
+	{
+		FPDItemContainer Plan(12, 0);
+		TMap<FName, int32> Done;Done.Add(Quest, Case[0]);
+		TestTrue(TEXT("Quest-split supply fits"), Upgrade->TryPopulate(3, *Catalog, Plan, Error, Done));
+		TestEqual(TEXT("Players without the quest keep the base item"), Plan.CountByItemId(Weapon), Case[1]);
+		TestEqual(TEXT("Only completers receive the upgrade"), Plan.CountByItemId(Ammo), Case[2]);
+	}
+	FPDItemContainer NoProgress(12, 0);
+	TestTrue(TEXT("Missing quest progress counts as nobody"), Upgrade->TryPopulate(2, *Catalog, NoProgress, Error));
+	TestEqual(TEXT("Nobody completed keeps every base item"), NoProgress.CountByItemId(Weapon), 2);
+	FPDStartingSupplyEntry Extra = Upgrade->Entries[0];Extra.QuestRule = EPDStartingSupplyQuestRule::Everyone;
+	Upgrade->Entries.Add(Extra);
+	FPDItemContainer Mixed(12, 0);
+	TMap<FName, int32> OneDone;OneDone.Add(Quest, 1);
+	TestTrue(TEXT("Same item may appear under different quest rules"), Upgrade->TryPopulate(2, *Catalog, Mixed, Error, OneDone));
+	TestEqual(TEXT("Rules add up per item"), Mixed.CountByItemId(Weapon), 3);
+	Upgrade->Entries.Last().QuestRule = EPDStartingSupplyQuestRule::QuestCompleted;Upgrade->Entries.Last().QuestId = NAME_None;
+	FPDItemContainer MissingId(12, 0);
+	TestFalse(TEXT("Quest rule without a quest ID is rejected"), Upgrade->TryPopulate(1, *Catalog, MissingId, Error));
+	TestTrue(TEXT("Rejected quest rule supplies nothing"), MissingId.IsEmpty());
 	return true;
 }
 

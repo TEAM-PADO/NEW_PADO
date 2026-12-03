@@ -6,6 +6,7 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Loot/PDStartingSupplyDefinition.h"
 #include "Item/Catalog/PDItemCatalog.h"
+#include "NPC/Service/PDServiceComponent.h"
 #include "Net/UnrealNetwork.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDStartingSupply, Log, All);
@@ -62,6 +63,20 @@ bool APDStartingSupplyBoxActor::InitializeForRaid(const FGuid& RaidId, const int
 		int32 ConfirmedCount = 0;
 		if (!State->TryGetRaidStartInfo(ConfirmedId, ConfirmedCount) || ConfirmedId != RaidId || ConfirmedCount != StartingPlayerCount) return false;
 	}
+	// 의뢰 보급은 출격 참가자 각자의 완료 보고 기록으로 센다. 진행도가 달라도 각자 몫만 바뀐다.
+	TMap<FName, int32> QuestCompletions;
+	if (const APDRaidGameState* State = GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		for (const FName QuestId : SupplyDefinition->GetReferencedQuests())
+		{
+			int32& Count = QuestCompletions.Add(QuestId, 0);
+			for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+			{
+				const UPDServiceComponent* Service = UPDServiceComponent::Find(Participant.PlayerState);
+				if (Service && Service->GetRuntimeState().CompletedQuests.Contains(QuestId)) ++Count;
+			}
+		}
+	}
 	// Misplaced duplicate crates must not each issue a full party's supplies.
 	for (TActorIterator<APDStartingSupplyBoxActor> It(GetWorld()); It; ++It)
 	{
@@ -71,7 +86,7 @@ bool APDStartingSupplyBoxActor::InitializeForRaid(const FGuid& RaidId, const int
 	if (!Catalog) return false;
 	FPDItemContainer Plan = LootContainer->GetContainer();
 	FString Error;
-	if (!SupplyDefinition->TryPopulate(StartingPlayerCount, *Catalog, Plan, Error))
+	if (!SupplyDefinition->TryPopulate(StartingPlayerCount, *Catalog, Plan, Error, QuestCompletions))
 	{
 		UE_LOG(LogPDStartingSupply, Error, TEXT("Starting supply '%s' rejected: %s"), *GetName(), *Error);
 		return false;
