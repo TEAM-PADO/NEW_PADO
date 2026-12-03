@@ -349,7 +349,8 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 		const UPDInventoryComponent* Inventory = MagazineTrait->UsesInventoryAmmo() ? ResolveHolderInventory() : nullptr;
 		const int32 Missing = MagazineTrait->Capacity - CurrentMagazineAmmo;
 		const int32 Rounds = Inventory ? FMath::Min(Missing, Inventory->CountByItemId(Target)) : Missing;
-		const float Total = MagazineTrait->PerRoundStartSeconds + Rounds * MagazineTrait->PerRoundLoopSeconds + MagazineTrait->PerRoundEndSeconds;
+		const float Total = GetReloadPhaseSeconds(EPDReloadPhase::Start) + Rounds * GetReloadPhaseSeconds(EPDReloadPhase::Loop)
+			+ GetReloadPhaseSeconds(EPDReloadPhase::End);
 		PendingReloadAmmoItemId = Target;
 		bReloadFromEmpty = CurrentMagazineAmmo <= 0;
 		bIsReloading = true;
@@ -697,10 +698,11 @@ void UPDWeaponMagazineComponent::CompleteReload()
 	// 빈 탄창 장전 뒤 마무리(저격총 노리쇠, 정조준 §24 C): 탄은 찼지만 마무리 동안은 장전 중으로 남는다.
 	if (bReloadFromEmpty && MagazineTrait->EmptyFinishAnimation && MagazineTrait->EmptyFinishSeconds > 0.0f)
 	{
-		ReloadEndServerTime = GetSynchronizedWorldTime() + MagazineTrait->EmptyFinishSeconds;
+		const float FinishSeconds = GetReloadPhaseSeconds(EPDReloadPhase::Finish);
+		ReloadEndServerTime = GetSynchronizedWorldTime() + FinishSeconds;
 		if (UPDAbilitySystemComponent* HolderAbilitySystem = ResolveHolderAbilitySystem())
 		{
-			ReloadTimedStateHandle = HolderAbilitySystem->BeginTimedActionState(MagazineTrait->EmptyFinishSeconds);
+			ReloadTimedStateHandle = HolderAbilitySystem->BeginTimedActionState(FinishSeconds);
 		}
 		SetReloadPhase(EPDReloadPhase::Finish);
 		BroadcastMagazineChanged();
@@ -759,14 +761,19 @@ float UPDWeaponMagazineComponent::GetReloadPhaseSeconds(EPDReloadPhase Phase) co
 	{
 		return 0.0f;
 	}
+	float Seconds = 0.0f;
 	switch (Phase)
 	{
-	case EPDReloadPhase::Start: return MagazineTrait->PerRoundStartSeconds;
-	case EPDReloadPhase::Loop: return MagazineTrait->PerRoundLoopSeconds;
-	case EPDReloadPhase::End: return MagazineTrait->PerRoundEndSeconds;
-	case EPDReloadPhase::Finish: return MagazineTrait->EmptyFinishSeconds;
+	case EPDReloadPhase::Start: Seconds = MagazineTrait->PerRoundStartSeconds; break;
+	case EPDReloadPhase::Loop: Seconds = MagazineTrait->PerRoundLoopSeconds; break;
+	case EPDReloadPhase::End: Seconds = MagazineTrait->PerRoundEndSeconds; break;
+	case EPDReloadPhase::Finish: Seconds = MagazineTrait->EmptyFinishSeconds; break;
 	default: return 0.0f;
 	}
+	// 장전 속도 연구 등 장전 시간 규칙이 바꾼 비율을 단계 시간에도 똑같이 적용한다(정조준 §25).
+	const float BaseDuration = MagazineTrait->GetReloadCompleteTime() / FMath::Max(MagazineTrait->ReloadSpeed, UE_KINDA_SMALL_NUMBER);
+	const float Scale = BaseDuration > UE_KINDA_SMALL_NUMBER ? ResolveReloadDuration(*MagazineTrait) / BaseDuration : 1.0f;
+	return Seconds * Scale;
 }
 
 void UPDWeaponMagazineComponent::SetReloadPhase(EPDReloadPhase NewPhase)
@@ -846,6 +853,9 @@ void UPDWeaponMagazineComponent::PlayReloadPhaseVisuals()
 	{
 		return;
 	}
+	// 단계 동작은 장전 몽타주와 같은 슬롯을 쓰므로, 아직 재생(블렌드 아웃) 중인 장전 몽타주가 끊긴다.
+	// 그 끊김 알림이 장전 취소·총 동작 정지로 이어지지 않게 먼저 기록을 비운다(정조준 §25).
+	ActiveReloadMontage.Reset();
 	UAnimSequenceBase* Body = nullptr;
 	UAnimSequenceBase* Gun = nullptr;
 	switch (ReloadPhase)
