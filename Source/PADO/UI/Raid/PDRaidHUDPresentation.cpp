@@ -264,7 +264,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	FNumberFormattingOptions Decimal; Decimal.MinimumFractionalDigits = Decimal.MaximumFractionalDigits = 1;
 	Text(this, TEXT("Text_Action"), Data.TimedActionLabel);
 	Text(this, TEXT("Text_ActionSeconds"), FText::Format(ST(TEXT("Gauge.Seconds")), FText::AsNumber(Data.TimedActionRemaining, &Decimal)));
-	if (auto* Bar = Find<UProgressBar>(this, TEXT("Bar_Action"))) Bar->SetPercent(bAction ? FMath::Clamp(1.f - Data.TimedActionRemaining / Data.TimedActionDuration, 0.f, 1.f) : 0.f);
+	PDRaidHUDUMG::Percent(GetWidgetFromName(TEXT("Bar_Action")), bAction ? FMath::Clamp(1.f - Data.TimedActionRemaining / Data.TimedActionDuration, 0.f, 1.f) : 0.f);
 	Text(this, TEXT("Text_Revive"), FText::Format(ST(TEXT("Hint.ReviveHold")), Data.ReviveTargetName));
 	if (auto* Key = Find<UPDInputKeyWidget>(this, TEXT("Key_Revive"))) Key->SetKey(Data.ReviveInteractKey.IsValid() ? Data.ReviveInteractKey : EKeys::E);
 	Text(this, TEXT("Text_UseSelf"), ST(TEXT("Hint.UseSelf")));
@@ -295,6 +295,10 @@ void UPDRaidHUDWidget::RefreshDesignerPreview()
 		Member.Health = 78.f - I * 26.f; Member.MaxHealth = 100.f; Member.Status = EPDRaidHUDMemberStatus::Alive;
 	}
 	Data->Weapons.SetNum(2); Data->Quickslots.SetNum(4);
+	Data->KeyHints.Emplace(EKeys::M, UPDRaidHUDViewModel::Text(TEXT("Hint.Map")));
+	Data->KeyHints.Emplace(EKeys::F, UPDRaidHUDViewModel::Text(TEXT("Hint.Flashlight")));
+	Data->bShowBreath = Data->bHoldingBreath = PreviewState == EPDRaidHUDPreview::HoldBreath;
+	Data->BreathLeft = .62f; Data->BreathKey = EKeys::LeftShift;
 	if (PreviewState != EPDRaidHUDPreview::Empty)
 	{
 		const auto Bandage = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));

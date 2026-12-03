@@ -126,7 +126,7 @@ void UPDRaidHUDWidget::BindEquipmentAndLists()
 		ExitRows[I].Bind(Find<UUserWidget>(this, *FString::Printf(TEXT("ExitRow_%d"), I)));
 	ExitGauge = GetWidgetFromName(TEXT("Extraction_Gauge"));
 	ExitCountdown = Find<UTextBlock>(this, TEXT("Text_Extraction"));
-	ExitProgress = Find<UProgressBar>(this, TEXT("Bar_Extraction"));
+	ExitProgress = GetWidgetFromName(TEXT("Bar_Extraction"));
 	DisplayedAmmoCount.Reset();
 	DisplayedAmmoHintKey.Reset();
 	DisplayedExitTime.Reset();
@@ -146,6 +146,8 @@ void UPDRaidHUDWidget::RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data,
 		WeaponSlots[I].Refresh(Data.Weapons.IsValidIndex(I) ? &Data.Weapons[I] : nullptr,
 			Data.SelectedWeapon == I && Data.SelectedQuickslot == INDEX_NONE, true);
 	UpdateWeaponStack(Data, DeltaSeconds, bPreview);
+	RefreshKeyHints(Data);
+	RefreshBreathGauge(Data, bSpectating);
 
 	const auto ST = &UPDRaidHUDViewModel::Text;
 	const auto* Settings = GetDefault<UPDUISettings>();
@@ -237,9 +239,8 @@ void UPDRaidHUDWidget::RefreshExitGauge(const UPDRaidHUDViewModel& Data, const F
 		}
 		DisplayedExitTime = Data.ExtractionRemaining;
 	}
-	if (auto* Bar = ExitProgress.Get())
 	{
 		const float Percent = bExtracting ? FMath::Clamp(1.f - Data.ExtractionRemaining / Data.ExtractionDuration, 0.f, 1.f) : 0.f;
-		if (Bar->GetPercent() != Percent) Bar->SetPercent(Percent);
+		PDRaidHUDUMG::Percent(ExitProgress.Get(), Percent);
 	}
 }

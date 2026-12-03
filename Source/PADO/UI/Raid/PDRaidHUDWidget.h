@@ -16,6 +16,12 @@ class APDRaidGameState;
 class APlayerState;
 class UImage;
 class UPDInputKeyWidget;
+class UPDKeyHintWidget;
+class UPDProgressBar;
+class UPanelWidget;
+class UPDKeyHintWidget;
+class UPDProgressBar;
+class UPanelWidget;
 class UProgressBar;
 class UStringTable;
 class UTextBlock;
@@ -26,7 +32,7 @@ struct FPDRaidMapPosition;
 UENUM(BlueprintType)
 enum class EPDRaidHUDPreview : uint8
 {
-	Empty, Equipped, Downed, Reviving, AmmoSelection, Extracting, Hit, Headshot, Blocked
+	Empty, Equipped, Downed, Reviving, AmmoSelection, Extracting, Hit, Headshot, Blocked, HoldBreath
 };
 
 /** 카메라 방위와 기존 복제 상태를 표시하는 비차단 HUD. 숫자 키 입력은 전투 코드가 처리한다. */
@@ -84,6 +90,12 @@ protected:
 	/** 키 안내에 글자 대신 그릴 아이콘이다(예: 좌클릭·우클릭). 지정하지 않은 키는 이름을 글자로 보인다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	TMap<FKey, FSlateBrush> KeyIcons;
+	/** 무기 HUD 위 키 안내 한 줄의 위젯이다. WBP의 "Key_Hints" 패널에 안내 수만큼 만들어 넣는다. 모양은 이 WBP가 정한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
+	TSubclassOf<UPDKeyHintWidget> KeyHintClass;
+	/** 숨을 참지 않을 때(회복·대기) 숨 참기 게이지의 불투명도다. 참는 동안은 1이다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid", meta = (ClampMin = "0", ClampMax = "1"))
+	float BreathIdleOpacity = .55f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	FLinearColor HitMarkerColor = FLinearColor::White;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
@@ -206,6 +218,14 @@ private:
 		bool bPreview, float DeltaSeconds);
 	void RefreshExitGauge(const UPDRaidHUDViewModel& Data, const FNumberFormattingOptions& Decimal);
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
+	void BindKeyHints();
+	void RefreshKeyHints(const UPDRaidHUDViewModel& Data);
+	void RefreshBreathGauge(const UPDRaidHUDViewModel& Data, bool bSpectating);
+	TWeakObjectPtr<UPanelWidget> KeyHintList;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDKeyHintWidget>> KeyHintEntries;
+	TWeakObjectPtr<UWidget> BreathGauge;
+	TWeakObjectPtr<UPDProgressBar> BreathBar;
+	TWeakObjectPtr<UPDKeyHintWidget> BreathHint;
 
 	FItemSlot QuickSlots[4], WeaponSlots[2];
 	FChoiceRow AmmoRows[5], ExitRows[6];
@@ -214,7 +234,7 @@ private:
 	TWeakObjectPtr<UTextBlock> AmmoCountText, AmmoTitle, AmmoHint, ExitCountdown;
 	TWeakObjectPtr<UPDInputKeyWidget> AmmoKey;
 	TWeakObjectPtr<UImage> AmmoBullet;
-	TWeakObjectPtr<UProgressBar> ExitProgress;
+	TWeakObjectPtr<UWidget> ExitProgress;
 	TOptional<FIntPoint> DisplayedAmmoCount;
 	TOptional<FKey> DisplayedAmmoHintKey;
 	TOptional<float> DisplayedExitTime;

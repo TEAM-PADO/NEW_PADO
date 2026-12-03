@@ -48,3 +48,7 @@ Hint.UseTeammate,아군에게 사용
 Key.LeftMouse,좌클릭
 Key.RightMouse,우클릭
 Hint.ReviveHold,소생 · {0} · 길게 누르기
+Hint.Map,지도
+Hint.Flashlight,플래시라이트
+Hint.Breath,숨 참기
+Hint.BreathExhausted,숨 고르는 중

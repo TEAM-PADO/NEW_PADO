@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
+#include "InputCoreTypes.h"
 #include "PDRaidHUDTypes.generated.h"
 
 class APlayerState;
@@ -72,4 +73,15 @@ struct FPDRaidHUDItem
 	UPROPERTY(BlueprintReadOnly) FText Name;
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<UTexture2D> Icon;
 	UPROPERTY(BlueprintReadOnly) int32 Count = 0;
+};
+
+/** HUD 키 안내 한 줄이다. 키는 입력 설정에서 실제로 묶인 키다. */
+USTRUCT(BlueprintType)
+struct FPDRaidHUDKeyHint
+{
+	GENERATED_BODY()
+	FPDRaidHUDKeyHint() = default;
+	FPDRaidHUDKeyHint(const FKey& InKey, const FText& InLabel) : Key(InKey), Label(InLabel) {}
+	UPROPERTY(BlueprintReadOnly) FKey Key;
+	UPROPERTY(BlueprintReadOnly) FText Label;
 };

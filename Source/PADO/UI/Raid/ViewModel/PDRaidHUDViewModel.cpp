@@ -212,6 +212,14 @@ void UPDRaidHUDViewModel::Refresh()
 		SelfUseKey = FindActionKey(Settings->HeldItemSelfUseAction, TEXT("/Game/PADO/Player/Input/IA_Attack.IA_Attack"), EKeys::LeftMouseButton);
 		TeammateUseKey = FindActionKey(Settings->HeldItemTeammateUseAction, TEXT("/Game/PADO/Player/Input/IA_UseOnTeammate.IA_UseOnTeammate"), EKeys::RightMouseButton);
 	}
+	// 무기 HUD 위 키 안내다. 지도는 UI 설정의 지도 키, 나머지는 플레이어 입력 매핑(키 재설정 포함)에서 읽는다.
+	{
+		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+		KeyHints.Reset();
+		KeyHints.Emplace(Settings->MapKey, Text(TEXT("Hint.Map")));
+		KeyHints.Emplace(FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/Player/Input/IA_Flashlight.IA_Flashlight"), EKeys::F), Text(TEXT("Hint.Flashlight")));
+		BreathKey = FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/GASP/Input/IA_Sprint.IA_Sprint"), EKeys::LeftShift);
+	}
 	RefreshTimedAction();
 	RefreshRevivePrompt();
 	Members.Reset();
@@ -508,6 +516,17 @@ void UPDRaidHUDViewModel::RefreshExtraction()
 	// 0초가 지나도 서버가 탈출을 확정하기 전까지는 대기 상태다. 화면은 0에서 멈추고 확정을 기다린다.
 	ExtractionDuration = bExtracting ? Self->ExtractionDurationSeconds : 0.f;
 	ExtractionRemaining = bExtracting ? FMath::Max(0.f, float(Self->ExtractionEndServerTime - Raid->GetServerWorldTimeSeconds())) : 0.f;
+}
+
+void UPDRaidHUDViewModel::RefreshBreath()
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	const auto* TPS = PC && !PC->IsInState(NAME_Spectating) ? Cast<ATPSCharacterBase>(PC->GetPawn()) : nullptr;
+	const UPDFirstPersonAimComponent* Aim = TPS ? TPS->GetFirstPersonAimComponent() : nullptr;
+	bShowBreath = Aim && Aim->CanHoldBreath();
+	bHoldingBreath = bShowBreath && Aim->IsHoldingBreath();
+	bBreathExhausted = bShowBreath && Aim->IsBreathExhausted();
+	BreathLeft = Aim ? FMath::Clamp(Aim->GetBreathLeft(), 0.f, 1.f) : 1.f;
 }
 
 void UPDRaidHUDViewModel::RefreshTimedAction()
