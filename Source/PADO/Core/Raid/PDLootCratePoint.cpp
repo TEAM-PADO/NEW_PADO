@@ -45,12 +45,19 @@ void APDLootCratePoint::OnConstruction(const FTransform& Transform)
 	Super::OnConstruction(Transform);
 	if (!Preview) return;
 	UStaticMesh* Mesh = nullptr;
+	// 상자 BP 루트의 상대 변환(스케일 2 케이스·금고 등)까지 따라야 미리보기가 게임 속 크기와 같습니다.
+	FTransform MeshRelative = FTransform::Identity;
 	if (const UClass* Class = BoxClass.LoadSynchronous())
 	{
 		const APDLootBoxActor* Box = Class->GetDefaultObject<APDLootBoxActor>();
-		if (Box && Box->GetBoxMesh()) Mesh = Box->GetBoxMesh()->GetStaticMesh();
+		if (Box && Box->GetBoxMesh())
+		{
+			Mesh = Box->GetBoxMesh()->GetStaticMesh();
+			MeshRelative = Box->GetBoxMesh()->GetRelativeTransform();
+		}
 	}
 	Preview->SetStaticMesh(Mesh);
+	Preview->SetRelativeTransform(MeshRelative);
 }
 #endif
 

@@ -55,15 +55,17 @@ namespace PDLootPlacement
 	 * 지형·바닥이 후보와 몇 cm 어긋나도 뜨거나 묻히지 않도록 상자 모양으로 아래를 훑어 실제 바닥에 내려놓습니다.
 	 * 위쪽 시작점이 이미 막혔거나 범위 안에 바닥이 없으면 후보 높이를 그대로 씁니다.
 	 */
-	FVector GetFloorAdjustedLocation(const UWorld* World, const USceneComponent& Candidate, const UClass& BoxClass)
+	FVector GetFloorAdjustedLocation(const UWorld* World, const USceneComponent& Candidate, const UClass& BoxClass,
+		const FVector& SpawnScale = FVector::OneVector)
 	{
 		FVector Location = Candidate.GetComponentLocation();
 		const APDLootBoxActor* DefaultBox = BoxClass.GetDefaultObject<APDLootBoxActor>();
 		const UStaticMeshComponent* Mesh = DefaultBox ? Cast<UStaticMeshComponent>(DefaultBox->GetRootComponent()) : nullptr;
 		if (!Mesh || !Mesh->GetStaticMesh()) { return Location; }
 		const FQuat Rotation = Candidate.GetComponentQuat();
-		// 스폰은 루트의 CDO 상대 변환(스케일 2 금고·케이스 등)을 곱하므로 바닥 계산도 같은 크기로 합니다.
-		const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox().TransformBy(Mesh->GetRelativeTransform());
+		// 스폰은 루트의 CDO 상대 변환(스케일 2 금고·케이스 등)에 지점 스케일까지 곱하므로 바닥 계산도 같은 크기로 합니다.
+		const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox().TransformBy(Mesh->GetRelativeTransform())
+			.TransformBy(FTransform(FQuat::Identity, FVector::ZeroVector, SpawnScale));
 		const FBox RotatedBounds = LocalBounds.TransformBy(FTransform(Rotation, FVector::ZeroVector, FVector::OneVector));
 		Location.Z -= RotatedBounds.Min.Z;
 		if (!World || !LocalBounds.IsValid) { return Location; }
@@ -382,7 +384,9 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 		UClass* BoxClass = Entry.BoxClass;
 		USceneComponent* Placement = Point->GetPlacementComponent();
 		const FName LootZone = Entry.Zone;
-		const FTransform Transform(Placement->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(World, *Placement, *BoxClass), FVector::OneVector);
+		// 레벨에서 지점 액터를 키우면 생성되는 상자도 같은 배율로 커집니다(에디터 미리보기와 같은 크기).
+		const FVector SpawnScale = Placement->GetComponentScale().GetAbs();
+		const FTransform Transform(Placement->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(World, *Placement, *BoxClass, SpawnScale), SpawnScale);
 		// 겹침 판정은 생성 뒤 실제 액터로 하므로 여기서는 항상 생성합니다(MoveToFreeSpot).
 		APDLootBoxActor* Box = World->SpawnActorDeferred<APDLootBoxActor>(BoxClass, Transform, nullptr, nullptr,
 			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
