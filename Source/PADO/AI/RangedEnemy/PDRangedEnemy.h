@@ -64,6 +64,8 @@ public:
 	AActor* GetAttackTarget() const { return AttackTarget; }
 	/** 사격 능력이 판단의 사격 지시를 따르는 기본 원거리 사격인가. 아니면(화염 등) 그 능력이 교전 중 이동을 맡는다. */
 	bool UsesTacticalFireControl() const;
+	/** 사격 능력 클래스. 행동 후보가 그 기본값(아군 사선 여유 등)을 읽는다. */
+	TSubclassOf<UGameplayAbility> GetAttackAbilityClass() const { return AttackAbilityClass; }
 
 	void SetInvestigationScan(float InYaw, bool bEnabled);
 	/** ABP가 읽는 살피기 고개 각도. 이름은 기존 ABP 연결을 위해 유지한다. */

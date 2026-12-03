@@ -120,6 +120,9 @@ public:
     /** Always available body-mounted light; independent of inventory and held items. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Flashlight") TObjectPtr<USpotLightComponent> Flashlight;
     UFUNCTION(BlueprintCallable, Category="PADO|Flashlight") void ToggleFlashlight();
+    /** 실내 고정 뷰를 켜고 끈다. 이 머신의 화면만 바꾸며 복제하지 않는다. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Camera") void ToggleIndoorCamera() { bIndoorCamera = !bIndoorCamera; }
+    UFUNCTION(BlueprintPure, Category="TPS|Camera") bool IsIndoorCamera() const { return bIndoorCamera; }
     UFUNCTION(BlueprintPure, Category="PADO|Flashlight") bool IsFlashlightOn() const { return bFlashlightOn; }
     UFUNCTION(BlueprintPure, Category="PADO|Clothing") UPDClothingMaterialComponent* GetClothingMaterialComponent() const { return ClothingMaterialComponent; }
 
@@ -180,6 +183,11 @@ protected:
     FTPSAnimationActionState AnimationAction;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose IdleCameraPose;
+    /**
+     * 실내 고정 뷰의 평상시 카메라 배치다. 거리를 짧게 두어 벽에 닿을 일을 줄이고, 좁아진 시야는 화각으로 보완한다.
+     * 벽 앞에서 멈추는 검사는 그대로 남는다. 견착·조준 배치는 바꾸지 않는다.
+     */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim", meta=(DisplayName="실내 고정 뷰 배치 (IndoorIdleCameraPose)")) FPDAimCameraPose IndoorIdleCameraPose;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose ShoulderedCameraPose;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose AimingCameraPose;
     /** Higher is faster. 12 settles in about 0.2-0.3 seconds. */
@@ -244,6 +252,7 @@ private:
     int32 LastPresentedRevision = 0;
     TWeakObjectPtr<UAnimMontage> PresentedMontage;
     TWeakObjectPtr<UAnimInstance> PresentationAnimInstance;
+    bool bIndoorCamera = false;
     float CrouchCameraOffset = 0.f;
     float CrouchMoveCameraOffset = 0.f;
     FVector LastCameraLocation = FVector::ZeroVector;

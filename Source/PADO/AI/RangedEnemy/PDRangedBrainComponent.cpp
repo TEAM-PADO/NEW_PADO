@@ -3,6 +3,7 @@
 #include "Tactics/PDRangedTactic_Advance.h"
 #include "Tactics/PDRangedTactic_Alert.h"
 #include "Tactics/PDRangedTactic_Ambush.h"
+#include "Tactics/PDRangedTactic_CheckOther.h"
 #include "Tactics/PDRangedTactic_CoverFight.h"
 #include "Tactics/PDRangedTactic_Engage.h"
 #include "Tactics/PDRangedTactic_Evade.h"
@@ -12,6 +13,7 @@
 #include "Tactics/PDRangedTactic_Patrol.h"
 #include "Tactics/PDRangedTactic_Reposition.h"
 #include "Tactics/PDRangedTactic_Suppress.h"
+#include "Tactics/PDRangedTactic_TurnToShooter.h"
 
 UPDRangedBrainComponent::UPDRangedBrainComponent()
 {
@@ -28,9 +30,11 @@ UPDRangedBrainComponent::UPDRangedBrainComponent()
 	Advance = CreateDefaultSubobject<UPDRangedTactic_Advance>(TEXT("Advance"));
 	Ambush = CreateDefaultSubobject<UPDRangedTactic_Ambush>(TEXT("Ambush"));
 	Suppress = CreateDefaultSubobject<UPDRangedTactic_Suppress>(TEXT("Suppress"));
+	TurnToShooter = CreateDefaultSubobject<UPDRangedTactic_TurnToShooter>(TEXT("TurnToShooter"));
+	CheckOther = CreateDefaultSubobject<UPDRangedTactic_CheckOther>(TEXT("CheckOther"));
 }
 
 void UPDRangedBrainComponent::GatherOptions(TArray<TObjectPtr<UPDAIUtilityOption>>& OutOptions) const
 {
-	OutOptions.Append({Patrol, Alert, Engage, Reposition, HoldAngle, Evade, CoverFight, Advance, Ambush, Suppress, Investigate, Guard});
+	OutOptions.Append({Patrol, Alert, Engage, Reposition, HoldAngle, Evade, TurnToShooter, CheckOther, CoverFight, Advance, Ambush, Suppress, Investigate, Guard});
 }

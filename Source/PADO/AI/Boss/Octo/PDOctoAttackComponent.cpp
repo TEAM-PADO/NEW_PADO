@@ -9,7 +9,6 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -183,8 +182,8 @@ void UPDOctoAttackComponent::AdvancePhase()
 	}
 	if (State.Type == EPDOctoAttackType::Leap)
 	{
-		// 도약: 전조가 끝나면 날아가기 시작한다. 끝은 비행·낙하 갱신이 정한다(BeginLeapRecovery).
-		if (State.Phase == EPDOctoAttackPhase::Windup) BeginLeapFlight();
+		// 도약: 전조가 끝나면 도움닫기 뒤 날아가기 시작한다. 끝은 비행·낙하 갱신이 정한다(BeginLeapRecovery).
+		if (State.Phase == EPDOctoAttackPhase::Windup) BeginLeapRunUp();
 		return;
 	}
 	if (State.Type == EPDOctoAttackType::Throw)
@@ -254,20 +253,15 @@ void UPDOctoAttackComponent::Finish(const EPDOctoAttackResult Result)
 	// 이번 투척의 돌 목록만 비운다. 날아가는 돌·꽂힌 돌은 그대로 두고(정리는 ClearRocks), 목록은 AllRocks에 남는다.
 	ThrowRocks.Reset();
 	bHasThrowGoal = false;
-	// 날아가는 중·떨어지는 중 정리(사망·레이드 종료·상태 이탈): 살아 있으면 중력을 되돌린다.
-	if (bLeapFlying || bLeapFalling) StopLeapMovement();
-	if (bCharging)
-	{
-		// 굴러가는 중 정리(사망·레이드 종료·상태 이탈): 이동 설정을 되돌리고 멈춘다.
-		bCharging = false;
-		RestoreChargeMovement();
-		const APDOcto* Octo = GetOcto();
-		if (Octo && Octo->IsAlive() && Octo->GetCharacterMovement()) Octo->GetCharacterMovement()->StopMovementImmediately();
-	}
+	// 도움닫기·날아가는 중·떨어지는 중 정리(사망·레이드 종료·상태 이탈): 이동 설정·중력을 되돌린다.
+	if (bLeapRunningUp || bLeapFlying || bLeapFalling) StopLeapMovement();
+	// 굴러가는 중·감속 중 정리(사망·레이드 종료·상태 이탈): 이동 설정을 되돌리고 멈춘다.
+	if (bCharging) StopChargeMovement();
 	// 플레이어 차단 해제는 겹친 플레이어가 빠진 뒤 복원한다. 사망하면 캡슐 충돌이 꺼지므로 바로 되돌린다.
 	if (const APDOcto* Octo = GetOcto(); Octo && !Octo->IsAlive()) EndPawnOverlapGrace();
 	else BeginPawnOverlapGraceCheck();
 	AttackTarget.Reset();
+	ThrowAimTarget = nullptr;
 	StrikeHits.Reset();
 	EndRotationControl();
 	SetComponentTickEnabled(false);
@@ -565,7 +559,8 @@ void UPDOctoAttackComponent::TickComponent(const float DeltaTime, const ELevelTi
 		TurnToward(State.LockedDirection, DeltaTime);
 	}
 	if (bCharging) UpdateCharge(DeltaTime);
-	if (bLeapFlying) UpdateLeapFlight(DeltaTime);
+	if (bLeapRunningUp) UpdateLeapRunUp(DeltaTime);
+	else if (bLeapFlying) UpdateLeapFlight(DeltaTime);
 	else if (bLeapFalling) UpdateLeapFall(DeltaTime);
 }
 
@@ -697,7 +692,7 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 	if (State.Phase == EPDOctoAttackPhase::Windup)
 	{
 		// 전조: 휘두르는 순간이 전조 끝에 오도록 앞부분을 늦춰(또는 건너뛰어) 처음부터 재생한다.
-		if (!Anim || !IsValid(Anim->Animation)) return;
+		if (!Anim || !Anim->IsValidAnim()) return;
 		float StartSeconds = 0.0f;
 		float PlayRate = 1.0f;
 		GetAnimTiming(*Anim, SegmentSeconds, StartSeconds, PlayRate);
@@ -707,7 +702,7 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 
 	// 실행(다음 타격까지의 간격): 방금 휘두른 동작은 끊지 않고 원래 속도로 팔로스루를 이어 간다.
 	if (UAnimMontage* Previous = ActiveMontage.Get()) AnimInstance->Montage_SetPlayRate(Previous, 1.0f);
-	if (!Anim || !IsValid(Anim->Animation)) return;
+	if (!Anim || !Anim->IsValidAnim()) return;
 	// 다음 동작은 원래 속도로, 휘두르는 순간이 다음 판정 시각에 오도록 늦게 시작해 이전 동작에서 섞여 들어온다.
 	float Delay = 0.0f;
 	float StartSeconds = 0.0f;
@@ -821,14 +816,39 @@ void UPDOctoAttackComponent::PlayStepAnim(const uint8 AttackId, const uint8 Step
 	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
 	const APDOcto* Octo = GetOcto();
 	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
-	if (!AnimInstance || !Anim || !IsValid(Anim->Animation) || PlayRate <= 0.0f
-		|| StartSeconds >= Anim->Animation->GetPlayLength())
+	if (!AnimInstance || !Anim || !Anim->IsValidAnim() || PlayRate <= 0.0f || StartSeconds >= Anim->GetLength())
 	{
 		return;
 	}
 	// 같은 슬롯의 이전 동작은 새 동작의 블렌드 인 동안 섞이며 빠진다.
-	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Anim->Animation, GetConfig().MeleeAnimSlot,
-		BlendInSeconds, PDOctoAttack::AnimBlendOutSeconds, PlayRate, 1, -1.0f, StartSeconds);
+	// 섹션 끝에서 다음 섹션으로 흘러가지 않게 끊는다(끝나기 전 몽타주의 자동 블렌드 아웃으로 기본 자세로 돌아간다).
+	// 앞 구간 동작이 더 길게 섞여 나가도록 정했으면 그 시간으로 섞는다.
+	FMontageBlendSettings BlendSettings;
+	BlendSettings.Blend.BlendTime = ActiveMontage.IsValid() ? FMath::Max(BlendInSeconds, ActiveClipBlendOutSeconds) : BlendInSeconds;
+	AnimInstance->Montage_PlayWithBlendSettings(Anim->Montage, BlendSettings, PlayRate, EMontagePlayReturnType::MontageLength,
+		Anim->GetStartSeconds() + StartSeconds, true);
+	AnimInstance->Montage_SetNextSection(Anim->Section, NAME_None, Anim->Montage);
+	ActiveMontage = Anim->Montage;
+	ActiveClipBlendOutSeconds = -1.0f;
+}
+
+bool FPDOctoMeleeAnim::IsValidAnim() const
+{
+	return IsValid(Montage) && !Section.IsNone() && Montage->GetSectionIndex(Section) != INDEX_NONE;
+}
+
+float FPDOctoMeleeAnim::GetStartSeconds() const
+{
+	if (!IsValidAnim()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return Start;
+}
+
+float FPDOctoMeleeAnim::GetLength() const
+{
+	return IsValidAnim() ? Montage->GetSectionLength(Montage->GetSectionIndex(Section)) : 0.0f;
 }
 
 const FPDOctoMeleeAnim* UPDOctoAttackComponent::GetMeleeAnimForStep(const int32 Step) const
@@ -844,9 +864,12 @@ void UPDOctoAttackComponent::StopAttackAnim(const float BlendOutSeconds)
 	ClearPresentationTimers();
 	UAnimMontage* Montage = ActiveMontage.Get();
 	ActiveMontage.Reset();
+	// 마지막 구간이 더 길게 섞여 나가도록 정했으면 그 시간으로 기본 자세에 섞는다.
+	const float BlendOut = FMath::Max(BlendOutSeconds, ActiveClipBlendOutSeconds);
+	ActiveClipBlendOutSeconds = -1.0f;
 	const APDOcto* Octo = GetOcto();
 	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
-	if (Montage && AnimInstance && AnimInstance->Montage_IsActive(Montage)) AnimInstance->Montage_Stop(BlendOutSeconds, Montage);
+	if (Montage && AnimInstance && AnimInstance->Montage_IsActive(Montage)) AnimInstance->Montage_Stop(BlendOut, Montage);
 }
 
 int32 UPDOctoAttackComponent::PickNormalAnim(const int32 Exclude) const
@@ -895,4 +918,5 @@ void UPDOctoAttackComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ThisClass, State);
 	DOREPLIFETIME(ThisClass, bPawnOverlapGrace);
+	DOREPLIFETIME(ThisClass, ThrowAimTarget);
 }

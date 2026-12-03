@@ -183,10 +183,45 @@ void UPDOctoAttackComponent::AdvanceThrow()
 		BeginRockStage(RockIndex, EThrowStage::Follow);
 		return;
 	case EThrowStage::Follow:
+		// 다음 돌이 남아 있으면 도발(딜 타임) 뒤에 집는다. 마지막 돌 뒤에는 바로 회복으로 간다.
+		if (Config.RockTauntSeconds > 0.0f && FindNextThrowRock(RockIndex + 1) < ThrowRocks.Num())
+		{
+			BeginRockStage(RockIndex, EThrowStage::Taunt);
+			return;
+		}
+		BeginRockStage(RockIndex + 1, EThrowStage::Grab);
+		return;
+	case EThrowStage::Taunt:
 	default:
 		BeginRockStage(RockIndex + 1, EThrowStage::Grab);
 		return;
 	}
+}
+
+float UPDOctoAttackComponent::GetThrowAimYaw() const
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || State.Type != EPDOctoAttackType::Throw || State.Phase != EPDOctoAttackPhase::Execute || State.Step == 0) return 0.0f;
+	const EThrowStage Stage = GetThrowStage(State.Step);
+	if (Stage != EThrowStage::Grab && Stage != EThrowStage::Aim && Stage != EThrowStage::Follow) return 0.0f;
+	// 집기는 돌 쪽(고정 방향에 들어 있다), 조준 고정 전에는 조준 표적, 고정 뒤·던진 뒤에는 고정 방향을 본다.
+	FVector Direction = State.LockedDirection;
+	if (Stage == EThrowStage::Aim && !State.bLocked)
+	{
+		const AActor* Target = ThrowAimTarget.Get();
+		if (!Target) return 0.0f;
+		Direction = (Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
+	}
+	if (Direction.IsNearlyZero()) return 0.0f;
+	const float Limit = FMath::Max(GetConfig().ThrowAimTwistLimitDegrees, 0.0f);
+	return FMath::Clamp(FMath::FindDeltaAngleDegrees(Octo->GetActorRotation().Yaw, Direction.Rotation().Yaw), -Limit, Limit);
+}
+
+int32 UPDOctoAttackComponent::FindNextThrowRock(int32 From) const
+{
+	// 사라진 돌(정리·제거)과 이미 집거나 던진 돌은 건너뛴다.
+	while (From < ThrowRocks.Num() && (!GetThrowRock(From) || !GetThrowRock(From)->IsOnGround())) ++From;
+	return From;
 }
 
 void UPDOctoAttackComponent::BeginRockStage(int32 RockIndex, const EThrowStage Stage)
@@ -197,7 +232,7 @@ void UPDOctoAttackComponent::BeginRockStage(int32 RockIndex, const EThrowStage S
 	if (Stage == EThrowStage::Grab)
 	{
 		// 사라진 돌(정리·제거)은 건너뛴다. 남은 돌이 없으면 회복.
-		while (RockIndex < ThrowRocks.Num() && (!GetThrowRock(RockIndex) || !GetThrowRock(RockIndex)->IsOnGround())) ++RockIndex;
+		RockIndex = FindNextThrowRock(RockIndex);
 		if (RockIndex >= ThrowRocks.Num())
 		{
 			BeginThrowRecovery();
@@ -229,6 +264,7 @@ void UPDOctoAttackComponent::BeginRockStage(int32 RockIndex, const EThrowStage S
 		// 던질 때마다 표적을 다시 고른다(D10 예외: 한 공격 안의 돌마다). 주시도 그 표적으로 옮긴다.
 		AActor* Target = ChooseThrowTarget(RockIndex);
 		AttackTarget = Target;
+		ThrowAimTarget = Target;
 		if (Target && Octo)
 		{
 			if (APDOctoAIController* Controller = Cast<APDOctoAIController>(Octo->GetController())) Controller->SetCurrentTarget(Target);
@@ -241,6 +277,9 @@ void UPDOctoAttackComponent::BeginRockStage(int32 RockIndex, const EThrowStage S
 		}
 		break;
 	}
+	case EThrowStage::Taunt:
+		Seconds = Config.RockTauntSeconds;
+		break;
 	default:
 		break;
 	}
@@ -339,15 +378,32 @@ void UPDOctoAttackComponent::TickThrow(const float DeltaTime)
 	const APDOcto* Octo = GetOcto();
 	if (!Octo || State.Step == 0) return;
 	const EThrowStage Stage = GetThrowStage(State.Step);
-	if (Stage == EThrowStage::Aim && !State.bLocked)
+	if (Stage == EThrowStage::Grab)
 	{
-		// 고정 전에는 표적 쪽으로 돈다. 표적이 사라졌으면 그 자리에서 멈춘다.
-		const AActor* Target = AttackTarget.Get();
-		if (IsEligibleTarget(Target)) TurnToward((Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D(), DeltaTime);
+		// 집기: 상체가 돌 쪽으로 비틀고(ABP), 비틀기 한계를 넘을 때만 몸이 돈다.
+		TurnWithinTwistLimit(State.LockedDirection, DeltaTime);
 		return;
 	}
-	// 집기: 돌 쪽, 고정 뒤·던진 뒤: 고정 방향.
+	if (Stage == EThrowStage::Aim && !State.bLocked)
+	{
+		// 고정 전에는 상체가 표적을 따라 비틀고, 비틀기 한계를 넘을 때만 몸이 돈다. 표적이 사라졌으면 그 자리에서 멈춘다.
+		const AActor* Target = AttackTarget.Get();
+		if (IsEligibleTarget(Target)) TurnWithinTwistLimit((Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D(), DeltaTime);
+		return;
+	}
+	// 고정 뒤·던진 뒤·도발: 고정 방향(몸이 돌면서 상체 비틀기가 풀린다).
 	TurnToward(State.LockedDirection, DeltaTime);
+}
+
+void UPDOctoAttackComponent::TurnWithinTwistLimit(const FVector& Direction, const float DeltaTime)
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || Direction.IsNearlyZero()) return;
+	// 방향이 비틀기 한계 안이면 몸은 그대로 두고, 넘으면 한계 안으로 들어올 만큼만 돈다.
+	const float TargetYaw = Direction.Rotation().Yaw;
+	const float Delta = FMath::FindDeltaAngleDegrees(Octo->GetActorRotation().Yaw, TargetYaw);
+	const float Limit = FMath::Max(GetConfig().ThrowAimTwistLimitDegrees, 0.0f);
+	if (FMath::Abs(Delta) > Limit) TurnToward(FRotator(0.0f, TargetYaw - FMath::Sign(Delta) * Limit, 0.0f).Vector(), DeltaTime);
 }
 
 // ---------------------------------------------------------------------------
@@ -501,6 +557,7 @@ void UPDOctoAttackComponent::PresentThrow(const float ElapsedSeconds)
 			return;
 		}
 		case EThrowStage::Aim: PlayWindupClips(EClipSet::ThrowAim, Config.RockAimSeconds, ElapsedSeconds); return;
+		case EThrowStage::Taunt: PlayWindupClips(EClipSet::ThrowTaunt, Config.RockTauntSeconds, ElapsedSeconds); return;
 		default: PlayWindupClips(EClipSet::ThrowFollow, Config.RockFollowSeconds, ElapsedSeconds); return;
 		}
 	case EPDOctoAttackPhase::Recovery:

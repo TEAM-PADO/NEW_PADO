@@ -3,6 +3,8 @@
 #include "Abilities/GameplayAbility.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_EquipmentStats.h"
+#include "PADO/AbilitySystem/Effect/PDGE_MoveSpeedMultiplier.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDCharacterBase.h"
@@ -296,11 +298,6 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
 	FPDItemContainer Resized(int32(Slots), Weight);
 	FString Error;
 	if (!Resized.TryRestore(Kept, Catalog, Error)) return EPDItemContainerResult::NotEnoughSlots;
-	// Restore intentionally preserves overweight saved items; live equipment mutations must fit.
-	if (bCheckRemoval && Weight > 0.0f && Resized.GetTotalWeight(Catalog) > Weight + KINDA_SMALL_NUMBER)
-	{
-		return EPDItemContainerResult::OverWeight;
-	}
 	if (OutOverflow)
 	{
 		Overflow.StableSort([](const TPair<int32, FPDItemInstance>& A, const TPair<int32, FPDItemInstance>& B) { return A.Key > B.Key; });
@@ -394,8 +391,13 @@ void UPDInventoryComponent::ClearEquipmentEffects()
 {
 	for (FPDEquipmentGrant& Grant : EquipmentGrants) RevokeEquipmentGrant(Grant);
 	EquipmentGrants.Reset();
-	if (UPDAbilitySystemComponent* ASC = EquipmentAbilitySystem.Get()) ASC->RemoveActiveGameplayEffect(EquipmentStatHandle);
+	if (UPDAbilitySystemComponent* ASC = EquipmentAbilitySystem.Get())
+	{
+		ASC->RemoveActiveGameplayEffect(EquipmentStatHandle);
+		ASC->RemoveActiveGameplayEffect(OverweightHandle);
+	}
 	EquipmentStatHandle.Invalidate();
+	OverweightHandle.Invalidate();
 	AppliedEquipmentStats.Reset();
 	EquipmentAbilitySystem.Reset();
 }
@@ -436,6 +438,7 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 		if (EquipmentAbilitySystem.Get() != ASC) ClearEquipmentEffects();
 		if (!ASC || !Catalog || !ASC->GetAvatarActor()) { ClearEquipmentEffects(); return; }
 		EquipmentAbilitySystem = ASC;
+		RefreshOverweightEffect(*ASC);
 		TMap<FGuid, const UPDItemDefinition*> Desired;
 		TArray<FPDEquipmentStatModifier> Stats;
 		for (const FPDItemContainerEntry& Entry : State.Equipment.GetEntries())
@@ -545,6 +548,43 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 			else { RevokeEquipmentGrant(Grant); UE_LOG(LogPDEquipment, Error, TEXT("Equipment grants failed for %s."), *Pair.Value->ItemId.ToString()); }
 		}
 	} while (bEquipmentRefreshPending);
+}
+
+float UPDInventoryComponent::GetCarryWeightSpeedScale() const
+{
+	const UPDItemCatalog* Catalog = GetCatalog();
+	if (!Catalog || !State.Container.IsOverweight(*Catalog))
+	{
+		return 1.0f;
+	}
+	const float ExcessRatio = State.Container.GetTotalWeight(*Catalog) / State.Container.GetMaxWeight() - 1.0f;
+	const float MinSpeedExcessRatio = FMath::Max(OverweightMinSpeedWeightRatio - 1.0f, UE_KINDA_SMALL_NUMBER);
+	return FMath::Lerp(OverweightStartSpeedScale, OverweightMinSpeedScale, FMath::Clamp(ExcessRatio / MinSpeedExcessRatio, 0.0f, 1.0f));
+}
+
+void UPDInventoryComponent::RefreshOverweightEffect(UPDAbilitySystemComponent& ASC)
+{
+	const float Scale = GetCarryWeightSpeedScale();
+	const bool bActive = ASC.GetActiveGameplayEffect(OverweightHandle) != nullptr;
+	if (Scale >= 1.0f)
+	{
+		if (bActive) ASC.RemoveActiveGameplayEffect(OverweightHandle);
+		OverweightHandle.Invalidate();
+	}
+	else if (!bActive)
+	{
+		FGameplayEffectContextHandle Context = ASC.MakeEffectContext();
+		Context.AddSourceObject(this);
+		const FGameplayEffectSpecHandle Spec = ASC.MakeOutgoingSpec(UPDGE_MoveSpeedMultiplier::StaticClass(), 1.0f, Context);
+		if (!Spec.IsValid()) return;
+		Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_MoveSpeed_Multiplier, Scale);
+		OverweightHandle = ASC.ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+	}
+	else if (!FMath::IsNearlyEqual(Scale, AppliedOverweightScale))
+	{
+		ASC.UpdateActiveGameplayEffectSetByCallerMagnitude(OverweightHandle, TAG_PD_Data_MoveSpeed_Multiplier, Scale);
+	}
+	AppliedOverweightScale = Scale;
 }
 
 void UPDInventoryComponent::RefreshEquipmentVisuals() const

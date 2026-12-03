@@ -191,6 +191,33 @@ bool FPDOctoChargeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Walk speed restored after the stop"), Movement->MaxWalkSpeed, BaseWalkSpeed, 0.01f);
 	TestTrue(TEXT("Stopped charge is cancelled"), Attack->GetLastResult() == EPDOctoAttackResult::Cancelled);
 
+	// 정상 종료 직전 감속: 감속 거리(1400 × 0.35 ÷ 2 = 245) 안에 들어오면 정지 동작(회복)으로 넘어가며 미끄러진다.
+	{
+		Octo->Config->ChargeBrakeSeconds = 0.35f;
+		Octo->SetActorLocation(FVector::ZeroVector);
+		Target->SetActorLocation(FVector(900, 0, 0));
+		Attack->BeginAttack(EPDOctoAttackType::Charge, Target, 1.0f, 0.6f);
+		Attack->AdvancePhase();
+		Attack->AdvancePhase();
+		Octo->SetActorLocation(FVector(700, 0, 0));
+		Attack->UpdateCharge(0.1f);
+		TestTrue(TEXT("Outside the brake distance it keeps rolling"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute && !Attack->bChargeBraking);
+		Octo->SetActorLocation(FVector(800, 0, 0));
+		Attack->UpdateCharge(0.1f);
+		TestTrue(TEXT("Braking starts the arrived recovery"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Recovery
+			&& Attack->GetAttackState().ChargeEnd == EPDOctoChargeEnd::Arrived && Attack->bCharging && Attack->bChargeBraking);
+		// 시험 월드는 이동하지 않아 속도가 0이므로 감속 시간은 상한(감속 시간 × 2 = 0.7)이고, 회복은 그 뒤 0.3초다.
+		TestEqual(TEXT("Recovery waits for the slide"), Timers.GetTimerRemaining(Attack->PhaseTimer), 1.0f, 0.01f);
+		TestEqual(TEXT("Charge speed kept while sliding"), Movement->MaxWalkSpeed, 1400.0f, 0.01f);
+		Octo->SetActorLocation(FVector(998, 0, 0));
+		Attack->UpdateCharge(0.1f);
+		TestTrue(TEXT("The slide stops at the end point"), !Attack->bCharging && !Attack->bChargeBraking
+			&& Attack->GetAttackState().Phase == EPDOctoAttackPhase::Recovery);
+		TestEqual(TEXT("Walk speed restored after the slide"), Movement->MaxWalkSpeed, BaseWalkSpeed, 0.01f);
+		Attack->AdvancePhase();
+		TestTrue(TEXT("Braked charge counts as arrived"), Attack->LastChargeEnd == EPDOctoChargeEnd::Arrived && !Attack->IsAttacking());
+	}
+
 	// 차단 해제 복원: 겹친 플레이어가 없고 지상이면 원래 Pawn 응답으로 돌아간다.
 	Attack->EndPawnOverlapGrace();
 	TestEqual(TEXT("Pawn response restored"), Capsule->GetCollisionResponseToChannel(ECC_Pawn), BasePawnResponse);
