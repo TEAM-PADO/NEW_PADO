@@ -325,7 +325,7 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	TestTrue(TEXT("Reporting the quest removes its home row"), FirstObjectiveButton() && !FirstObjectiveButton()->GetIsEnabled());
 
 	Runtime->CompletedQuests.Reset();
-	Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper"),TEXT("Quest_Rifle")};
+	Runtime->AcceptedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper"),TEXT("Quest_Rifle")};
 	Service->OnRuntimeChanged.Broadcast();
 	TestEqual(TEXT("Every active quest is shown once"),Objectives->GetChildrenCount(),3);
 	Service->OnRuntimeChanged.Broadcast();

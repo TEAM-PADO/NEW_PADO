@@ -37,39 +37,28 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
  auto* Targets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
  auto* NPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
- const TCHAR* PropsPath=TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC");
- const TCHAR* CityPath=TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE");
+ const TCHAR* PropsPath=TEXT("/Game/PADO/Levels/L_RaidVastatia_ETC.L_RaidVastatia_ETC");
  const bool bPropsWasLoaded=FindObject<UWorld>(nullptr,PropsPath)!=nullptr;
- const bool bCityWasLoaded=FindObject<UWorld>(nullptr,CityPath)!=nullptr;
  auto* Props=LoadObject<UWorld>(nullptr,PropsPath);
- auto* City=LoadObject<UWorld>(nullptr,CityPath);
  // Map packages initialize world subsystems even without a play session. Own their cleanup.
  ON_SCOPE_EXIT
  {
-  if(City && !bCityWasLoaded)City->CleanupWorld();
   if(Props && !bPropsWasLoaded)Props->CleanupWorld();
  };
- if(!TestTrue(TEXT("Production quest tables and both authored map packages load"),Quests && Targets && NPCs && Props && City)) return false;
+ if(!TestTrue(TEXT("Production quest tables and the authored map package load"),Quests && Targets && NPCs && Props)) return false;
  TMap<FName,APDQuestVisitPoint*> AuthoredPoints;
- AActor* Chair=nullptr;AActor* RoofBuilding=nullptr;AActor* WorkshopBuilding=nullptr;APDHunter* PlacedHunter=nullptr;
+ APDHunter* PlacedHunter=nullptr;APDBossArena* PlacedArena=nullptr;
  for(AActor* Actor:Props->PersistentLevel->Actors)
  {
   if(auto* Point=Cast<APDQuestVisitPoint>(Actor))AuthoredPoints.Add(Point->TargetId,Point);
   if(auto* Hunter=Cast<APDHunter>(Actor))PlacedHunter=Hunter;
-  if(Actor && Actor->GetActorLabel()==TEXT("Quest_Rooftop_WovenChair"))Chair=Actor;
+  if(auto* Arena=Cast<APDBossArena>(Actor))PlacedArena=Arena;
  }
- for(AActor* Actor:City->PersistentLevel->Actors)
- {
-  if(Actor && Actor->GetActorLabel()==TEXT("Villa_Mixed_EastVillas0"))RoofBuilding=Actor;
-  if(Actor && Actor->GetActorLabel()==TEXT("Villa_N_0_2"))WorkshopBuilding=Actor;
- }
- auto* Roof=AuthoredPoints.FindRef(TEXT("Vastatia_ResidentialRooftop"));
- auto* Park=AuthoredPoints.FindRef(TEXT("Vastatia_ParkOuterLookout"));
- auto* Workshop=AuthoredPoints.FindRef(TEXT("Vastatia_OldWorkshop"));
- if(!TestTrue(TEXT("Authored chair, chosen buildings, three detectors and actual placed hunter exist"),Chair && RoofBuilding && WorkshopBuilding && Roof && Park && Workshop && PlacedHunter)) return false;
- TestTrue(TEXT("Chair is on the user-selected building"),FVector::Dist2D(Chair->GetActorLocation(),RoofBuilding->GetActorLocation())<400.f);
- TestTrue(TEXT("Roof detector includes the moved chair's XY"),FMath::Abs(Chair->GetActorLocation().X-Roof->GetActorLocation().X)<Roof->VisitBox->GetScaledBoxExtent().X && FMath::Abs(Chair->GetActorLocation().Y-Roof->GetActorLocation().Y)<Roof->VisitBox->GetScaledBoxExtent().Y);
- TestTrue(TEXT("Workshop is in Villa_N_0_2 and separated from the roof"),FVector::Dist2D(Workshop->GetActorLocation(),WorkshopBuilding->GetActorLocation())<500.f && FVector::Dist2D(Workshop->GetActorLocation(),Roof->GetActorLocation())>10000.f);
+ // 2026-12-03: the Ferris wheel and alternate-exit side quests were removed; only the main overlook is checked here.
+ auto* Overlook=AuthoredPoints.FindRef(TEXT("Vastatia_CollapseOverlook"));
+ if(!TestTrue(TEXT("The overlook detector and the actual placed hunter exist"),Overlook && PlacedHunter)) return false;
+ // 2026-12-03: the main quest looks at the collapse zone from the west complex; it must not send the player into the fight.
+ TestTrue(TEXT("The overlook is outside the hunter arena"),!PlacedArena || FVector::Dist2D(Overlook->GetActorLocation(),PlacedHunter->GetActorLocation())>5000.f);
  const auto* HunterTarget=Targets->FindRow<FPDQuestTargetData>(TEXT("Hunter"),TEXT("World completion"));
  UClass* OldHunter=LoadClass<APDHunter>(nullptr,TEXT("/Game/PADO/AI/BluePrints/Hunter/BP_PDHunter.BP_PDHunter_C"));
  if(!TestNotNull(TEXT("Hunter registry"),HunterTarget))return false;
@@ -99,7 +88,7 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   auto* BagState=FindFProperty<FStructProperty>(Bag->GetClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Bag);
   BagState->Container=FPDItemContainer(64,0.f);BagState->Stash=FPDItemContainer(128,0.f);
   auto* Service=PC->FindComponentByClass<UPDServiceComponent>();Service->ServiceQuests=Quests;Service->QuestTargets=Targets;
-  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstReturn"),TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain"),TEXT("Quest_OldToolbox")};
+  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstReturn"),TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain")};
   Service->RuntimeState.GoalCompletedQuests=Service->RuntimeState.CompletedQuests;
   Service->RefreshQuestGoals();
   StationState->Participants.AddDefaulted_GetRef().PlayerState=PC->PlayerState;
@@ -118,17 +107,15 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   Request.NpcId=Definition->NpcId;Request.DefinitionId=Id;Request.Service=Type;
   return Service->HandleRequest(Request);
  };
- for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_ParkSurvey"))})
-  if(!TestTrue(*FString::Printf(TEXT("NPC accepts %s"),*Id.ToString()),Send(Id,EPDServiceType::QuestAccept).IsSuccess()))return false;
+ if(!TestTrue(TEXT("NPC accepts Quest_ParkSurvey"),Send(TEXT("Quest_ParkSurvey"),EPDServiceType::QuestAccept).IsSuccess()))return false;
  World->SetGameState(Raid);Raid->InitializeRaidParticipants({Players[0],Players[1],Players[2]});
  const FGuid RaidId=FGuid::NewGuid();Raid->SetRaidStartPending(RaidId,false);
  TestTrue(TEXT("Actual raid start confirmed"),Raid->ConfirmRaidStart(RaidId,3));
  for(auto* S:Services)S->BeginQuestRaid(RaidId);
  TMap<FName,APDQuestVisitPoint*> Detectors;
- for(auto* Source:{Roof,Park,Workshop})
  {
-  auto* Point=World->SpawnActor<APDQuestVisitPoint>();Point->TargetId=Source->TargetId;
-  Point->SetActorTransform(Source->GetActorTransform());Point->VisitBox->SetBoxExtent(Source->VisitBox->GetUnscaledBoxExtent());
+  auto* Point=World->SpawnActor<APDQuestVisitPoint>();Point->TargetId=Overlook->TargetId;
+  Point->SetActorTransform(Overlook->GetActorTransform());Point->VisitBox->SetBoxExtent(Overlook->VisitBox->GetUnscaledBoxExtent());
   Detectors.Add(Point->TargetId,Point);
  }
  // Overlap notifications require both actors and the world to have begun play.
@@ -139,29 +126,20 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   Bodies[0]->SetActorLocation(Position,false,nullptr,ETeleportType::TeleportPhysics);
   Bodies[0]->GetCapsuleComponent()->UpdateOverlaps();
  };
- Move(FVector(1546.29,12158.82,1040));
- TestEqual(TEXT("Old roof no longer completes the quest"),Service->GetObjectiveCount(TEXT("Quest_OpenSky"),TEXT("VisitRooftop")),0);
- Move(FVector(Roof->GetActorLocation().X,Roof->GetActorLocation().Y,140));
- TestFalse(TEXT("Standing below the selected roof does not complete it"),Service->AreQuestGoalsMet(TEXT("Quest_OpenSky")));
- Move(Roof->GetActorLocation());
- TestTrue(TEXT("Physical entry at the actual moved chair completes roof goals"),Service->AreQuestGoalsMet(TEXT("Quest_OpenSky")));
- Move(FVector(Workshop->GetActorLocation().X,Workshop->GetActorLocation().Y,140));
- TestEqual(TEXT("Workshop ground floor does not count as its basement"),Service->GetObjectiveCount(TEXT("Quest_OldWorkshop"),TEXT("VisitWorkshop")),0);
- Move(Workshop->GetActorLocation());
- TestTrue(TEXT("Physical entry in the chosen basement completes workshop goals"),Service->AreQuestGoalsMet(TEXT("Quest_OldWorkshop")));
+ Move(FVector(Overlook->GetActorLocation().X,Overlook->GetActorLocation().Y,Overlook->GetActorLocation().Z-Overlook->VisitBox->GetScaledBoxExtent().Z-200.f));
+ TestEqual(TEXT("The floor below the overlook room does not count"),Service->GetObjectiveCount(TEXT("Quest_ParkSurvey"),TEXT("VisitCollapseOverlook")),0);
+ Move(Overlook->GetActorLocation());
+ TestEqual(TEXT("Physical entry in the overlook room records the visit"),Service->GetObjectiveCount(TEXT("Quest_ParkSurvey"),TEXT("VisitCollapseOverlook")),1);
+ TestFalse(TEXT("Looking alone does not finish the survey; the player must return"),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
  Move(FVector(100000,0,100));
- const auto BeforePark=Service->RuntimeState;
- for(const FVector Approach:{FVector(-5200,14500,120),FVector(-21200,14500,120),FVector(-13000,10000,120),FVector(-13000,19375,120)})
- {
-  Move(FVector(100000,0,100));Service->RuntimeState=BeforePark;Move(Approach);
-  TestTrue(*FString::Printf(TEXT("Park road approach %s completes survey via real overlap"),*Approach.ToString()),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
- }
- Move(FVector(100000,0,100));
- TestTrue(TEXT("A park visit leaves Hunter unavailable before the report"),
+ // The same extraction event ResolveQuestRaid records; the raid stays open for the hunter fight below.
+ Service->RecordQuestEvent(EPDQuestObjectiveType::Extract,TEXT("RuinedCity"),RaidId,FGuid::NewGuid());
+ TestTrue(TEXT("Extracting after the overlook completes the survey"),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
+ TestTrue(TEXT("The survey leaves Hunter unavailable before the report"),
   Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).Code==EPDServiceResultCode::PrerequisiteMissing);
  const int64 BeforeSurveyReward=Service->RuntimeState.Money;
  TestTrue(TEXT("Actual park survey report is accepted"),Send(TEXT("Quest_ParkSurvey"),EPDServiceType::QuestSubmit).IsSuccess());
- TestEqual(TEXT("Park survey report pays once"),Service->RuntimeState.Money,BeforeSurveyReward+100);
+ TestEqual(TEXT("Park survey report pays once"),Service->RuntimeState.Money,BeforeSurveyReward+150);
  TestFalse(TEXT("Survey report offers Hunter without accepting it"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
  TestTrue(TEXT("Elio accepts the explicit Hunter request after the report"),Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).IsSuccess());
  World->SetGameState(Raid);
@@ -195,8 +173,8 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  TestEqual(TEXT("The teammate records the boss death once"),SharedKill ? SharedKill->Count : 0,1);
  Service->ResolveQuestRaid(RaidId,true,TEXT("RuinedCity"));
  Move(FVector(100000,0,100));
- for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_Boss_CityHall"))})
  {
+  const FName Id(TEXT("Quest_Boss_CityHall"));
   const int64 Money=Service->RuntimeState.Money;
   const int64 Reward=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Reward"))->RewardMoney;
   TestTrue(*FString::Printf(TEXT("Actual NPC submission completes %s"),*Id.ToString()),Send(Id,EPDServiceType::QuestSubmit).IsSuccess());
