@@ -43,6 +43,33 @@ void UPDCameraFadeComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	ApplyFade(CurrentFade < 0.005f ? 0.0f : CurrentFade);
 }
 
+void UPDCameraFadeComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	if (APawn* Pawn = Cast<APawn>(GetOwner()))
+	{
+		Pawn->ReceiveControllerChangedDelegate.AddUniqueDynamic(this, &UPDCameraFadeComponent::HandleControllerChanged);
+	}
+	RefreshTickEnabled();
+}
+
+void UPDCameraFadeComponent::HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController)
+{
+	RefreshTickEnabled();
+}
+
+void UPDCameraFadeComponent::RefreshTickEnabled()
+{
+	// 남의 캐릭터는 페이드가 늘 0이므로 틱을 끈다(서버의 원격 캐릭터, 클라이언트의 다른 참가자). 정조준 §25.
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const bool bLocal = Pawn && Pawn->IsLocallyControlled();
+	if (!bLocal)
+	{
+		ApplyFade(0.0f);
+	}
+	SetComponentTickEnabled(bLocal);
+}
+
 void UPDCameraFadeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ApplyFade(0.0f);

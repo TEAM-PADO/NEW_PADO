@@ -528,7 +528,7 @@ void UPDRaiderFlameAbility::SetPhase(EPhase NextPhase, double Until)
 		FlameFocusController->ClearFocus(FlameFocusPriority);
 		FlameFocusController.Reset();
 	}
-	// Once committed, target changes and StateTree exits cannot restart the burst or its audio.
+	// Once committed, target changes and the AI brain leaving combat cannot restart the burst or its audio.
 	// With the corner chase on, the ability also ends itself once the target has been seen (see UpdateAttack).
 	SetCanBeCanceled(!bFiring && !bTaunting && Phase != EPhase::Pursuit && !(Tuning.PursuitSeconds > 0.0f && LastSeenTime >= 0.0));
 	if (UPDRaiderFlameState* State = FlameState.Get())
@@ -1159,7 +1159,7 @@ void UPDRaiderFlameAbility::UpdateAttack()
 		ChaseTime = Now;
 		bRushToLastSeen = false;
 		// The base controller drops a target the moment a wall hides it and cancels the attack; the boss decides itself
-		// when to give up (after the corner chase), so the StateTree cannot cut the attack short meanwhile.
+		// when to give up (after the corner chase), so the AI brain cannot cut the attack short meanwhile.
 		if (Tuning.PursuitSeconds > 0.0f) SetCanBeCanceled(false);
 	}
 	TrackPeeks(bHasTarget, Now);
@@ -1354,7 +1354,7 @@ void UPDRaiderFlameAbility::UpdateAttack()
 		if (Phase != EPhase::ClosingRun)
 		{
 			// Start within one short run of firing range. Missing a run leaves a real break,
-			// even if the StateTree cancels and reactivates this instanced ability.
+			// even if the AI brain cancels and reactivates this instanced ability.
 			const float BaseScale = SavedMoveSpeedBase.IsSet() ? SavedSpeedScale : Enemy->GetMoveSpeedScale();
 			if (Now >= NextClosingRun && Tuning.ClosingRunDuration > 0.0f && Tuning.ClosingRunSpeed > 0.0f &&
 				Distance <= StartRange + Tuning.ClosingRunSpeed * BaseScale * Tuning.ClosingRunDuration)
@@ -1941,7 +1941,7 @@ void UPDRaiderFlameAbility::RestoreMoveSpeed()
 	APDRangedEnemy* Enemy = OwnerEnemy.Get();
 	if (UAbilitySystemComponent* ASC = Enemy ? Enemy->GetAbilitySystemComponent() : nullptr)
 	{
-		// Back to the saved attribute: whatever walking speed the StateTree set in the meantime is scaled back with it.
+		// Back to the saved attribute: whatever walking speed the AI brain set in the meantime is scaled back with it.
 		ASC->SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(), SavedMoveSpeedBase.GetValue());
 	}
 	SavedMoveSpeedBase.Reset();
