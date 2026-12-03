@@ -13,6 +13,7 @@
 #include "Widgets/SLeafWidget.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
+#include "Map/PDMapData.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Map/PDMapUIUtils.h"
 #include "UI/Map/PDMapStyle.h"
@@ -282,6 +283,15 @@ void UPDMapScreenWidget::UpdateOutsideBlur(const FGeometry& Geometry)
 {
 	FBox2D Window;
 	if (!ResolveCanvasArea(GetWidgetFromName(TEXT("MapWindow")),Geometry,Window)) return;
+	if (const UPDMapData* Map=GetMap())
+	{
+		// Leave only the part of the window the map image covers unblurred, so panning past an edge shows blur.
+		FBox2D Image(ForceInit);
+		for (const FVector2D Corner : {FVector2D::ZeroVector,FVector2D(Map->ImageSize.X,0),FVector2D(0,Map->ImageSize.Y),FVector2D(Map->ImageSize)})
+			Image+=ImageToLocal(Corner);
+		Window.Min=Window.Min.ComponentMax(Image.Min);
+		Window.Max=Window.Max.ComponentMin(Image.Max).ComponentMax(Window.Min);
+	}
 	const FVector2D Size=Geometry.GetLocalSize();
 	const FBox2D Regions[]={{{0,0},{Size.X,Window.Min.Y}},{{0,Window.Max.Y},Size},{{0,Window.Min.Y},{Window.Min.X,Window.Max.Y}},{{Window.Max.X,Window.Min.Y},{Size.X,Window.Max.Y}}};
 	const TCHAR* Names[]={TEXT("Blur_Top"),TEXT("Blur_Bottom"),TEXT("Blur_Left"),TEXT("Blur_Right")};

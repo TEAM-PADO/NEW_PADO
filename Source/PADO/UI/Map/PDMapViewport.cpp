@@ -185,14 +185,15 @@ bool UPDMapViewport::ProjectTeammate(const FPDRaidMapPosition& Position, const A
 void UPDMapViewport::ClampView() const
 {
 	if (!Map) return;
-	// Clamp in the displayed axes, then return to calibrated texture pixels.
+	// Any map pixel, edges included, may sit at the view centre; the uncovered window is blurred.
+	// The entire-map view keeps axes that already fit centred. Clamp in displayed axes, then return to texture pixels.
 	const FVector2D Half = ViewSize * .5f / GetScale();
 	const FVector2D Image2D = GetDisplayImageSize();
 	const FVector2D TextureMiddle = FVector2D(Map->ImageSize)*.5;
 	FVector2D Center = RotateToDisplay(ViewCenter-TextureMiddle)+Image2D*.5;
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
-		Center[Axis] = Half[Axis] * 2.f >= Image2D[Axis] ? Image2D[Axis] * .5f : FMath::Clamp(Center[Axis], Half[Axis], Image2D[Axis] - Half[Axis]);
+		Center[Axis] = bFitWholeMap && Half[Axis] * 2.f >= Image2D[Axis] ? Image2D[Axis] * .5f : FMath::Clamp(Center[Axis], 0., Image2D[Axis]);
 	}
 	ViewCenter = TextureMiddle+RotateFromDisplay(Center-Image2D*.5);
 }

@@ -177,7 +177,7 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	Map->ImageToWorld({2.,2.},PlayerWorld);Pawn->SetActorLocation(FVector(PlayerWorld,100));
 	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
 	const FVector2D Marker = Screen->ImageToLocal({2.,2.});
-	TestTrue(TEXT("Player near the map edge stays visible"),FBox2D(Screen->Viewport->ViewOrigin,Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize).IsInsideOrOn(Marker));
+	TestTrue(TEXT("Player near the map edge is centred"),Marker.Equals(Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5f,.01));
 	Screen->Viewport->SetMap(nullptr);Screen->RefreshPanelControls();
 	TestFalse(TEXT("My Location is disabled without a map"),Screen->Button_CenterOnPlayer->GetIsEnabled());
 	TestFalse(TEXT("Entire Map is disabled without a map"),Screen->Button_ShowEntireMap->GetIsEnabled());
