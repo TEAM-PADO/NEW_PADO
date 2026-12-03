@@ -57,6 +57,7 @@ CLOTHING = {
     'Shirt_Combat_F': VENDOR + 'Clothes_Modules/Shirt_Combat/SKM_F_Shirt_Combat_Bege',
     'Gloves_Tactical': VENDOR + 'Arms_Modules/F_Arms_Gloves_Tactical/SKM_F_Arms_Gloves_Tactical_bege',
     'Balaclava_Mouth': VENDOR + 'Face_Modules/Balaclava_Mouth/SKM_F_Balaclava_Mouth_Bege',
+    'Haircut_Ponytail_Cap_Glasses': VENDOR + 'Head_Modules/Haircut_Ponytail_Cap_Glasses/SKM_F_Haircut_Ponytail_Cap_Glasses_Bege',
 }
 # Size name of the vendor body each garment was authored on (E['SOURCE_BODIES']).
 SOURCE_SIZE = {'Shirt_Combat': 'QuantumMale', 'Pants_InBoots': 'QuantumMale'}
@@ -69,6 +70,8 @@ DIRECT_FIT = {
                                 'flexible_min_diagonal': 0.0, 'blend_radius': 1.0},
                         {'clearance': 0.2, 'radius': 1.2}),
     'Balaclava_Mouth': ('fit_helmet', {'strap_below': 1000.0}, None),
+    # Every vertex is on the head bone: placed whole like a helmet shell, no strap pulled onto the face.
+    'Haircut_Ponytail_Cap_Glasses': ('fit_helmet', {'strap_below': -1000.0}, None),
 }
 # Garments each character wears.
 WORN = {

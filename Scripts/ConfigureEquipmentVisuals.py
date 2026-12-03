@@ -20,7 +20,8 @@ TIERS = ['Basic', 'Advanced', 'Elite']
 DEFAULT_BODY = 'Echo'
 OTHER_BODIES = {'Frigate': '/Game/PADO/MHC/Frigate/Body/SKM_MHC_Frigate_BodyMesh'}
 # Body components an item hides while worn. Hair pokes through the helmet shell, which sits about 2 cm above the scalp.
-HIDDEN_BODY_COMPONENTS = {'Helmet': ['Hair']}
+# SkeletalMesh4 is BP_PADOPlayer's cap with ponytail and glasses (Fitted/SKM_Haircut_Ponytail_Cap_Glasses_Echo).
+HIDDEN_BODY_COMPONENTS = {'Helmet': ['Hair', 'SkeletalMesh4']}
 
 
 def tier_mesh_path(item, tier, body):

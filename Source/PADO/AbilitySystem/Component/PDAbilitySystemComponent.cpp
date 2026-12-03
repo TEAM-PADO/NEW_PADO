@@ -445,7 +445,7 @@ float UPDAbilitySystemComponent::GetActionCooldownRemaining(
 	return Remaining;
 }
 
-FActiveGameplayEffectHandle UPDAbilitySystemComponent::BeginTimedActionState(float Duration)
+FActiveGameplayEffectHandle UPDAbilitySystemComponent::BeginTimedActionState(float Duration, float MoveSpeedScale)
 {
 	if (!IsOwnerActorAuthoritative() || Duration <= 0.0f)
 	{
@@ -463,6 +463,7 @@ FActiveGameplayEffectHandle UPDAbilitySystemComponent::BeginTimedActionState(flo
 
 	Spec.Data->DynamicGrantedTags.AddTag(TAG_PD_State_TimedAction);
 	Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_TimedAction_Duration, Duration);
+	Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_MoveSpeed_Multiplier, MoveSpeedScale);
 	return ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
 }
 

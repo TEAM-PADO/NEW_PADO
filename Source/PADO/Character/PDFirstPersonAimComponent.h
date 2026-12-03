@@ -140,6 +140,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Raise", meta = (ClampMin = "0.0", Units = "s"))
 	float ScopeFadeInDelay = 0.1f;
 
+	/** 조준경을 풀 때 흔들림이 0으로 줄어드는 속도다(1/초, 클수록 빨리). 0이면 바로 없앤다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "First Person Aim|Sway", meta = (ClampMin = "0.0"))
+	float SwayExitInterpSpeed = 10.0f;
+
 	/** 1인칭 총이 다 올라온 비율(0~1, 감속 적용)이다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|First Person Aim")
 	float GetRaiseAlpha() const { return RaiseAlpha; }
@@ -170,6 +174,10 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> PartComponents;
+
+	/** 리그 뼈를 따라 그리는 팔 메시들(정조준 §23). 총과 함께 보이고 숨는다. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USkeletalMeshComponent>> ArmComponents;
 
 	/** 렌즈 속 확대(배율 조준경): 렌즈 원판, 확대 장면 캡처와 그 렌더 타깃이다. */
 	UPROPERTY(Transient)
@@ -214,6 +222,9 @@ private:
 	float LookSensitivityScale = 1.0f;
 	/** 흔들림 위상·현재 크기 배수·지금 조준 방향에 더해 둔 양. */
 	float SwayTime = 0.0f;
+	/** 마지막으로 흔든 무기의 각도·속도(조준경을 푼 뒤 줄어드는 동안 쓴다). */
+	float SwayAngle = 0.0f;
+	float SwaySpeed = 1.0f;
 	float SwayScale = 0.0f;
 	FRotator AppliedSway = FRotator::ZeroRotator;
 	/** 숨 참기(정조준 §19): 남은 숨(0~1), 숨을 다 써서 더 흔들리는 끝 시각. */

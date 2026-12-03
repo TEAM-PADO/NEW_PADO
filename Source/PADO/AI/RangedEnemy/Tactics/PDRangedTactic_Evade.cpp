@@ -20,7 +20,12 @@ float UPDRangedTactic_Evade::Score(const UPDAIUtilityBrainComponent& Brain) cons
 	float Score = 0.0f;
 	if (S.IsUnderFire(1.5f))
 	{
-		if (!S.bThreatSpotted || S.ThreatDistance > OutrangedDistance) Score = FMath::Max(Score, UnseenShooterScore);
+		// 주 위협이 보이지 않거나 사거리 밖에서 쏜다. 또는 주 위협이 보이고 가까워도 옆·뒤의 보이지 않는 위협이 쐈다
+		// (엄폐 자리는 그대로 주 위협 기준이다. 돌아보기와 함께 상위 후보로 올라 무작위로 갈린다).
+		if (!S.bThreatSpotted || S.ThreatDistance > OutrangedDistance || S.IsSideShooterFiring(1.5f))
+		{
+			Score = FMath::Max(Score, UnseenShooterScore);
+		}
 		if (S.HealthRatio < WoundedHealthRatio) Score = FMath::Max(Score, WoundedScore);
 	}
 	if (S.bThreatSpotted && S.ThreatDistance < ReloadHideDistance && (S.bReloading || S.MagazineRatio <= 0.0f))
@@ -30,6 +35,22 @@ float UPDRangedTactic_Evade::Score(const UPDAIUtilityBrainComponent& Brain) cons
 	// 이미 가려진 자리면 옮길 까닭이 적다. 옮기는 중에는 도착할 때까지 낮추지 않는다.
 	if (S.bInCover && Brain.GetActiveOption() != this) Score *= InCoverScale;
 	return Score;
+}
+
+bool UPDRangedTactic_Evade::FindRefuge(const APDRangedEnemy& Body, const FPDRangedSituation& S, PDRangedPositionQuery::FResult& OutResult,
+	bool& bOutCover) const
+{
+	PDRangedPositionQuery::FRequest Request = MakeRequest(Body, S, PDRangedPositionQuery::EGoal::Cover);
+	Request.MinDistance = MinDistance;
+	Request.MaxDistance = MaxDistance;
+	Request.Samples = 16;
+	Request.bRequirePeek = false;
+	Request.ExposurePenalty = ExposurePenalty;
+	bOutCover = PDRangedPositionQuery::Find(Request, OutResult);
+	if (bOutCover) return true;
+	// 내밀 곳이 붙은 엄폐가 없으면 가려지기만 하는 자리라도 간다.
+	Request.Goal = PDRangedPositionQuery::EGoal::HideFromThreat;
+	return PDRangedPositionQuery::Find(Request, OutResult);
 }
 
 void UPDRangedTactic_Evade::Begin(UPDAIUtilityBrainComponent& Brain)
@@ -43,25 +64,14 @@ void UPDRangedTactic_Evade::Begin(UPDAIUtilityBrainComponent& Brain)
 	Elapsed = 0.0f;
 	if (!AI || !Body) return;
 	const FPDRangedSituation& S = AI->GetSituation();
-	PDRangedPositionQuery::FRequest Request = MakeRequest(*Body, S, PDRangedPositionQuery::EGoal::Cover);
-	Request.MinDistance = MinDistance;
-	Request.MaxDistance = MaxDistance;
-	Request.Samples = 16;
-	Request.bRequirePeek = false;
-	Request.ExposurePenalty = ExposurePenalty;
 	PDRangedPositionQuery::FResult Result;
-	bool bCover = PDRangedPositionQuery::Find(Request, Result);
-	if (!bCover)
+	bool bCover = false;
+	if (!FindRefuge(*Body, S, Result, bCover))
 	{
-		// 내밀 곳이 붙은 엄폐가 없으면 가려지기만 하는 자리라도 간다.
-		Request.Goal = PDRangedPositionQuery::EGoal::HideFromThreat;
-		if (!PDRangedPositionQuery::Find(Request, Result))
-		{
-			// 가까이 숨을 곳이 없다. 몸을 낮추고 다음 판단에 맡긴다.
-			Body->SetCrouchStance(true);
-			Detail = TEXT("no cover nearby");
-			return;
-		}
+		// 가까이 숨을 곳이 없다. 몸을 낮추고 다음 판단에 맡긴다.
+		Body->SetCrouchStance(true);
+		Detail = TEXT("no cover nearby");
+		return;
 	}
 	bNeedsCrouch = Result.bNeedsCrouch;
 	Body->SetCrouchStance(false);

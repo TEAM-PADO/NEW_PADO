@@ -73,7 +73,7 @@ void UPDGA_TimedAction::ActivateAbility(
 	if (UPDAbilitySystemComponent* AbilitySystem =
 		Cast<UPDAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
 	{
-		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration);
+		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration, Definition->MoveSpeedScale);
 	}
 
 	BeginTargetProgress(*Definition, Duration);
@@ -193,9 +193,9 @@ bool UPDGA_TimedAction::CanContinue(FString& OutReason) const
 		return false;
 	}
 
-	if (IsSourceMoving(*Definition))
+	if (!IsSourceOnGround())
 	{
-		OutReason = TEXT("사용자가 움직였습니다.");
+		OutReason = TEXT("사용자가 땅에서 떨어졌습니다.");
 		return false;
 	}
 
@@ -235,19 +235,13 @@ bool UPDGA_TimedAction::CanContinue(FString& OutReason) const
 		OutReason);
 }
 
-bool UPDGA_TimedAction::IsSourceMoving(const UPDTimedActionDefinition& Definition) const
+bool UPDGA_TimedAction::IsSourceOnGround() const
 {
-	const AActor* Avatar = GetAvatarActorFromActorInfo();
-	const ACharacter* Character = Cast<ACharacter>(Avatar);
+	const ACharacter* Character = Cast<ACharacter>(GetAvatarActorFromActorInfo());
 	const UCharacterMovementComponent* Movement = Character
 		? Character->GetCharacterMovement()
 		: nullptr;
-	if (Movement)
-	{
-		return Movement->IsFalling() ||
-			Movement->Velocity.Size2D() > Definition.InterruptMoveSpeed;
-	}
-	return Avatar && Avatar->GetVelocity().Size2D() > Definition.InterruptMoveSpeed;
+	return !Movement || Movement->IsMovingOnGround();
 }
 
 bool UPDGA_TimedAction::PassesRequiredFragments(

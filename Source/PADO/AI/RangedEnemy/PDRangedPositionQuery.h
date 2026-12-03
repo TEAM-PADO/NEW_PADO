@@ -3,6 +3,8 @@
 // - 자리 바꾸기(위협이 보이는 다른 각도), 사선에서 벗어나기(가려지는 자리), 엄폐(가려지고 곁에서 쏠 수 있는 자리)에 쓴다
 // - 가려짐은 시야(Visibility)와 총알(Weapon 채널)이 둘 다 막혀야 인정한다. 덤불처럼 보이지만 않는 곳은 엄폐가 아니다
 // - 가는 길이 위협 쪽에서 얼마나 드러나는지 재서 덜 드러나는 자리를 고른다. 다른 원거리 적이 있거나 가고 있는 자리는 피한다
+// - 보이지 않는 점을 쏠 수 있는 자리(제압 사격): 총알이 그 점이나 그 앞 엄폐물에 닿고, 사선 가까이 아군이 없는 자리
+// - 사선 위 아군 판정(아군 = 내 기억이 적대로 보지 않는 살아 있는 다른 폰)
 // EQS 없이 한 번에 동기 계산한다. 행동을 시작할 때 한 번 부르고, 쓸 만한 후보를 몇 개 찾으면 더 보지 않는다.
 #pragma once
 
@@ -22,6 +24,8 @@ namespace PDRangedPositionQuery
 		HideFromThreat,
 		/** 위협 쪽에서 가려지고, 일어서거나 옆으로 한 걸음 나가면 쏠 수 있는 자리. */
 		Cover,
+		/** 선 채로 ThreatEye(보이지 않는 점)를 쏘면 총알이 그 점이나 그 앞 PointHitRadius 안 엄폐물에 닿는 자리. */
+		FireAtPoint,
 	};
 
 	/** 엄폐에서 내미는 방법. */
@@ -94,6 +98,18 @@ namespace PDRangedPositionQuery
 		float ThreatSpread = 0.0f;
 		/** 후보를 이 점 둘레에서 뽑는다(Min~MaxDistance). 비우면 Pawn 발밑이다. 경로는 늘 Pawn에서 잰다. */
 		TOptional<FVector> Origin;
+		/** FireAtPoint: 총알이 ThreatEye까지 가지 못해도 맞는 곳이 ThreatEye에서 이 거리 안이면(그 앞 엄폐물) 된다. */
+		float PointHitRadius = 0.0f;
+		/**
+		 * LineClearance가 0보다 크면 선 채 눈에서 ThreatEye로 그은 사선(너머 LineOvershoot까지) 가까이 LinePoints가 있는 자리를 버린다(아군 사선).
+		 * 허용 거리는 LineClearance + 거리(m) × LineClearancePerMeter다.
+		 */
+		TArray<FVector> LinePoints;
+		float LineClearance = 0.0f;
+		float LineClearancePerMeter = 0.0f;
+		float LineOvershoot = 0.0f;
+		/** 선 검사에서 더 무시할 액터(아군 몸: 아군은 LinePoints로 따로 본다). */
+		TArray<const AActor*> IgnoredActors;
 	};
 
 	struct FResult
@@ -131,6 +147,21 @@ namespace PDRangedPositionQuery
 
 	/** 위협(ThreatPoint)에서 From으로 그은 선을 기준으로 Point가 어느 쪽인지: +1, -1, 거의 선 위면 0. FRequest::FlankSide와 같은 부호다. */
 	float GetFlankSide(const FVector& ThreatPoint, const FVector& From, const FVector& Point);
+
+	/**
+	 * 사선에서 비켜야 할 아군의 몸 중심. 아군은 Pawn의 위협 기억이 적대로 보지 않는(기억이 없으면 플레이어가 아닌) 살아 있는 다른 폰이다.
+	 * Threat는 넣지 않는다. OutActors를 주면 그 폰들을 담는다(선 검사에서 무시할 때 쓴다).
+	 */
+	void GatherFriendlyLinePoints(const APawn& Pawn, const AActor* Threat, TArray<FVector>& OutPoints, TArray<const AActor*>* OutActors = nullptr);
+	/**
+	 * Eye에서 Point로 그은 사선(Point 너머 Overshoot까지) 가까이 Points 중 하나가 있는가.
+	 * 수평 거리가 Clearance + 사선을 따라 잰 거리(m) × ClearancePerMeter 안이고 높이 차가 몸 높이 안이면 걸린다. 눈 바로 옆(30cm 안)은 보지 않는다.
+	 */
+	bool IsLineNearPoints(const FVector& Eye, const FVector& Point, TConstArrayView<FVector> Points, float Clearance, float ClearancePerMeter,
+		float Overshoot, FVector* OutPoint = nullptr);
+	/** Eye에서 Point로 쏘면 총알(Weapon 채널)이 Point에 닿거나, 맞는 곳이 Point에서 HitRadius 안인가. Threat와 Ignored는 무시한다. */
+	bool CanShootPoint(const APawn& Pawn, const FVector& Eye, const FVector& Point, float HitRadius, const AActor* Threat,
+		TConstArrayView<const AActor*> Ignored);
 
 	/**
 	 * Center 둘레 Radius 안에서 Searcher 눈에 보이지 않는(사람이 서거나 웅크려 숨을 수 있는) NavMesh 자리를 고른다.

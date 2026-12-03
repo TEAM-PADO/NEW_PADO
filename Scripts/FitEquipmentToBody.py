@@ -85,6 +85,118 @@ def layered_surface(paths):
     return Body(None, combined)
 
 
+LIMB_ROOTS = ('upperarm_l', 'upperarm_r')
+
+
+def limb_weights(dm, roots=LIMB_ROOTS):
+    """Per vertex, the share of skin weight on the bones under the given roots (arms by default)."""
+    bones = G.GeometryScript_BoneWeights.get_all_bones_info(dm)[1]
+    parent = {b.index: b.parent_index for b in bones}
+    root_ids = {b.index for b in bones if str(b.name) in roots}
+    limb = set()
+    for b in bones:
+        k = b.index
+        while k is not None and k >= 0:
+            if k in root_ids:
+                limb.add(b.index)
+                break
+            k = parent.get(k)
+    profile = unreal.GeometryScriptBoneWeightProfile()
+    out = []
+    for v in range(len(positions(dm))):
+        weights = pick(G.GeometryScript_BoneWeights.get_vertex_bone_weights(dm, v, profile), (list, unreal.Array))
+        total = sum(w.weight for w in weights)
+        out.append(sum(w.weight for w in weights if w.bone_index in limb) / total if total > 0.0 else 0.0)
+    return out
+
+
+def local_growth(source, target, sigma, sample_step=16):
+    """Body growth from source to target that is local, not proportion (the bust on a bigger-chested body).
+
+    Growth of body vertex k = its shape change minus the Gaussian (sigma) average of the change around
+    it, along the target normal. Evaluated lazily, only for the vertices asked.
+    """
+    reach = 2.5 * sigma
+    cell = reach
+    samples = [(p.x, p.y, p.z, q.x - p.x, q.y - p.y, q.z - p.z)
+               for p, q in zip(source.p[::sample_step], target.p[::sample_step])]
+    grid = {}
+    for s in samples:
+        grid.setdefault((int(s[0] // cell), int(s[1] // cell), int(s[2] // cell)), []).append(s)
+    inv = 1.0 / (2.0 * sigma * sigma)
+    cache = {}
+
+    def growth(k):
+        if k in cache:
+            return cache[k]
+        x = source.p[k]
+        kx, ky, kz = int(x.x // cell), int(x.y // cell), int(x.z // cell)
+        tx = ty = tz = weight = 0.0
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for sx, sy, sz, ux, uy, uz in grid.get((kx + dx, ky + dy, kz + dz), ()):
+                        d2 = (sx - x.x) ** 2 + (sy - x.y) ** 2 + (sz - x.z) ** 2
+                        if d2 > reach * reach:
+                            continue
+                        w = math.exp(-d2 * inv)
+                        tx += ux * w
+                        ty += uy * w
+                        tz += uz * w
+                        weight += w
+        change = target.p[k] - x
+        if weight > 1e-6:
+            change -= unreal.Vector(tx, ty, tz) * (1.0 / weight)
+        cache[k] = change.dot(target.n[k])
+        return cache[k]
+    return growth
+
+
+def rest_surface(paths, target, source=None, press=0.0, press_gain=1.5, growth_sigma=10.0, near=None, near_margin=10.0):
+    """Surface the gear rests on: worn meshes without sleeves and inner layers, optionally pressed.
+
+    Sleeves (skin on the arm bones of the target body) are left out because arms move freely in play,
+    and so are inner layers (folded hems, the inside of a collar), whose normals face the body and read
+    as deep penetration. With press > 0, points over local body growth (see local_growth) sink by
+    press_gain x growth, capped at press cm: the gear compresses the extra volume instead of riding on it.
+    near: points (the gear) that limit where the press is computed, plus near_margin cm.
+    """
+    body_limb = limb_weights(target.mesh)
+    growth = local_growth(source, target, growth_sigma) if press > 0.0 else None
+    if near:
+        lo = [min(getattr(p, a) for p in near) - near_margin for a in 'xyz']
+        hi = [max(getattr(p, a) for p in near) + near_margin for a in 'xyz']
+    combined = unreal.DynamicMesh()
+    stats = {'removed_triangles': 0, 'pressed_points': 0, 'max_press_cm': 0.0}
+    for path in paths:
+        dm = load_mesh(unreal.load_asset(path))
+        p = positions(dm)
+        n = normals(dm)
+        bad = set()
+        moved = list(p)
+        for j, v in enumerate(p):
+            tri, bary = nearest(target, v)
+            _, nb = surface_point(target, tri, bary)
+            corners = ((tri.x, bary.x), (tri.y, bary.y), (tri.z, bary.z))
+            limb = sum(body_limb[k] * w for k, w in corners)
+            if limb >= 0.5 or n[j].dot(nb) <= 0.0:
+                bad.add(j)
+                continue
+            if growth and (not near or all(lo[a] <= getattr(v, 'xyz'[a]) <= hi[a] for a in range(3))):
+                sink = min(press, max(0.0, press_gain * sum(growth(k) * w for k, w in corners))) * (1.0 - limb)
+                if sink > 0.0:
+                    moved[j] = v - n[j] * sink
+                    stats['pressed_points'] += 1
+                    stats['max_press_cm'] = max(stats['max_press_cm'], round(sink, 2))
+        if growth:
+            set_positions(dm, moved)
+        remove = [t for t, tri in enumerate(triangles(dm)) if tri.x in bad or tri.y in bad or tri.z in bad]
+        G.GeometryScript_MeshEdits.delete_triangles_from_mesh(dm, G.GeometryScript_List.convert_array_to_index_list(remove))
+        stats['removed_triangles'] += len(remove)
+        G.GeometryScript_MeshEdits.append_mesh(combined, dm, unreal.Transform())
+    return Body(None, combined), stats
+
+
 def unit(v):
     length = v.length()
     return v * (1.0 / length) if length > 1e-8 else v
@@ -381,18 +493,25 @@ def rest_rigid(gear, gp, groups, transforms, body, clearance, contact_max):
 
 def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, passes=2,
         flexible_min_diagonal=40.0, blend_radius=4.0, rigid_mode='components', save=False, suffix='_' + CHARACTER_NAME,
-        target_body=TARGET_BODY, output_path=OUTPUT_PATH, rest_on=None, move='body', name=None):
+        target_body=TARGET_BODY, output_path=OUTPUT_PATH, rest_on=None, move='body', name=None,
+        torso_only=False, press=0.0, press_gain=1.5, growth_sigma=10.0, rigid_rotation='fit', update=None, bones_from=None):
     """rest_on: meshes the gear rests on (e.g. body + worn clothing); default is the target body.
 
     move: how the gear reaches the target before resting on it, 'body' by the body shape
     change (transfer) or 'bones' by its own skin weights (bone_move).
     name: result asset name; default is the gear's name + suffix.
+    torso_only: leave sleeves and inner layers of rest_on out of the surface (see rest_surface).
+    press: cm the gear may sink where the target body grew locally past the source body (the bust),
+    press_gain x that growth (growth_sigma: cm scale that counts as proportion, not local). Needs rest_on.
+    rigid_rotation: 'fit' turns rigid units like the tightened gear; 'transfer' keeps their turn from the
+    body shape change only, so a pouch block stands as authored instead of tilting over the bust.
+    update / bones_from: see finish.
     """
     gear_asset = unreal.load_asset(gear_path)
     target = Body(unreal.load_asset(target_body))
-    surface = layered_surface(rest_on) if rest_on else target
     gear = load_mesh(gear_asset)
     original = positions(gear)
+    source = None
     if move == 'bones':
         gp = bone_move(gear, original, target)
     else:
@@ -401,7 +520,15 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
         if not require_same:
             raise RuntimeError('Source and target bodies do not share MetaHuman topology')
         gp = transfer(original, source, target)
+    transferred = list(gp)
     stats = {'gear': gear_path, 'vertices': len(gp), 'rest_on': rest_on or [target_body], 'move': move, 'passes': []}
+    if rest_on and (torso_only or press > 0.0):
+        if press > 0.0 and source is None:
+            source = Body(unreal.load_asset(SOURCE_BODY))
+        surface, stats['rest_surface'] = rest_surface(rest_on, target, source, press, press_gain, growth_sigma, near=gp)
+        stats['press'] = {'max_cm': press, 'gain': press_gain, 'growth_sigma': growth_sigma}
+    else:
+        surface = layered_surface(rest_on) if rest_on else target
     for _ in range(passes):
         gp, pass_stats = tighten(gear, gp, surface, clearance, contact_max, rest_radius, sigma)
         stats['passes'].append(pass_stats)
@@ -413,7 +540,15 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
         groups = behind_rigid_group(original, parts)
     else:
         groups = rigid_groups(original, parts, flexible_min_diagonal)
-    transforms = [best_rigid([original[i] for i in g], [gp[i] for i in g]) for g in groups]
+    transforms = []
+    for g in groups:
+        if rigid_rotation == 'transfer':
+            rot, _ = best_rigid([original[i] for i in g], [transferred[i] for i in g])
+            centre = sum((gp[i] for i in g), unreal.Vector(0, 0, 0)) * (1.0 / len(g))
+            start = sum((original[i] for i in g), unreal.Vector(0, 0, 0)) * (1.0 / len(g))
+            transforms.append((rot, centre - rotate(rot, start)))
+        else:
+            transforms.append(best_rigid([original[i] for i in g], [gp[i] for i in g]))
     for g, (rot, t) in zip(groups, transforms):
         for i in g:
             gp[i] = rotate(rot, original[i]) + t
@@ -441,7 +576,7 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
     set_positions(gear, gp)
     _, final = contact_gaps(gear, gp, surface, contact_max)
     stats['final_gap_cm'] = summary(sorted(final.values()))
-    return finish(gear, gear_asset, target, stats, save, suffix, output_path, name)
+    return finish(gear, gear_asset, target, stats, save, suffix, output_path, name, update, bones_from)
 
 
 VENDOR_BODY = '/Game/MF_Military_MegaBundle/Mesh/Female/Body/SKM_Vivan_Basemesh'
@@ -528,11 +663,35 @@ def fit_helmet(gear_path, strap_below=160.5, clearance=0.2, contact_max=4.0, res
     return finish(gear, gear_asset, body, stats, save, suffix, output_path, name)
 
 
-def finish(gear, gear_asset, body, stats, save, suffix, output_path=OUTPUT_PATH, name=None):
+def finish(gear, gear_asset, body, stats, save, suffix, output_path=OUTPUT_PATH, name=None, update=None, bones_from=None):
+    """Give the result the body's bones, then save it as a new asset (save) and/or into existing meshes (update).
+
+    update: SkeletalMesh paths that take the result in place: geometry, skin weights and reference
+    skeleton change; path, materials (by slot order) and Skeleton asset stay, so references and
+    per-asset material edits survive.
+    bones_from: mesh whose bones (hierarchy and bind pose) the result gets; default the body. A mesh
+    on another Skeleton asset needs a bone source on that skeleton with the body's proportions, e.g.
+    Outfit/Bodies/SKM_Body_<body> for meshes on metahuman_base_skel.
+    """
     copy_options = unreal.GeometryScriptCopyBonesFromMeshOptions()
     copy_options.set_editor_property('reindex_weights', True)
-    G.GeometryScript_BoneWeights.copy_bones_from_mesh(body.mesh, gear, copy_options)
+    bone_source = load_mesh(unreal.load_asset(bones_from)) if bones_from else body.mesh
+    G.GeometryScript_BoneWeights.copy_bones_from_mesh(bone_source, gear, copy_options)
     stats['bones_after'] = len(G.GeometryScript_BoneWeights.get_all_bones_info(gear)[1])
+    if update:
+        write = unreal.GeometryScriptCopyMeshToAssetOptions()
+        write.set_editor_property('enable_recompute_normals', False)
+        write.set_editor_property('enable_recompute_tangents', True)
+        write.set_editor_property('bone_hierarchy_mismatch_handling',
+                                  unreal.GeometryScriptBoneHierarchyMismatchHandling.CREATE_NEW_REFERENCE_SKELETON)
+        for path in update:
+            asset = unreal.load_asset(path)
+            if len(asset.materials) != len(gear_asset.materials):
+                raise RuntimeError(path + ' has a different material slot count than ' + gear_asset.get_path_name())
+            G.GeometryScript_AssetUtils.copy_mesh_to_skeletal_mesh(gear, asset, write, unreal.GeometryScriptMeshWriteLOD())
+            if not unreal.EditorAssetLibrary.save_asset(path, only_if_is_dirty=False):
+                raise RuntimeError('Could not save ' + path)
+        stats['updated'] = list(update)
     if save:
         materials, slot_names = gear_material_slots(gear_asset)
         options = unreal.GeometryScriptCreateNewSkeletalMeshAssetOptions()

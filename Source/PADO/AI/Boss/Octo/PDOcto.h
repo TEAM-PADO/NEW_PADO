@@ -86,6 +86,12 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
 	static float GetLocomotionGroundSpeed(const AActor* MovingActor);
+	/**
+	 * ABP용 상체 비틀기 각도(도, +면 오른쪽): 돌 집기·조준·던진 뒤에 몸 정면에서 조준 방향까지의 Yaw 차이(ThrowAimTwistLimitDegrees로 제한).
+	 * 그 밖에는 0. 모든 기기에서 복제된 공격 상태로 계산한다. 옥토가 아니면 0.
+	 */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
+	static float GetUpperBodyAimYaw(const AActor* OctoActor);
 	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
 	float GetSurfaceDistance2D(const AActor& Other) const;
 	/** 이동이 막힘을 공격 컴포넌트에 알린다(돌진 중 벽 충돌 신호). */

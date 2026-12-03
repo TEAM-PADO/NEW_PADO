@@ -197,13 +197,23 @@ void UPDFirstPersonAimComponent::UpdateSway(ATPSCharacterBase& Character, float 
 	FRotator NewSway = FRotator::ZeroRotator;
 	if (Controller && Angle > 0.0f)
 	{
-		SwayTime += DeltaSeconds * ActiveTrait->ScopeSwaySpeed;
+		SwayAngle = Angle;
+		SwaySpeed = ActiveTrait->ScopeSwaySpeed;
+		SwayTime += DeltaSeconds * SwaySpeed;
 		const float Moving = Character.GetVelocity().Size2D() > 50.0f ? ActiveTrait->MovingSwayMultiplier : 1.0f;
 		const float Breath = bHoldingBreath ? 0.0f : (bExhausted ? ActiveTrait->ExhaustedSwayMultiplier : 1.0f);
 		// 들어 올리는 동안 0에서 커지고, 걷기 시작·멈춤·숨 참기도 부드럽게 바뀐다(숨을 참으면 빨리 멈춘다).
 		SwayScale = FMath::FInterpTo(SwayScale, Moving * Breath * RaiseAlpha, DeltaSeconds, bHoldingBreath ? 8.0f : 4.0f);
-		NewSway.Yaw = Angle * SwayScale * FMath::Sin(SwayTime);
-		NewSway.Pitch = Angle * SwayScale * 0.5f * FMath::Sin(2.0f * SwayTime);
+		NewSway.Yaw = SwayAngle * SwayScale * FMath::Sin(SwayTime);
+		NewSway.Pitch = SwayAngle * SwayScale * 0.5f * FMath::Sin(2.0f * SwayTime);
+	}
+	else if (Controller && SwayScale > 0.01f && SwayExitInterpSpeed > 0.0f)
+	{
+		// 정조준 §25: 조준경을 풀면 흔들림을 한 번에 빼지 않고 빠르게 줄여 화면이 튀지 않게 한다.
+		SwayTime += DeltaSeconds * SwaySpeed;
+		SwayScale = FMath::FInterpTo(SwayScale, 0.0f, DeltaSeconds, SwayExitInterpSpeed);
+		NewSway.Yaw = SwayAngle * SwayScale * FMath::Sin(SwayTime);
+		NewSway.Pitch = SwayAngle * SwayScale * 0.5f * FMath::Sin(2.0f * SwayTime);
 	}
 	else
 	{
@@ -305,6 +315,23 @@ void UPDFirstPersonAimComponent::BuildPresentation()
 		RigAnimation->SetAnimations(Idle, Trait->MoveAnimation.Get(), Trait->FireAnimation.Get());
 	}
 
+	// 정조준 §23: 리그는 숨긴 채, 리그 뼈를 그대로 따라가는 팔 메시(장갑·소매)만 보인다.
+	for (const TSoftObjectPtr<USkeletalMesh>& VisualMesh : Trait->RigVisualMeshes)
+	{
+		USkeletalMesh* Mesh = VisualMesh.Get();
+		if (!Mesh)
+		{
+			continue;
+		}
+		USkeletalMeshComponent* Arm = NewObject<USkeletalMeshComponent>(Owner, NAME_None, RF_Transient);
+		Arm->SetSkeletalMeshAsset(Mesh);
+		PDFirstPersonAim::PrepareFirstPerson(*Arm);
+		Arm->RegisterComponent();
+		Arm->AttachToComponent(RigComponent, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		Arm->SetLeaderPoseComponent(RigComponent);
+		ArmComponents.Add(Arm);
+	}
+
 	GunComponent = NewObject<USkeletalMeshComponent>(Owner, NAME_None, RF_Transient);
 	GunComponent->SetSkeletalMeshAsset(Definition->Presentation.SkeletalMesh);
 	GunComponent->SetAnimationMode(EAnimationMode::AnimationSingleNode);
@@ -371,6 +398,14 @@ void UPDFirstPersonAimComponent::ClearPresentation()
 		}
 	}
 	PartComponents.Reset();
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		if (Arm)
+		{
+			Arm->DestroyComponent();
+		}
+	}
+	ArmComponents.Reset();
 	if (ScopeCapture)
 	{
 		ScopeCapture->DestroyComponent();
@@ -474,6 +509,13 @@ void UPDFirstPersonAimComponent::SetGunShown(bool bShown)
 			Part->SetVisibility(bShown);
 		}
 	}
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		if (Arm)
+		{
+			Arm->SetVisibility(bShown);
+		}
+	}
 	// 총이 나타나는 순간 조준기를 바로 화면 중앙에 둔다(들어 올리기 오프셋은 그 위에 따로 줄어든다).
 	bSightAligned = false;
 	RaiseElapsed = 0.0f;
@@ -529,6 +571,10 @@ void UPDFirstPersonAimComponent::BuildScope()
 	for (UStaticMeshComponent* Part : PartComponents)
 	{
 		ScopeCapture->HideComponent(Part);
+	}
+	for (USkeletalMeshComponent* Arm : ArmComponents)
+	{
+		ScopeCapture->HideComponent(Arm);
 	}
 	ScopeCapture->RegisterComponent();
 }
@@ -618,7 +664,7 @@ void UPDFirstPersonAimComponent::SetBodyHidden(bool bHidden)
 		for (UPrimitiveComponent* Primitive : Primitives)
 		{
 			if (!Primitive || Primitive == RigComponent || Primitive == GunComponent ||
-				PartComponents.Contains(Primitive) ||
+				PartComponents.Contains(Primitive) || ArmComponents.Contains(Primitive) ||
 				Primitive->FirstPersonPrimitiveType == EFirstPersonPrimitiveType::FirstPerson)
 			{
 				continue;

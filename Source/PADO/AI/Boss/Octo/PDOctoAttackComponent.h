@@ -22,7 +22,6 @@ class APDCharacterBase;
 class APDOcto;
 class UAnimInstance;
 class UAnimMontage;
-class UAnimSequenceBase;
 class UFXSystemAsset;
 class UFXSystemComponent;
 class APDOctoRock;
@@ -82,6 +81,8 @@ public:
 	bool StartLeap(AActor* Target);
 	/** 마지막 도약이 끝난 방식. */
 	EPDOctoLeapEnd GetLastLeapEnd() const { return LastLeapEnd; }
+	/** 돌 집기(돌 쪽)·조준·던진 뒤: 몸 정면에서 그 방향까지의 Yaw 차이(도, 비틀기 한계로 제한). 그 밖에는 0. 모든 기기에서 쓴다(ABP 상체 비틀기). */
+	float GetThrowAimYaw() const;
 
 	/**
 	 * 돌 투척 시작 조건(서버): 공격 중이 아니고 투척 재사용 대기가 끝났고 지상이며, 표적이 투척 거리 구간 안이고
@@ -200,7 +201,16 @@ private:
 	void ApplyChargeDamage(const FVector& From, const FVector& To);
 	/** 굴러가기를 끝내고 끝난 방식별 회복으로 넘어간다. 겹친 플레이어가 빠질 때까지 차단 해제를 유지한다. */
 	void EndCharge(EPDOctoChargeEnd End);
-	void RestoreChargeMovement();
+	/**
+	 * 정상 종료 직전 감속: 회복(정지 동작)으로 넘어가며 남은 거리를 일정하게 감속해 미끄러져 종료점에 멈춘다.
+	 * 멈출 때까지 돌진 이동 설정·피해 판정을 유지한다(bCharging 유지).
+	 */
+	void BeginChargeBrake(float RemainingDistance);
+	void UpdateChargeBrake(float DeltaSeconds, float RemainingDistance, float Lateral);
+	/** 굴러가기·감속 이동을 멈추고 이동 설정을 되돌린다. */
+	void StopChargeMovement();
+	/** 돌진·도움닫기가 바꾼 걷기 속도·가속도를 되돌린다. */
+	void RestoreMoveSettings();
 	/** 돌진 직선 경로 검사 결과(표적별, ChargePathCheckIntervalSeconds마다만 다시 검사). 돌진·도약 시작 조건이 같이 쓴다. */
 	bool IsChargePathClearCached(const AActor& Target) const;
 	float GetTurnRateDegrees() const;
@@ -221,7 +231,11 @@ private:
 	float GetLeapFlightProgress(float TimeRatio, float* OutRate = nullptr) const;
 	/** 고정 전 착지점 추적: 검사 간격마다 표적 발밑을 검사해 유효하면 착지점을 바꾼다. bForce면 간격과 관계없이 검사한다. */
 	void UpdateLeapGoal(bool bForce);
-	/** 전조가 끝났다: 중력 없이 서버가 정한 포물선으로 날아가기 시작한다(플레이어 차단 해제). */
+	/** 전조가 끝났다: 고정한 착지점 쪽으로 도움닫기를 시작한다(플레이어 차단 해제). 거리가 없으면 바로 뛰어오른다. */
+	void BeginLeapRunUp();
+	/** 도움닫기 이동. 정한 거리를 달렸거나 벽·경계 앞이면 그 자리에서 뛰어오른다. */
+	void UpdateLeapRunUp(float DeltaSeconds);
+	/** 중력 없이 서버가 정한 포물선으로 날아가기 시작한다(플레이어 차단 해제). */
 	void BeginLeapFlight();
 	void UpdateLeapFlight(float DeltaSeconds);
 	/** 비행 끝: 착지점 근처 걸을 수 있는 바닥이면 착지 피해 후 회복, 아니면 실패 낙하. */
@@ -239,9 +253,9 @@ private:
 	int32 ApplyAreaStrike(const FVector& Center, const FPDOctoLeapStrike& Strike, TSet<TObjectKey<AActor>>& Hits, const AActor* LineIgnore);
 
 	// ---- 돌 투척 (PDOctoAttackComponent_Throw.cpp) ----
-	/** 투척 진행 구간(돌마다 집기 → 조준 → 던진 뒤). */
-	enum class EThrowStage : uint8 { Grab, Aim, Follow };
-	static constexpr int32 ThrowStagesPerRock = 3;
+	/** 투척 진행 구간(돌마다 집기 → 조준 → 던진 뒤 → (다음 돌이 있으면) 도발). */
+	enum class EThrowStage : uint8 { Grab, Aim, Follow, Taunt };
+	static constexpr int32 ThrowStagesPerRock = 4;
 	static uint8 MakeThrowStep(int32 RockIndex, EThrowStage Stage) { return static_cast<uint8>(1 + RockIndex * ThrowStagesPerRock + static_cast<int32>(Stage)); }
 	static int32 GetThrowRockIndex(uint8 Step) { return Step > 0 ? (Step - 1) / ThrowStagesPerRock : INDEX_NONE; }
 	static EThrowStage GetThrowStage(uint8 Step) { return static_cast<EThrowStage>(Step > 0 ? (Step - 1) % ThrowStagesPerRock : 0); }
@@ -257,6 +271,8 @@ private:
 	bool FindRockSpot(float Yaw, FVector& OutGround) const;
 	void AdvanceThrow();
 	void BeginRockStage(int32 RockIndex, EThrowStage Stage);
+	/** From번째부터 아직 바닥에 있는(집을 수 있는) 첫 돌 순번. 없으면 ThrowRocks.Num(). */
+	int32 FindNextThrowRock(int32 From) const;
 	void BeginThrowRecovery();
 	/** 던질 돌의 표적. 첫 돌은 현재 표적, 이후는 보이는 유효 플레이어를 돌아가며 고른다. 없으면 현재 표적(유효할 때). */
 	AActor* ChooseThrowTarget(int32 RockIndex);
@@ -264,9 +280,11 @@ private:
 	void LockThrowTarget();
 	void ReleaseRock(int32 RockIndex);
 	void TickThrow(float DeltaTime);
+	/** 비틀기 한계(ThrowAimTwistLimitDegrees) 안으로 들어올 만큼만 몸을 Direction 쪽으로 돌린다(나머지는 ABP가 상체를 비튼다). */
+	void TurnWithinTwistLimit(const FVector& Direction, float DeltaTime);
 	APDOctoRock* GetThrowRock(int32 RockIndex) const;
 	void PresentThrow(float ElapsedSeconds);
-	/** 도약 이동 상태를 끝낸다(정리 경로). 살아 있으면 중력을 되돌린다. */
+	/** 도약 이동 상태를 끝낸다(정리 경로). 도움닫기 중이면 이동 설정을, 날던 중이면 중력을 되돌린다. */
 	void StopLeapMovement();
 
 	// ---- 돌진 중·후 플레이어 캡슐 차단 해제(BigOne 겹침 완화를 옮겨 고침) ----
@@ -310,13 +328,13 @@ private:
 	enum class EClipSet : uint8
 	{
 		ChargeWindup, ChargeRoll, ChargeStop, ChargeWall,
-		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail,
-		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery,
+		LeapWindup, LeapRunUp, LeapFlight, LeapLand, LeapFall, LeapFail,
+		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowTaunt, ThrowRecovery,
 		Transform
 	};
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
-	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
+	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 도움닫기 → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
 	void PresentLeap(float ElapsedSeconds);
 	/** 돌진하는 동안 발자국 FX를 하나 띄운다(반복 타이머). 돌진 단계가 아니면 타이머를 멈춘다. */
 	void SpawnChargeFootstep();
@@ -337,10 +355,13 @@ private:
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
-	/** 구간 목록 전체 길이(원본 속도 기준). */
+	/** 구간 목록 전체 길이(원래 속도 기준). */
 	float GetClipsLength(EClipSet ClipSet) const;
-	/** 비행 동작 목록을 비행 시간에 맞추는 재생 배율(목록 길이 ÷ 비행 시간). 2페이즈처럼 비행이 짧아져도 구르기·자세 풀기가 꼭대기에 맞는다. */
-	float GetLeapFlightClipScale() const;
+	/**
+	 * 비행 시간 비율(0~1)에서 비행 동작 목록의 재생 위치와 재생 배율. 구르기는 자세 풀기 시점(LeapUnfurlProgress)까지,
+	 * 자세 풀기는 거기서 착지까지에 맞춘다. 자세 풀기 구간을 정하지 않으면 목록 전체를 비행 시간에 맞춘다(2페이즈처럼 비행이 짧아져도 맞는다).
+	 */
+	void GetLeapFlightClipPlayback(float TimeRatio, float& OutSequenceSeconds, float& OutRate) const;
 	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. 목록이 비면 동작을 끊는다. */
 	void PlayClips(EClipSet ClipSet, float SequenceSeconds, float PlayRate);
 	/**
@@ -348,7 +369,7 @@ private:
 	 * 예약에서 부를 때는 같은 공격·단계·순번일 때만 재생한다.
 	 */
 	void PlayClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step, EClipSet ClipSet, int32 Index, float OffsetSeconds, float PlayRate);
-	/** 끝 지점이 원본 끝보다 앞인 마지막 구간을 그 지점에서 멈춘다. */
+	/** 마지막 구간(섹션)이 끝나면 기본 자세로 되돌린다. */
 	void StopClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step);
 	/** 늦은 동작 시작·타격 FX 예약을 지운다(공격 종료·정리·EndPlay). */
 	void ClearPresentationTimers();
@@ -356,6 +377,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing=OnRep_State)
 	FPDOctoAttackState State;
+	/** 돌 조준 표적(고정 전 상체 비틀기 방향을 모든 기기가 계산한다). 조준마다 서버가 정한다. */
+	UPROPERTY(Replicated)
+	TObjectPtr<AActor> ThrowAimTarget;
 
 	TWeakObjectPtr<AActor> AttackTarget;
 	EPDOctoAttackResult LastResult = EPDOctoAttackResult::None;
@@ -393,6 +417,9 @@ private:
 	int32 ChargeFootstepIndex = 0;
 	/** 지금 재생 중인 구간 목록 순번(재생 속도가 바뀔 때 다음 구간 예약을 다시 맞춘다). */
 	int32 ActiveClipIndex = INDEX_NONE;
+	EClipSet ActiveClipSet = EClipSet::ChargeWindup;
+	/** 지금 재생 중인 구간이 다음 동작으로 섞여 나가는 시간(구간 설정, 음수면 기본값). */
+	float ActiveClipBlendOutSeconds = -1.0f;
 	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */
 	FTimerHandle StrikeFXTimers[MeleeStrikeCount];
 
@@ -410,6 +437,11 @@ private:
 	float ChargeTimeoutSeconds = 0.0f;
 	bool bChargeWallBlocked = false;
 	FVector ChargeWallHitCenter = FVector::ZeroVector;
+	/** 정상 종료 직전 감속 중(회복 단계에서 미끄러지는 중). bCharging과 함께 켜진다. */
+	bool bChargeBraking = false;
+	float ChargeBrakeStartSpeed = 0.0f;
+	float ChargeBrakeDuration = 0.0f;
+	float ChargeBrakeElapsed = 0.0f;
 	float SavedMaxWalkSpeed = 0.0f;
 	float SavedMaxAcceleration = 0.0f;
 	/** 돌진 시작 조건의 경로 검사 결과(표적별, 일정 간격으로만 다시 검사). */
@@ -423,6 +455,15 @@ private:
 	/** 현재 착지점(바닥 높이). 고정 전에는 유효한 지점일 때만 바뀌고, 고정 뒤에는 바뀌지 않는다. */
 	FVector LeapGoal = FVector::ZeroVector;
 	float NextLeapGoalCheckTime = 0.0f;
+	/** 도약 실행 단계 순번: 도움닫기 → 비행 → (실패 시) 낙하. */
+	static constexpr uint8 LeapRunUpStep = 0;
+	static constexpr uint8 LeapFlightStep = 1;
+	static constexpr uint8 LeapFallStep = 2;
+	bool bLeapRunningUp = false;
+	FVector LeapRunUpStart = FVector::ZeroVector;
+	/** 이번 도움닫기 거리(착지점까지 거리의 절반 이하). */
+	float LeapRunUpTargetDistance = 0.0f;
+	float LeapRunUpElapsed = 0.0f;
 	bool bLeapFlying = false;
 	bool bLeapFalling = false;
 	FVector LeapStartCenter = FVector::ZeroVector;

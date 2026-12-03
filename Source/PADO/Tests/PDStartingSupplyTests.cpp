@@ -70,8 +70,8 @@ bool FPDStartingSupplyAtomicTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Existing item identity and state survive failed supply"),
 		PartiallyFull.GetEntries()[0].Item == ExistingAmmo);
 	FPDItemContainer WeightLimited(12, 1.5f);
-	TestFalse(TEXT("Partial addition due to weight rejects whole supply"), Supply->TryPopulate(1, *Catalog, WeightLimited, Error));
-	TestTrue(TEXT("No partial supply on weight failure"), WeightLimited.IsEmpty());
+	TestTrue(TEXT("Weight never rejects a supply"), Supply->TryPopulate(1, *Catalog, WeightLimited, Error));
+	TestTrue(TEXT("Supply over the weight limit is overweight"), WeightLimited.IsOverweight(*Catalog));
 	TestFalse(TEXT("Zero participants rejected"), Supply->TryPopulate(0, *Catalog, Small, Error));
 	TestFalse(TEXT("Five participants rejected"), Supply->TryPopulate(5, *Catalog, Small, Error));
 	FPDItemContainer Empty(12, 0);

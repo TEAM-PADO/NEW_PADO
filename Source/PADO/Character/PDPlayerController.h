@@ -15,6 +15,7 @@
 class ATPSCharacterBase;
 class ALevelSequenceActor;
 class UCommonActivatableWidget;
+class UEnhancedInputComponent;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
@@ -361,6 +362,9 @@ private:
 	void HandleAttackCompleted();
 	void HandleReload();
 	void HandleFlashlight();
+	void HandleToggleIndoorCamera();
+	/** 실내 고정 뷰 체험용 키를 애셋 없이 등록한다. Shipping 빌드에서는 등록하지 않는다. */
+	void SetupIndoorCameraToggle(UEnhancedInputComponent& EnhancedInputComponent);
 	void HandleDrop();
 	void HandleAimHoldTriggered();
 	void HandleAimHoldCompleted();
@@ -418,6 +422,12 @@ private:
 	/** One toggle per press. Uses the player mapping context, including user key remapping. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> FlashlightAction;
+
+	/** 체험용으로 실행 중에 만드는 입력이다. 채택하면 입력 애셋과 IMC_PADOPlayer로 옮긴다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> IndoorCameraAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> IndoorCameraMappingContext;
 
 	/** 선택 입력이다. 비워 두면 드롭 조작을 바인딩하지 않고 나머지 입력은 정상 동작한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
