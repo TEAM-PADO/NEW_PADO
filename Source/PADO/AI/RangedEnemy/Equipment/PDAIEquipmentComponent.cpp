@@ -135,7 +135,7 @@ EPDAIEquipmentApplyResult UPDAIEquipmentComponent::ApplyEquipment()
 				if (const UPDItemMagazineTrait* Magazine = Definition->FindTrait<UPDItemMagazineTrait>())
 				{
 					Item.LoadedAmmo = Magazine->Capacity;
-					Item.LoadedAmmoItemId = Magazine->StartingAmmoItemId;
+					Item.LoadedAmmoItemId = EquipmentPreset->ResolveStartingLoadedAmmo(*Magazine, *Catalog);
 				}
 			}
 			FPDItemContainerEntry& Entry = Plan.Equipment.AddDefaulted_GetRef();
