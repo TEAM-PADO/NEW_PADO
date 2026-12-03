@@ -39,6 +39,17 @@ bool UPDRaidLootDefinition::ValidateBudget(const UPDItemCatalog* Catalog, FStrin
 			return false;
 		}
 		SeenZones.Add(Zone.ZoneId);
+		if (!Zone.BoxCountByPlayers.IsEmpty())
+		{
+			bool bValid = Zone.BoxCountByPlayers.Num() == 4;
+			for (int32 I = 0; bValid && I < 4; ++I)
+				bValid = Zone.BoxCountByPlayers[I] >= 1 && (I == 0 || Zone.BoxCountByPlayers[I] >= Zone.BoxCountByPlayers[I - 1]);
+			if (!bValid)
+			{
+				OutError = FString::Printf(TEXT("Zone %s box counts need four non-decreasing positive entries"), *Zone.ZoneId.ToString());
+				return false;
+			}
+		}
 		TSet<FGameplayTag> SeenItems;
 		for (const FPDRaidLootGoal& Goal : Zone.Items)
 		{
@@ -56,7 +67,8 @@ bool UPDRaidLootDefinition::ValidateBudget(const UPDItemCatalog* Catalog, FStrin
 }
 
 bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, const UPDItemCatalog& Catalog,
-	FRandomStream& Random, TArray<FPDItemContainer>& Containers, FString& OutError) const
+	FRandomStream& Random, TArray<FPDItemContainer>& Containers, FString& OutError,
+	TConstArrayView<FName> ContainerKinds) const
 {
 	if (!ValidateBudget(&Catalog, OutError)) return false;
 	const FPDRaidLootZone* Zone = Zones.FindByPredicate([ZoneId](const FPDRaidLootZone& Z) { return Z.ZoneId == ZoneId; });
@@ -94,10 +106,23 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 			if (!GetQuantity(Goal, StartingPlayers, Remaining, &Catalog)) return false;
 			const int32 Bundle = Catalog.FindBundleSize(Goal.ItemId);
 			const int32 Stack = FMath::Max(1, Catalog.FindDefinition(Goal.ItemId)->MaxStackSize);
+			const bool bHasPreference = !Goal.PreferredKinds.IsEmpty() && ContainerKinds.Num() == Containers.Num();
+			TArray<int32> Sequence;
+			Sequence.Reserve(Order.Num());
 			while (Remaining > 0)
 			{
 				if (bRandomBundles)
 					for (int32 I = Order.Num() - 1; I > 0; --I) Order.Swap(I, Random.RandRange(0, I));
+				// Matching boxes are tried first; the rest keep their order so overflow still lands somewhere.
+				Sequence.Reset();
+				for (int32 I = 0; I < Order.Num(); ++I) Sequence.Add(Order[(I + Offset) % Order.Num()]);
+				if (bHasPreference && Random.FRand() < PreferredKindChance)
+				{
+					Sequence.StableSort([&](const int32 A, const int32 B)
+					{
+						return Goal.PreferredKinds.Contains(ContainerKinds[A]) && !Goal.PreferredKinds.Contains(ContainerKinds[B]);
+					});
+				}
 				const int32 MaxUnits = FMath::Min(Remaining / Bundle, FMath::Max(1, Stack / Bundle));
 				int32 Units = bRandomBundles ? Random.RandRange(1, FMath::Min(Bundle > 1 ? 1 : 4, MaxUnits)) : MaxUnits;
 				bool bAdded = false;
@@ -105,7 +130,7 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 				{
 					for (int32 I = 0; I < Order.Num(); ++I)
 					{
-						if (TryAddBundle(Plan[Order[(I + Offset) % Order.Num()]], Goal.ItemId, Units * Bundle, Bundle))
+						if (TryAddBundle(Plan[Sequence[I]], Goal.ItemId, Units * Bundle, Bundle))
 						{
 							Remaining -= Units * Bundle;
 							bAdded = true;
@@ -156,6 +181,36 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 	OutError.Reset();
 	Containers = MoveTemp(Plan);
 	return true;
+}
+
+void UPDRaidLootDefinition::SelectBoxPoints(TConstArrayView<FVector> Locations, TConstArrayView<bool> Guaranteed, const int32 Count,
+	const double MinSpacingCm, FRandomStream& Random, TArray<int32>& OutIndices)
+{
+	OutIndices.Reset();
+	if (Count <= 0) return;
+	TArray<int32> Rest;
+	for (int32 I = 0; I < Locations.Num(); ++I)
+	{
+		if (Guaranteed.IsValidIndex(I) && Guaranteed[I]) { if (OutIndices.Num() < Count) OutIndices.Add(I); }
+		else Rest.Add(I);
+	}
+	for (int32 I = Rest.Num() - 1; I > 0; --I) Rest.Swap(I, Random.RandRange(0, I));
+	const double MinSq = FMath::Square(FMath::Max(0.0, MinSpacingCm));
+	TArray<int32> Skipped;
+	for (const int32 Index : Rest)
+	{
+		if (OutIndices.Num() >= Count) break;
+		const bool bCrowded = MinSq > 0.0 && OutIndices.ContainsByPredicate([&](const int32 Taken)
+		{
+			return FVector::DistSquared(Locations[Taken], Locations[Index]) < MinSq;
+		});
+		if (bCrowded) Skipped.Add(Index); else OutIndices.Add(Index);
+	}
+	for (const int32 Index : Skipped)
+	{
+		if (OutIndices.Num() >= Count) break;
+		OutIndices.Add(Index);
+	}
 }
 
 #if WITH_EDITOR

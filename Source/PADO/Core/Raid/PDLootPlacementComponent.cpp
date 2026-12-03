@@ -62,7 +62,8 @@ namespace PDLootPlacement
 		const UStaticMeshComponent* Mesh = DefaultBox ? Cast<UStaticMeshComponent>(DefaultBox->GetRootComponent()) : nullptr;
 		if (!Mesh || !Mesh->GetStaticMesh()) { return Location; }
 		const FQuat Rotation = Candidate.GetComponentQuat();
-		const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox();
+		// 스폰은 루트의 CDO 상대 변환(스케일 2 금고·케이스 등)을 곱하므로 바닥 계산도 같은 크기로 합니다.
+		const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox().TransformBy(Mesh->GetRelativeTransform());
 		const FBox RotatedBounds = LocalBounds.TransformBy(FTransform(Rotation, FVector::ZeroVector, FVector::OneVector));
 		Location.Z -= RotatedBounds.Min.Z;
 		if (!World || !LocalBounds.IsValid) { return Location; }
@@ -70,15 +71,47 @@ namespace PDLootPlacement
 		const FVector Center = Location + Rotation.RotateVector(LocalBounds.GetCenter());
 		FCollisionQueryParams Query(SCENE_QUERY_STAT(PDLootFloorSnap), false);
 		FHitResult Hit;
+		// 벽에 붙인 상자가 시작부터 벽에 걸려 바닥 찾기를 건너뛰지 않도록 수평으로 1cm 줄여 훑습니다.
+		const FVector Extent = LocalBounds.GetExtent();
+		const FVector SweepExtent(FMath::Max(1.0, Extent.X - 1.0), FMath::Max(1.0, Extent.Y - 1.0), Extent.Z);
 		const bool bHit = World->SweepSingleByChannel(Hit, Center + FVector(0.0, 0.0, FloorSearchUp),
 			Center - FVector(0.0, 0.0, FloorSearchDown), Rotation, Mesh->GetCollisionObjectType(),
-			FCollisionShape::MakeBox(LocalBounds.GetExtent()), Query,
+			FCollisionShape::MakeBox(SweepExtent), Query,
 			FCollisionResponseParams(Mesh->GetCollisionResponseToChannels()));
 		if (bHit && !Hit.bStartPenetrating)
 		{
 			Location.Z += Hit.Location.Z - Center.Z + FloorClearance;
 		}
 		return Location;
+	}
+
+	/**
+	 * @brief 생성된 상자(BP 컴포넌트까지 등록된 실제 액터)가 벽·잔해에 걸렸는지 보고, 걸렸으면 수평으로 조금씩 비켜 빈자리로 옮깁니다.
+	 * CDO로 미리 검사하면 컴포넌트가 등록되지 않아 통과해 버리므로 생성 후의 실제 액터로 검사합니다. 끝까지 막히면 false입니다.
+	 */
+	bool MoveToFreeSpot(UWorld* World, AActor& Box, double& OutNudgeCm)
+	{
+		OutNudgeCm = 0.0;
+		if (!World) { return true; }
+		const FVector Base = Box.GetActorLocation();
+		const FRotator Rotation = Box.GetActorRotation();
+		if (!World->EncroachingBlockingGeometry(&Box, Base, Rotation)) { return true; }
+		static constexpr double Distances[] = {3.0, 6.0, 10.0, 15.0, 22.0};
+		for (const double Distance : Distances)
+		{
+			for (int32 Step = 0; Step < 8; ++Step)
+			{
+				const double Angle = Step * UE_DOUBLE_PI / 4.0;
+				const FVector Candidate = Base + FVector(FMath::Cos(Angle) * Distance, FMath::Sin(Angle) * Distance, 1.0);
+				if (!World->EncroachingBlockingGeometry(&Box, Candidate, Rotation))
+				{
+					Box.SetActorLocation(Candidate);
+					OutNudgeCm = Distance;
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 }
 
@@ -282,6 +315,11 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 	/** Level-placed crate points: base, party-size and luck points share the zone budget with building crates. */
 	int32 PointCount = 0;
 	int32 PointSpawned = 0;
+	int32 PointNudged = 0;
+	int32 PointBlocked = 0;
+	struct FEligiblePoint { APDLootCratePoint* Point; UClass* BoxClass; FName Zone; };
+	TArray<FEligiblePoint> Eligible;
+	TMap<FName, TArray<FEligiblePoint>> Backups;
 	for (TActorIterator<APDLootCratePoint> It(World); It; ++It)
 	{
 		APDLootCratePoint* Point = *It;
@@ -289,17 +327,65 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 		++PointCount;
 		if (!Point->ShouldSpawn(RaidId, StartingPlayerCount)) continue;
 		UClass* BoxClass = Point->BoxClass.LoadSynchronous();
-		USceneComponent* Placement = Point->GetPlacementComponent();
-		if (!BoxClass || !Placement)
+		if (!BoxClass || !Point->GetPlacementComponent())
 		{
 			UE_LOG(LogPDSession, Warning, TEXT("상자 지점: 상자 클래스 미설정: %s"), *Point->GetPathName());
 			continue;
 		}
 		const FName LootZone = !Point->ZoneOverride.IsNone() ? Point->ZoneOverride
 			: ZoneLayout ? ZoneLayout->ResolveZone(Point->GetActorLocation(), ZoneLayout->GetActorLocation()) : NAME_None;
+		Eligible.Add({Point, BoxClass, LootZone});
+	}
+	/** 구역에 상자 수 상한이 있으면 후보 중에서 그 수만큼만 판마다 다시 뽑습니다. 순서는 경로 이름으로 고정해 같은 판이면 같은 결과가 나옵니다. */
+	if (Budget)
+	{
+		Eligible.Sort([](const FEligiblePoint& A, const FEligiblePoint& B) { return A.Point->GetPathName() < B.Point->GetPathName(); });
+		TSet<const APDLootCratePoint*> Dropped;
+		for (const FPDRaidLootZone& Zone : Budget->Zones)
+		{
+			const int32 Cap = Zone.GetBoxCount(StartingPlayerCount);
+			if (Cap <= 0) continue;
+			TArray<FVector> Locations;
+			TArray<bool> Guaranteed;
+			TArray<const APDLootCratePoint*> ZonePoints;
+			TArray<FEligiblePoint> ZoneEntries;
+			for (const FEligiblePoint& Entry : Eligible)
+			{
+				if (Entry.Zone != Zone.ZoneId) continue;
+				ZonePoints.Add(Entry.Point);
+				ZoneEntries.Add(Entry);
+				Locations.Add(Entry.Point->GetActorLocation());
+				Guaranteed.Add(Entry.Point->bGuaranteed);
+			}
+			if (ZonePoints.Num() <= Cap) continue;
+			FRandomStream Random(HashCombine(GetTypeHash(RaidId), GetTypeHash(FName(*(Zone.ZoneId.ToString() + TEXT(".Points"))))));
+			TArray<int32> Picked;
+			UPDRaidLootDefinition::SelectBoxPoints(Locations, Guaranteed, Cap, Budget->PointMinSpacingMeters * 100.0, Random, Picked);
+			TSet<int32> Keep(Picked);
+			TArray<FEligiblePoint>& ZoneBackups = Backups.FindOrAdd(Zone.ZoneId);
+			for (int32 I = 0; I < ZonePoints.Num(); ++I)
+			{
+				if (Keep.Contains(I)) continue;
+				Dropped.Add(ZonePoints[I]);
+				ZoneBackups.Add(ZoneEntries[I]);
+			}
+			// 뽑힌 자리가 막히면 이 순서대로 대신 씁니다.
+			PDLootPlacement::Shuffle(ZoneBackups, Random);
+			UE_LOG(LogPDSession, Display, TEXT("상자 지점 추첨: Zone=%s 후보=%d 상한=%d"), *Zone.ZoneId.ToString(), ZonePoints.Num(), Cap);
+		}
+		Eligible.RemoveAll([&Dropped](const FEligiblePoint& Entry) { return Dropped.Contains(Entry.Point); });
+	}
+	for (int32 EntryIndex = 0; EntryIndex < Eligible.Num(); ++EntryIndex)
+	{
+		const FEligiblePoint Entry = Eligible[EntryIndex];
+		APDLootCratePoint* Point = Entry.Point;
+		UClass* BoxClass = Entry.BoxClass;
+		USceneComponent* Placement = Point->GetPlacementComponent();
+		const FName LootZone = Entry.Zone;
 		const FTransform Transform(Placement->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(World, *Placement, *BoxClass), FVector::OneVector);
+		// 겹침 판정은 생성 뒤 실제 액터로 하므로 여기서는 항상 생성합니다(MoveToFreeSpot).
 		APDLootBoxActor* Box = World->SpawnActorDeferred<APDLootBoxActor>(BoxClass, Transform, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding);
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (!Box) continue;
 		UPDLootContainerComponent* Container = Box->GetLootContainer();
 		if (!Container) { Box->Destroy(); continue; }
@@ -310,6 +396,25 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 		}
 		UGameplayStatics::FinishSpawningActor(Box, Transform);
 		if (!IsValid(Box)) continue;
+		double NudgeCm = 0.0;
+		if (!PDLootPlacement::MoveToFreeSpot(World, *Box, NudgeCm))
+		{
+			// 벽·잔해에 걸려 비켜도 빈자리가 없으면 빼고, 같은 구역의 남은 후보로 대신 채웁니다.
+			UE_LOG(LogPDSession, Warning, TEXT("상자 지점 생성 실패(겹침): %s / %s / Zone=%s"),
+				*Point->GetActorNameOrLabel(), *BoxClass->GetName(), *LootZone.ToString());
+			++PointBlocked;
+			Box->Destroy();
+			if (TArray<FEligiblePoint>* ZoneBackups = Backups.Find(LootZone); ZoneBackups && !ZoneBackups->IsEmpty())
+			{
+				Eligible.Add(ZoneBackups->Pop(EAllowShrinking::No));
+			}
+			continue;
+		}
+		if (NudgeCm > 0.0)
+		{
+			++PointNudged;
+			UE_LOG(LogPDSession, Log, TEXT("상자 지점 겹침 회피: %s / %s / %.0fcm"), *Point->GetActorNameOrLabel(), *BoxClass->GetName(), NudgeCm);
+		}
 		if (Budget)
 		{
 			Box->Tags.Add(FName(*FString::Printf(TEXT("LootZone=%s"), *LootZone.ToString())));
@@ -320,7 +425,7 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 	}
 	if (PointCount > 0)
 	{
-		UE_LOG(LogPDSession, Display, TEXT("상자 지점 배치: Raid=%s 시작인원=%d 지점=%d 생성=%d"), *RaidId.ToString(), StartingPlayerCount, PointCount, PointSpawned);
+		UE_LOG(LogPDSession, Display, TEXT("상자 지점 배치: Raid=%s 시작인원=%d 지점=%d 생성=%d 비켜놓음=%d 막힘=%d"), *RaidId.ToString(), StartingPlayerCount, PointCount, PointSpawned, PointNudged, PointBlocked);
 	}
 	if (Budget)
 	{
@@ -328,10 +433,16 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 		{
 			const TArray<UPDLootContainerComponent*>* Containers = ZoneContainers.Find(Zone.ZoneId);
 			TArray<FPDItemContainer> Plans;
-			if (Containers) for (const auto* Container : *Containers) Plans.Add(Container->GetContainer());
+			TArray<FName> Kinds;
+			if (Containers) for (const auto* Container : *Containers)
+			{
+				Plans.Add(Container->GetContainer());
+				const APDLootBoxActor* Box = Cast<APDLootBoxActor>(Container->GetOwner());
+				Kinds.Add(Box ? Box->LootKind : NAME_None);
+			}
 			FRandomStream Random(HashCombine(GetTypeHash(RaidId), GetTypeHash(Zone.ZoneId)));
 			FString Error;
-			if (!Budget->PopulateZone(Zone.ZoneId, StartingPlayerCount, *Catalog, Random, Plans, Error))
+			if (!Budget->PopulateZone(Zone.ZoneId, StartingPlayerCount, *Catalog, Random, Plans, Error, Kinds))
 			{
 				UE_LOG(LogPDSession, Error, TEXT("상자 내용물 배분 실패: %s"), *Error);
 				if (Containers) for (auto* Container : *Containers)

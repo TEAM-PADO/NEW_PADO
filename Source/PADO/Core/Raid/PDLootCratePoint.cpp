@@ -5,6 +5,8 @@
 #if WITH_EDITORONLY_DATA
 #include "Components/ArrowComponent.h"
 #include "Components/BillboardComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #endif
 
 APDLootCratePoint::APDLootCratePoint()
@@ -25,8 +27,32 @@ APDLootCratePoint::APDLootCratePoint()
 	{
 		Sprite->SetupAttachment(Placement);
 	}
+	Preview = CreateEditorOnlyDefaultSubobject<UStaticMeshComponent>(TEXT("Preview"));
+	if (Preview)
+	{
+		Preview->SetupAttachment(Placement);
+		Preview->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Preview->SetCanEverAffectNavigation(false);
+		Preview->SetHiddenInGame(true);
+		Preview->SetCastShadow(false);
+	}
 #endif
 }
+
+#if WITH_EDITOR
+void APDLootCratePoint::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	if (!Preview) return;
+	UStaticMesh* Mesh = nullptr;
+	if (const UClass* Class = BoxClass.LoadSynchronous())
+	{
+		const APDLootBoxActor* Box = Class->GetDefaultObject<APDLootBoxActor>();
+		if (Box && Box->GetBoxMesh()) Mesh = Box->GetBoxMesh()->GetStaticMesh();
+	}
+	Preview->SetStaticMesh(Mesh);
+}
+#endif
 
 bool APDLootCratePoint::ShouldSpawn(const FGuid& RaidId, const int32 StartingPlayers) const
 {
