@@ -46,19 +46,14 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   if(Props && !bPropsWasLoaded)Props->CleanupWorld();
  };
  if(!TestTrue(TEXT("Production quest tables and the authored map package load"),Quests && Targets && NPCs && Props)) return false;
- TMap<FName,APDQuestVisitPoint*> AuthoredPoints;
- APDHunter* PlacedHunter=nullptr;APDBossArena* PlacedArena=nullptr;
+ APDHunter* PlacedHunter=nullptr;
  for(AActor* Actor:Props->PersistentLevel->Actors)
  {
-  if(auto* Point=Cast<APDQuestVisitPoint>(Actor))AuthoredPoints.Add(Point->TargetId,Point);
   if(auto* Hunter=Cast<APDHunter>(Actor))PlacedHunter=Hunter;
-  if(auto* Arena=Cast<APDBossArena>(Actor))PlacedArena=Arena;
  }
  // 2026-12-03: the Ferris wheel and alternate-exit side quests were removed; only the main overlook is checked here.
- auto* Overlook=AuthoredPoints.FindRef(TEXT("Vastatia_CollapseOverlook"));
- if(!TestTrue(TEXT("The overlook detector and the actual placed hunter exist"),Overlook && PlacedHunter)) return false;
- // 2026-12-03: the main quest looks at the collapse zone from the west complex; it must not send the player into the fight.
- TestTrue(TEXT("The overlook is outside the hunter arena"),!PlacedArena || FVector::Dist2D(Overlook->GetActorLocation(),PlacedHunter->GetActorLocation())>5000.f);
+ // 2026-12-04: the park survey was removed too; no quest visits the overlook, so its room/floor and arena-distance checks went with it.
+ if(!TestNotNull(TEXT("The actual placed hunter exists"),PlacedHunter)) return false;
  const auto* HunterTarget=Targets->FindRow<FPDQuestTargetData>(TEXT("Hunter"),TEXT("World completion"));
  UClass* OldHunter=LoadClass<APDHunter>(nullptr,TEXT("/Game/PADO/AI/BluePrints/Hunter/BP_PDHunter.BP_PDHunter_C"));
  if(!TestNotNull(TEXT("Hunter registry"),HunterTarget))return false;
@@ -107,18 +102,11 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   Request.NpcId=Definition->NpcId;Request.DefinitionId=Id;Request.Service=Type;
   return Service->HandleRequest(Request);
  };
- if(!TestTrue(TEXT("NPC accepts Quest_ParkSurvey"),Send(TEXT("Quest_ParkSurvey"),EPDServiceType::QuestAccept).IsSuccess()))return false;
+ if(!TestTrue(TEXT("NPC accepts Quest_FirstCore"),Send(TEXT("Quest_FirstCore"),EPDServiceType::QuestAccept).IsSuccess()))return false;
  World->SetGameState(Raid);Raid->InitializeRaidParticipants({Players[0],Players[1],Players[2]});
  const FGuid RaidId=FGuid::NewGuid();Raid->SetRaidStartPending(RaidId,false);
  TestTrue(TEXT("Actual raid start confirmed"),Raid->ConfirmRaidStart(RaidId,3));
  for(auto* S:Services)S->BeginQuestRaid(RaidId);
- TMap<FName,APDQuestVisitPoint*> Detectors;
- {
-  auto* Point=World->SpawnActor<APDQuestVisitPoint>();Point->TargetId=Overlook->TargetId;
-  Point->SetActorTransform(Overlook->GetActorTransform());Point->VisitBox->SetBoxExtent(Overlook->VisitBox->GetUnscaledBoxExtent());
-  Detectors.Add(Point->TargetId,Point);
- }
- // Overlap notifications require both actors and the world to have begun play.
  // Use the engine's normal actor BeginPlay pass without starting map travel.
  World->GetWorldSettings()->NotifyBeginPlay();
  auto Move=[&](const FVector& Position)
@@ -126,21 +114,21 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   Bodies[0]->SetActorLocation(Position,false,nullptr,ETeleportType::TeleportPhysics);
   Bodies[0]->GetCapsuleComponent()->UpdateOverlaps();
  };
- Move(FVector(Overlook->GetActorLocation().X,Overlook->GetActorLocation().Y,Overlook->GetActorLocation().Z-Overlook->VisitBox->GetScaledBoxExtent().Z-200.f));
- TestEqual(TEXT("The floor below the overlook room does not count"),Service->GetObjectiveCount(TEXT("Quest_ParkSurvey"),TEXT("VisitCollapseOverlook")),0);
- Move(Overlook->GetActorLocation());
- TestEqual(TEXT("Physical entry in the overlook room records the visit"),Service->GetObjectiveCount(TEXT("Quest_ParkSurvey"),TEXT("VisitCollapseOverlook")),1);
- TestFalse(TEXT("Looking alone does not finish the survey; the player must return"),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
- Move(FVector(100000,0,100));
- // The same extraction event ResolveQuestRaid records; the raid stays open for the hunter fight below.
- Service->RecordQuestEvent(EPDQuestObjectiveType::Extract,TEXT("RuinedCity"),RaidId,FGuid::NewGuid());
- TestTrue(TEXT("Extracting after the overlook completes the survey"),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
- TestTrue(TEXT("The survey leaves Hunter unavailable before the report"),
+ // 2026-12-04: the overlook visit/extract steps left with the park survey; the next main request is the four-fragment delivery.
+ auto* Bag=UPDInventoryComponent::FindForPawn(Bodies[0]);
+ const FGameplayTag Fragment=FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.CoreFragment"));
+ const FGameplayTag LesserCore=FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Core.Lesser"));
+ TestTrue(TEXT("First core is not reported without fragments"),!Send(TEXT("Quest_FirstCore"),EPDServiceType::QuestSubmit).IsSuccess());
+ TestTrue(TEXT("The first core request leaves Hunter unavailable before the report"),
   Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).Code==EPDServiceResultCode::PrerequisiteMissing);
- const int64 BeforeSurveyReward=Service->RuntimeState.Money;
- TestTrue(TEXT("Actual park survey report is accepted"),Send(TEXT("Quest_ParkSurvey"),EPDServiceType::QuestSubmit).IsSuccess());
- TestEqual(TEXT("Park survey report pays once"),Service->RuntimeState.Money,BeforeSurveyReward+150);
- TestFalse(TEXT("Survey report offers Hunter without accepting it"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
+ TestTrue(TEXT("Four recovered fragments go into the bag"),Bag->ServerCreateItem(Fragment,4)==EPDItemContainerResult::Success);
+ const int32 CoresBeforeReport=Bag->CountIncludingStash(LesserCore);
+ TestTrue(TEXT("Actual first core report is accepted"),Send(TEXT("Quest_FirstCore"),EPDServiceType::QuestSubmit).IsSuccess());
+ TestEqual(TEXT("First core report consumes the fragments"),Bag->CountIncludingStash(Fragment),0);
+ TestEqual(TEXT("First core report grants one core once"),Bag->CountIncludingStash(LesserCore),CoresBeforeReport+1);
+ TestTrue(TEXT("Repeated first core report is rejected"),Send(TEXT("Quest_FirstCore"),EPDServiceType::QuestSubmit).Code==EPDServiceResultCode::AlreadyCompleted);
+ TestEqual(TEXT("Repeated first core report grants no extra core"),Bag->CountIncludingStash(LesserCore),CoresBeforeReport+1);
+ TestFalse(TEXT("First core report offers Hunter without accepting it"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
  TestTrue(TEXT("Elio accepts the explicit Hunter request after the report"),Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).IsSuccess());
  World->SetGameState(Raid);
  for(int32 Index=1;Index<Services.Num();++Index)

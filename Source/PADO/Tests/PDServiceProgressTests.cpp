@@ -355,7 +355,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveQuests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 		auto* LiveTargets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
 		auto* LiveNPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
-		if(!TestTrue(TEXT("Imported Bastatia and Carcass rollout has 25 rows"),LiveQuests && LiveQuests->GetRowNames().Num()==25) || !LiveTargets || !LiveNPCs) return false;
+		if(!TestTrue(TEXT("Imported Bastatia and Carcass rollout has 24 rows"),LiveQuests && LiveQuests->GetRowNames().Num()==24) || !LiveTargets || !LiveNPCs) return false;
 		TArray<FPrimaryAssetId> AssetIds;UAssetManager::Get().GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType,AssetIds);
 		TArray<UPDItemDefinition*> LiveDefinitions;
 		for(const auto& Id:AssetIds) if(auto* Definition=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad())) LiveDefinitions.Add(Definition);
@@ -396,31 +396,38 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		const FGuid FailedRaid = FGuid::NewGuid();
 		Service->BeginQuestRaid(FailedRaid);
 		Service->ResolveQuestRaid(FailedRaid, false, TEXT("RuinedCity"));
-		TestEqual(TEXT("A failed raid does not offer the park survey"),
-			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
+		// 2026-12-04: the park survey was removed; Elio's main line is First Return -> First Core -> Hunter.
+		TestEqual(TEXT("A failed raid does not offer the first core request"),
+			LiveSend(TEXT("Quest_FirstCore"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
 		const FGuid ReturnRaid=FGuid::NewGuid();Service->BeginQuestRaid(ReturnRaid);Service->ResolveQuestRaid(ReturnRaid,true,TEXT("RuinedCity"));
 		TestTrue(TEXT("Personal return achieves the imported first-return objective"),Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
-		for (const FName FollowUp : {FName(TEXT("Quest_ParkSurvey")), FName(TEXT("Quest_FirstAmmo")), FName(TEXT("Quest_PrivacyCurtain"))})
+		for (const FName FollowUp : {FName(TEXT("Quest_FirstCore")), FName(TEXT("Quest_FirstAmmo")), FName(TEXT("Quest_PrivacyCurtain"))})
 		{
 			TestEqual(*FString::Printf(TEXT("%s stays locked until the First Return report"), *FollowUp.ToString()),
 				LiveSend(FollowUp, EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
 		}
 		TestTrue(TEXT("Elio accepts the First Return report"), LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestSubmit).IsSuccess());
-		TestTrue(TEXT("Park survey can be accepted after the First Return report without crafting a firearm"),
-			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).IsSuccess());
+		TestTrue(TEXT("First core can be accepted after the First Return report without crafting a firearm"),
+			LiveSend(TEXT("Quest_FirstCore"), EPDServiceType::QuestAccept).IsSuccess());
 		TestTrue(TEXT("Bruno's first request can be accepted"), LiveSend(TEXT("Quest_FirstAmmo"), EPDServiceType::QuestAccept).IsSuccess());
 		TestTrue(TEXT("Rivia's first request can be accepted"), LiveSend(TEXT("Quest_PrivacyCurtain"), EPDServiceType::QuestAccept).IsSuccess());
 		TestEqual(TEXT("All three follow-up requests can be active together"), Service->RuntimeState.AcceptedQuests.Num(), 3);
-		const FGuid ParkRaid=FGuid::NewGuid();Service->BeginQuestRaid(ParkRaid);
-		Service->RecordQuestVisit(TEXT("Vastatia_CollapseOverlook"),ParkRaid);
-		TestFalse(TEXT("Seeing the collapse zone alone does not finish the survey"), Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
-		Service->ResolveQuestRaid(ParkRaid,true,TEXT("RuinedCity"));
-		TestTrue(TEXT("Overlook visit followed by extraction reaches the survey goal"), Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
-		TestEqual(TEXT("Hunter stays locked until the park report"),
+		// 2026-12-04: the overlook visit + extraction checks left with the park survey; Q_Combo above and the cave entry below cover compound goals.
+		const auto Fragment=FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.CoreFragment"));
+		const auto LesserCore=FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Core.Lesser"));
+		TestFalse(TEXT("First core cannot be reported without four fragments"), LiveSend(TEXT("Quest_FirstCore"), EPDServiceType::QuestSubmit).IsSuccess());
+		TestEqual(TEXT("Hunter stays locked until the first core report"),
 			LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
-		TestTrue(TEXT("Survey report is accepted by Elio"), LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestSubmit).IsSuccess());
-		TestFalse(TEXT("Reporting the park survey does not automatically accept Hunter"), Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
-		TestTrue(TEXT("Hunter is manually accepted after the park report without completing equipment requests"),
+		Supply(TEXT("Quest_FirstCore"));
+		const int32 CoresBeforeReport=Inventory->CountIncludingStash(LesserCore);
+		TestTrue(TEXT("First core report is accepted by Elio"), LiveSend(TEXT("Quest_FirstCore"), EPDServiceType::QuestSubmit).IsSuccess());
+		TestEqual(TEXT("First core report consumes the four fragments"), Inventory->CountIncludingStash(Fragment), 0);
+		TestEqual(TEXT("First core report grants one lesser core"), Inventory->CountIncludingStash(LesserCore), CoresBeforeReport+1);
+		TestTrue(TEXT("First core report opens research"), Service->RuntimeState.UnlockedServices.Contains(FName(TEXT("Research"))));
+		TestTrue(TEXT("Repeated first core report rejected"), LiveSend(TEXT("Quest_FirstCore"), EPDServiceType::QuestSubmit).Code==EPDServiceResultCode::AlreadyCompleted);
+		TestEqual(TEXT("Repeated first core report grants no extra core"), Inventory->CountIncludingStash(LesserCore), CoresBeforeReport+1);
+		TestFalse(TEXT("Reporting the first core does not automatically accept Hunter"), Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
+		TestTrue(TEXT("Hunter is manually accepted after the first core report without completing equipment requests"),
 			LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).IsSuccess());
 		const FGuid HunterRaid=FGuid::NewGuid();Service->BeginQuestRaid(HunterRaid);
 		const FGuid HunterEvent=FGuid::NewGuid();Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),HunterRaid,HunterEvent);Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),HunterRaid,HunterEvent);
@@ -468,7 +475,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveLoaded=Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
 		TestTrue(TEXT("Money, completion and region permissions survive reload"),LiveLoaded && LiveLoaded->Profile.NPCProgress.Money==LiveProgress.Money && LiveLoaded->Profile.NPCProgress.CompletedQuests==LiveProgress.CompletedQuests && LiveLoaded->Profile.NPCProgress.UnlockedRegions==LiveProgress.UnlockedRegions);
 		Service->RuntimeState=FPDServiceRuntimeState();Service->RuntimeState.QuestHistory=LiveProgress.QuestHistory;
-		Service->RuntimeState.CompletedQuests={TEXT("Quest_ParkSurvey")};
+		Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstCore")};
 		Service->RefreshQuestGoals();
 		TestTrue(TEXT("Prior successful return can be reported after manually accepting it"),
 			LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestAccept).IsSuccess() && Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));

@@ -1,4 +1,4 @@
 ﻿Name,Role,DisplayName,Services,Quests,Notes
 NPC_Blacksmith,Blacksmith,브루노,Craft,Quest_FirstAmmo;Quest_Rifle;Quest_OldToolbox;Quest_GunfireBehind;Quest_Sniper;Quest_KS1Custom;Quest_CarcassZombieHorde,"화기·탄약 제작, 공구함 수리와 교전 의뢰"
 NPC_Supplier,Supplier,리비아,Buy;Sell,Quest_PrivacyCurtain;Quest_SupplyPrep;Quest_SupplyRifle;Quest_MedicineBox;Quest_ArmorT2;Quest_BackpackT2;Quest_ArmorT3;Quest_BackpackT3;Quest_CarcassArmoredRaider,"구매·판매, 보호·운반 장비와 캠프 생활 의뢰"
-NPC_CoreSpecialist,CoreSpecialist,엘리오 박사,CoreCraft;Research,Quest_FirstReturn;Quest_ParkSurvey;Quest_Boss_CityHall;Quest_FirstCore;Quest_PersonalCuriosity;Quest_CarcassEliteZombie;Quest_CarcassEliteRaider;Quest_CarcassCaveEntry;Quest_CarcassOcto,"코어 정제·연구, 바스타티아와 카르카스 메인 의뢰"
+NPC_CoreSpecialist,CoreSpecialist,엘리오 박사,CoreCraft;Research,Quest_FirstReturn;Quest_FirstCore;Quest_Boss_CityHall;Quest_PersonalCuriosity;Quest_CarcassEliteZombie;Quest_CarcassEliteRaider;Quest_CarcassCaveEntry;Quest_CarcassOcto,"코어 정제·연구, 바스타티아와 카르카스 메인 의뢰"

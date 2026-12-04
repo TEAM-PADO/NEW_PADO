@@ -216,7 +216,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All 25 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 25);
+	TestEqual(TEXT("All 24 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 24);
 	const TArray<FName> ResearchIds = Research->GetRowNames();
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Rifle"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
@@ -225,9 +225,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("Prerequisite imported as one group"), Backpack && Backpack->Prerequisites.Num() == 1);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
-	TestTrue(TEXT("Hunter is a manual offer after the park survey report"), Boss && !Boss->bAutoAccept && Boss->Prerequisites.Num() == 1
+	TestTrue(TEXT("Hunter is a manual offer after the first core report"), Boss && !Boss->bAutoAccept && Boss->Prerequisites.Num() == 1
 		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Completed
-		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_ParkSurvey")));
+		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_FirstCore")));
 	TArray<UWidget*> Widgets;
 	GatherNPCWidgets(Screen, Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
@@ -1212,34 +1212,26 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
 		{
 			const FPDServiceRuntimeState Previous = *Runtime;
-			const FName FirstReturnId(TEXT("Quest_FirstReturn")), SurveyId(TEXT("Quest_ParkSurvey")), HunterId(TEXT("Quest_Boss_CityHall"));
+			// 2026-12-04: the park survey was removed; Elio's report before Hunter is now the four-fragment first core request.
+			const FName FirstReturnId(TEXT("Quest_FirstReturn")), FirstCoreId(TEXT("Quest_FirstCore")), HunterId(TEXT("Quest_Boss_CityHall"));
 			Runtime->CompletedQuests.Remove(HunterId);
-			Runtime->CompletedQuests.Remove(SurveyId);
-			Runtime->CompletedQuests.Remove(FirstReturnId);
-			Runtime->AcceptedQuests.AddUnique(FirstReturnId);
-			Runtime->AcceptedQuests.AddUnique(SurveyId);
-			for (const FName Id : {FirstReturnId, SurveyId})
-			{
-				// 현장 조사는 붕괴 구역 확인 뒤 탈출까지 두 목표라 모든 목표를 채워야 완료 보고가 가능하다.
-				for (const auto& Objective : Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Follow-up UI"))->Objectives)
-				{
-					auto& Goal = Runtime->QuestObjectives.AddDefaulted_GetRef();
-					Goal.QuestId = Id;
-					Goal.ObjectiveId = Objective.Id;
-					Goal.Count = Objective.Count;
-				}
-			}
+			Runtime->CompletedQuests.Remove(FirstCoreId);
+			Runtime->AcceptedQuests.Remove(HunterId);
+			Runtime->CompletedQuests.AddUnique(FirstReturnId);
+			Runtime->AcceptedQuests.Remove(FirstReturnId);
+			Runtime->AcceptedQuests.AddUnique(FirstCoreId);
+			SupplyQuestMaterials(*Quests->FindRow<FPDServiceQuestData>(FirstCoreId, TEXT("Follow-up UI")));
 			Authored->RefreshServiceTrade();
 			FPDNPCMenuBookmark Report;
 			Report.ServiceTab = EPDServiceTab::Quest;
-			Report.OfferId = SurveyId;
+			Report.OfferId = FirstCoreId;
 			Authored->RestoreMenuBookmark(Report);
-			TestTrue(TEXT("Elio can receive a completed field survey"),
-				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && QuestAction->GetIsEnabled());
+			TestTrue(TEXT("Elio can receive the four core fragments"),
+				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstCore"))) && QuestAction->GetIsEnabled());
 			QuestAction->OnClicked().Broadcast();
-			TestTrue(TEXT("Park reporting leaves the completed detail open without an action"),
-				Runtime->CompletedQuests.Contains(SurveyId) && !QuestAction->IsVisible());
-			TestTrue(TEXT("Hunter becomes available in Current after reporting the field survey"),
+			TestTrue(TEXT("First core reporting leaves the completed detail open without an action"),
+				Runtime->CompletedQuests.Contains(FirstCoreId) && !QuestAction->IsVisible());
+			TestTrue(TEXT("Hunter becomes available in Current after reporting the first core"),
 				SelectQuest(TEXT("Quest_Boss_CityHall"), Authored));
 			const auto* OfferDialogue = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestDialogue")));
 			TestTrue(TEXT("Hunter's newly available detail stays unaccepted until explicitly accepted"),
@@ -1248,13 +1240,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 				OfferDialogue && OfferDialogue->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Quest_Boss_CityHall.Accept"))));
 			*Runtime = Previous;
 		}
-		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkSurvey"));
-		FPDNPCMenuBookmark SurveyBookmark;SurveyBookmark.ServiceTab=EPDServiceTab::Quest;SurveyBookmark.OfferId=TEXT("Quest_ParkSurvey");
-		Authored->RestoreMenuBookmark(SurveyBookmark);
-		const auto* SurveyDefinition=Quests->FindRow<FPDServiceQuestData>(SurveyBookmark.OfferId,TEXT("Compound UI"));
+		// 2026-12-04: the compound detail moved from the removed park survey to Elio's cave entry (install, then extract).
+		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_CarcassCaveEntry"));
+		FPDNPCMenuBookmark CompoundBookmark;CompoundBookmark.ServiceTab=EPDServiceTab::Quest;CompoundBookmark.OfferId=TEXT("Quest_CarcassCaveEntry");
+		Authored->RestoreMenuBookmark(CompoundBookmark);
+		const auto* CompoundDefinition=Quests->FindRow<FPDServiceQuestData>(CompoundBookmark.OfferId,TEXT("Compound UI"));
 		const auto* Briefing=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
 		const auto* Dialogue=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestDialogue")));
-		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),SurveyDefinition && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*SurveyDefinition,false)));
+		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),CompoundDefinition && CompoundDefinition->Objectives.Num()>1 && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_CarcassCaveEntry"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*CompoundDefinition,false)));
 		TestTrue(TEXT("NPC response remains separate from the briefing"),Dialogue && !Dialogue->GetText().EqualTo(Briefing->GetText()));
 		CaptureAuthored(TEXT("Quest-Compound-NoArtwork.png"));
 		// Exercise the real supplier catalog as well as the legacy trade layout.
