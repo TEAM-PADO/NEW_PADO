@@ -93,6 +93,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid|Boss")
 	bool IsRaidBossClearStarted() const { return bRaidBossClearStarted; }
 
+	/** 엔딩 화면을 끝낸(또는 건너뛴) 플레이어를 기록합니다. 전원이 끝나거나 제한 시간이 지나면 메인 메뉴 복귀를 시작합니다. */
+	void NotifyRaidEndingFinished(class APDPlayerController* Controller, const FGuid& EndingRaidId);
+
+	/** 최종 보스 클리어 뒤 엔딩(영상 → 크레딧)이 시작되었는지 확인합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid|Boss")
+	bool IsRaidEndingStarted() const { return bRaidEndingStarted; }
+
+	/**
+	 * 이 보스의 처치가 게임 엔딩으로 이어지는지 서버에서 확인합니다. 체력이 0이 되는 순간 사망 연출(모션·래그돌)을
+	 * 건너뛸지 정할 때 씁니다. 결정이 이미 내려졌으면 그 결정을, 아니면 지금 조건으로 계산한 값을 돌려줍니다.
+	 */
+	bool WillPlayRaidEndingForBoss(const APDBossCharacterBase* Boss) const;
+
+	/** 최종 보스 체력이 0이 된 같은 프레임에 호출합니다. 엔딩 사용을 확정하고 파티 전원에게 엔딩 재생을 바로 지시합니다. */
+	void HandleRaidBossLethal(APDBossCharacterBase* Boss);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -232,6 +248,29 @@ private:
 	bool bRaidBossClearCompleted = false;
 	TWeakObjectPtr<APDBossCharacterBase> RaidClearBoss;
 	FTimerHandle RaidBossClearTimer;
+
+	friend class FPDRaidEndingTest;
+	/** 최종 보스 클리어이고 엔딩 설정이 켜져 있으면 정거장 귀환 대신 엔딩 → 메인 메뉴로 갑니다. */
+	bool ShouldPlayRaidEnding() const;
+	/** 결과 저장·확인이 끝난 파티 전원에게 같은 시점에 엔딩 재생을 지시합니다. */
+	void StartRaidEnding();
+	/** 남아 있는 모든 참가자가 엔딩 종료를 알렸는지 확인합니다. 나간 참가자는 기다리지 않습니다. */
+	bool AreRaidEndingsFinished() const;
+	/** 기존 호스트 전체 종료 경로로 파티 전원을 메인 메뉴로 보냅니다. 저장된 결과로 다음 접속은 정거장에서 이어집니다. */
+	void FinishRaidEnding();
+	/** 엔딩 사용 조건(설정·보스·메인 메뉴 복귀 가능)을 확인합니다. 실패 사유는 OutReason에 담습니다. */
+	bool CanUseRaidEndingForBoss(const APDBossCharacterBase* Boss, FString& OutReason) const;
+	/** 엔딩 사용 여부를 한 번만 정하고, 켜졌으면 바로 엔딩을 시작합니다. */
+	void DecideAndStartRaidEnding(const APDBossCharacterBase* Boss);
+	/** 보스 처치 시점에 엔딩 사용 여부를 한 번 정합니다. 켜지면 결과창·결과 확인 대기 없이 엔딩으로 갑니다. */
+	bool bRaidEndingActive = false;
+	bool bRaidEndingDecided = false;
+	bool bRaidEndingStarted = false;
+	bool bRaidEndingFinished = false;
+	/** 메인 메뉴 설정이 잘못되었을 때 기존 정거장 귀환으로 되돌립니다. */
+	bool bRaidEndingFallbackToStation = false;
+	double RaidEndingStartedServerTime = 0.0;
+	TSet<TWeakObjectPtr<APlayerState>> RaidEndingFinishedPlayers;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
 	TSet<TWeakObjectPtr<APlayerState>> AcknowledgedRaidResults;

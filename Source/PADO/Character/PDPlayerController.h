@@ -132,6 +132,12 @@ public:
 	/** 소유 클라이언트의 표시 확인이며 결과·물품·저장을 다시 적용하지 않습니다. */
 	UFUNCTION(Server, Reliable)
 	void ServerAcknowledgeRaidResult(FGuid ResultRaidId);
+	/** 최종 보스 클리어 결과 확인 뒤 서버가 파티 전원에게 동시에 엔딩(영상 → 크레딧)을 시작시킵니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientPlayRaidEnding(FGuid EndingRaidId);
+	/** 본인 엔딩이 끝났거나 건너뛰었음을 알립니다. 전원이 끝나면 서버가 메인 메뉴 복귀를 시작합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerNotifyRaidEndingFinished(FGuid EndingRaidId);
 	/** 서버가 확정한 표시 자료를 맵 이동 전 소유 클라이언트의 GameInstance에 보관합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientReceiveRaidResultPresentation(const FPDRaidResultPresentation& Result);

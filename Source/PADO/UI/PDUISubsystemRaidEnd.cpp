@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "UI/Common/PDUIAudio.h"
+#include "UI/Ending/PDEndingWidget.h"
 #include "UI/Loading/PDLoadingScreenSubsystem.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/PDUILog.h"
@@ -207,4 +208,35 @@ void UPDUISubsystem::ResetRaidEndPresentation()
 		RaidEndScreen.Reset();
 		RemoveWidget(Widget);
 	}
+}
+
+UPDEndingWidget* UPDUISubsystem::PresentRaidEnding()
+{
+	ResetRaidEndPresentation();
+	if (!PrimaryLayout)
+	{
+		UE_LOG(LogPDUI, Error, TEXT("PD.Ending: primary layout is missing; ending screen not shown"));
+		return nullptr;
+	}
+	for (const EPDUILayer Layer : {EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal})
+	{
+		if (auto* Stack = PrimaryLayout->GetLayerStack(Layer))
+		{
+			WithoutStackTransition(*Stack, [Stack] { Stack->ClearWidgets(); });
+		}
+	}
+	auto* Stack = PrimaryLayout->GetLayerStack(EPDUILayer::Modal);
+	if (!Stack) return nullptr;
+	/** 화면 디자인은 WBP_Ending이 맡는다. 불러오지 못하면 C++ 기본 화면으로 띄운다. */
+	static const TCHAR* EndingWidgetPath = TEXT("/Game/PADO/UI/Ending/WBP_Ending.WBP_Ending_C");
+	TSubclassOf<UPDEndingWidget> WidgetClass = LoadClass<UPDEndingWidget>(nullptr, EndingWidgetPath);
+	if (!WidgetClass)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Ending: %s could not be loaded; using the native fallback screen"), EndingWidgetPath);
+		WidgetClass = UPDEndingWidget::StaticClass();
+	}
+	UPDEndingWidget* Widget = nullptr;
+	WithoutStackTransition(*Stack, [Stack, &Widget, WidgetClass] { Widget = Stack->AddWidget<UPDEndingWidget>(WidgetClass); });
+	ActiveRaidEnding = Widget;
+	return Widget;
 }
