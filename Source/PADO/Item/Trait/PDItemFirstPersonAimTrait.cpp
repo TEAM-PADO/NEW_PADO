@@ -49,6 +49,10 @@ void UPDItemFirstPersonAimTrait::GatherAssetPaths(TArray<FSoftObjectPath>& OutPa
 		}
 	};
 	Add(RigMesh.ToSoftObjectPath());
+	for (const TSoftObjectPtr<USkeletalMesh>& Visual : RigVisualMeshes)
+	{
+		Add(Visual.ToSoftObjectPath());
+	}
 	Add(IdleAnimation.ToSoftObjectPath());
 	Add(MoveAnimation.ToSoftObjectPath());
 	Add(FireAnimation.ToSoftObjectPath());

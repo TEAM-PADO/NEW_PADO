@@ -128,10 +128,10 @@ public:
 
 	/**
 	 * 서버에서 시간 행동(재장전, 회복품 사용 등)의 진행 상태를 붙인다. Duration 동안
-	 * `State.TimedAction`을 주고 소유자에게 복제된다. 행동이 끝나면 EndTimedActionState로
-	 * 직접 뗀다. 붙이지 못했으면 무효 핸들이다.
+	 * `State.TimedAction`을 주고 이동 속도에 MoveSpeedScale을 곱한다. 소유자에게 복제된다.
+	 * 행동이 끝나면 EndTimedActionState로 직접 뗀다. 붙이지 못했으면 무효 핸들이다.
 	 */
-	FActiveGameplayEffectHandle BeginTimedActionState(float Duration);
+	FActiveGameplayEffectHandle BeginTimedActionState(float Duration, float MoveSpeedScale = 1.0f);
 
 	/** 서버에서 BeginTimedActionState로 붙인 상태를 떼고 핸들을 비운다. */
 	void EndTimedActionState(FActiveGameplayEffectHandle& Handle);

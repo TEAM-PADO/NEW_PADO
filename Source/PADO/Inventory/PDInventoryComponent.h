@@ -214,6 +214,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
 	float GetMaxWeight() const { return State.Container.GetMaxWeight(); }
 
+	/** 지금 무게에 따른 이동 속도 배율이다. 과적이 아니면 1이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
+	float GetCarryWeightSpeedScale() const;
+
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
 	int32 GetSlotCapacity() const { return State.Container.GetSlotCapacity(); }
 
@@ -470,9 +474,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory", meta = (ClampMin = "0"))
 	int32 SlotCapacity = 8;
 
-	/** 무게 한도(kg)다. 0이면 제한 없음. 기본값은 기본 휴대량 시험값(20kg)이다. */
+	/** 무게 한도(kg)다. 0이면 제한 없음. 넘겨도 담을 수 있고 과적이 된다. 기본값은 기본 휴대량 시험값(20kg)이다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory", meta = (ClampMin = "0.0", Units = "kg"))
 	float MaxWeight = 20.0f;
+
+	/** 무게 한도를 조금이라도 넘었을 때의 이동 속도 배율이다(사용자 결정 2026-12-02). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory|Overweight", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float OverweightStartSpeedScale = 0.8f;
+
+	/** 과적이 가장 심할 때의 이동 속도 배율이다. 더 무거워져도 이 아래로 내려가지 않는다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory|Overweight", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float OverweightMinSpeedScale = 0.5f;
+
+	/** 가장 느려지는 무게다. 무게 한도에 대한 비율이며, 한도에서 여기까지 배율이 직선으로 줄어든다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory|Overweight", meta = (ClampMin = "1.0"))
+	float OverweightMinSpeedWeightRatio = 1.5f;
 
 	/** 인벤토리에서 버린 아이템과 손에 꺼낸 장착 무기의 액터 클래스다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory")
@@ -502,10 +518,14 @@ private:
 	void InterruptEquipmentChange();
 	void RevokeEquipmentGrant(FPDEquipmentGrant& Grant);
 	void ClearEquipmentEffects();
+	/** 과적 이동 속도 효과를 지금 무게에 맞춘다. 과적이 아니면 뗀다. RefreshEquipmentEffects가 부른다. */
+	void RefreshOverweightEffect(UPDAbilitySystemComponent& ASC);
 	UPROPERTY(Transient)
 	TArray<FPDEquipmentGrant> EquipmentGrants;
 	TWeakObjectPtr<UPDAbilitySystemComponent> EquipmentAbilitySystem;
 	FActiveGameplayEffectHandle EquipmentStatHandle;
+	FActiveGameplayEffectHandle OverweightHandle;
+	float AppliedOverweightScale = 1.0f;
 	TArray<FPDEquipmentStatModifier> AppliedEquipmentStats;
 	bool bRefreshingEquipment = false;
 	bool bEquipmentRefreshPending = false;

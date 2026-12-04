@@ -1,6 +1,7 @@
 // 포함 기능
 // - 보이지 않는 곳에서 맞거나, 사거리 밖에서 일방적으로 맞거나, 많이 다쳤거나, 보이는 적 앞에서 탄창이 비면
 //   가까운 엄폐(위협 쪽에서 시야·총알이 막히는 자리, 가능하면 내밀어 쏠 수 있는 곳)로 옮겨 사선에서 벗어난다
+// - 주 위협이 보이고 가까워도 옆·뒤의 보이지 않는 위협에게 맞거나 탄이 스치면 주 위협에게서 먼저 엄폐한다(돌아보기와 무작위로 갈린다)
 // - 가는 길이 덜 드러나는 엄폐를 고른다. 몇 걸음이면 상대를 보며 쏘면서 옮기고, 멀면 쏘지 않고 뛴다
 // - 엄폐가 없으면 가려지기만 하는 자리로, 그것도 없으면 몸을 낮추고 다음 판단에 맡긴다
 // - 이미 엄폐에 있으면 점수가 낮다(엄폐 사격이 숨기·내밀기를 맡는다)
@@ -22,7 +23,13 @@ public:
 	virtual EPDAIOptionStatus Tick(UPDAIUtilityBrainComponent& Brain, float DeltaSeconds) override;
 	virtual void End(UPDAIUtilityBrainComponent& Brain) override;
 
-	/** 쏘는 위협이 보이지 않거나 사거리 밖일 때의 점수. */
+	/**
+	 * 주 위협에게서 가려지는 가까운 자리(MaxDistance 안)를 찾는다. 내밀 수 있는 엄폐가 먼저, 없으면 가려지기만 하는 자리.
+	 * 찾았으면 참이고, bOutCover는 엄폐인지다. 돌아보기가 개활지인지 볼 때도 쓴다.
+	 */
+	bool FindRefuge(const APDRangedEnemy& Body, const FPDRangedSituation& S, PDRangedPositionQuery::FResult& OutResult, bool& bOutCover) const;
+
+	/** 쏘는 위협이 보이지 않거나 사거리 밖일 때, 또는 옆·뒤의 보이지 않는 위협이 쐈을 때의 점수. */
 	UPROPERTY(EditAnywhere, Category="Evade", meta=(ClampMin="0", ClampMax="1"))
 	float UnseenShooterScore = 0.85f;
 	/** 많이 다친 채 맞고 있을 때의 점수. */

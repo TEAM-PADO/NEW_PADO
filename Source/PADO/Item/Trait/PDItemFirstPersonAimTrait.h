@@ -47,6 +47,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rig")
 	FName RigWeaponSocketName = TEXT("weapon_r");
 
+	/**
+	 * 리그의 뼈를 그대로 따라 그릴 팔 메시들(장갑·소매 등, 정조준 §23)이다. 리그는 숨긴 채 이 메시들만 보인다.
+	 * 리그와 같은 이름의 뼈를 가진 메시여야 한다(리더 포즈). 비우면 팔 없이 총만 보인다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Rig")
+	TArray<TSoftObjectPtr<USkeletalMesh>> RigVisualMeshes;
+
 	/** 조준 대기 반복 동작이다. 리그 메시와 같은 스켈레톤이어야 한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation")
 	TSoftObjectPtr<UAnimSequenceBase> IdleAnimation;

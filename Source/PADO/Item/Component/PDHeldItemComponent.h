@@ -213,6 +213,13 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerReloadHeldItem(FGameplayTag AmmoItemId);
 
+	/** 한 발씩 장전 중 사격 입력: 넣은 탄을 둔 채 장전을 멈춘다(정조준 §24 B). */
+	UFUNCTION(Server, Reliable)
+	void ServerInterruptPerRoundReload();
+
+	/** 한 발씩 장전 중이고 탄이 있으면 멈춘다(서버는 바로, 클라이언트는 서버에 요청). 멈췄으면 참. */
+	bool InterruptPerRoundReload();
+
 	UFUNCTION(Server, Reliable)
 	void ServerUseHeldItemOnTeammate(AActor* Teammate);
 
