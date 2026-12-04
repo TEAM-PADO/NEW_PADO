@@ -109,6 +109,7 @@ void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemT
 		if (Texture) Icon->SetBrushFromTexture(Texture);
 		Show(TEXT("TooltipCategoryIconSize"), Texture != nullptr);
 	}
+	Show(TEXT("TooltipCategoryRow"), !Data.Category.IsEmpty());
 }
 
 void UPDItemTooltipWidget::BeginEntrance()

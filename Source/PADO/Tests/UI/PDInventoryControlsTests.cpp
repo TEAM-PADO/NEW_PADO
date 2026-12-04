@@ -487,7 +487,8 @@ bool FPDInventoryTooltipContextTest::RunTest(const FString&)
 		const auto Data = PDItemPresentation::MakeTooltipForLocation(Context.Instance, Item, Locations[Index], 1, nullptr, FText::FromString(Sources[Index]));
 		const auto* Category = CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("Text_Rarity")));
 		const auto* Hint = CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("TooltipHintLabel")));
-		TestTrue(TEXT("Reused widget displays its actual source"), Category->GetText().ToString().Contains(Sources[Index]));
+		TestFalse(TEXT("Tooltip header does not name where the item sits"), Category->GetText().ToString().Contains(Sources[Index]));
+		TestTrue(TEXT("Tooltip header keeps the item category"), Category->GetText().ToString().StartsWith(PDInventoryUI::GetText(TEXT("Tooltip.CategoryConsumable")).ToString()));
 		TestTrue(TEXT("Footer is produced by the common context data"), Hint->GetText().EqualTo(Data.ContextHint));
 		PDInventoryControlsTests::Capture(*Tooltip, *FString::Printf(TEXT("TooltipSource-%d.png"), Index), FVector2D(430, 480));
 		if (Index >= 2 && Index <= 4)
@@ -499,6 +500,24 @@ bool FPDInventoryTooltipContextTest::RunTest(const FString&)
 	Tooltip->Configure(Item, INDEX_NONE, false);
 	TestEqual(TEXT("Trade preview reuse removes inventory instructions"), Tooltip->GetWidgetFromName(TEXT("TooltipHint"))->GetVisibility(), ESlateVisibility::Collapsed);
 	PDInventoryControlsTests::Capture(*Tooltip, TEXT("TooltipSource-Preview.png"), FVector2D(430, 480));
+
+	// Ammo shows its category, name, stat bars, quantity and weight once: no location, caliber tag or summary repeat.
+	const FGameplayTag AmmoId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Advanced"), false);
+	if (TestTrue(TEXT("Real ammo item id"), AmmoId.IsValid()))
+	{
+		Tooltip->ConfigureForLocation(FPDItemInstance::MakeNew(AmmoId, 60), EPDInventoryLocation::Stash, INDEX_NONE);
+		const auto Collapsed = [Tooltip](const TCHAR* Name)
+		{
+			const UWidget* Part = Tooltip->GetWidgetFromName(Name);
+			return !Part || Part->GetVisibility() == ESlateVisibility::Collapsed;
+		};
+		TestEqual(TEXT("Ammo tooltip header names only the category"),
+			CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("Text_Rarity")))->GetText().ToString(),
+			PDInventoryUI::GetText(TEXT("Tooltip.CategoryAmmo")).ToString());
+		TestTrue(TEXT("Ammo tooltip does not repeat its caliber as a tag"), Collapsed(TEXT("Text_Tags")));
+		TestTrue(TEXT("Ammo tooltip has no summary line beside its stat bars"), Collapsed(TEXT("Text_Desc")));
+		PDInventoryControlsTests::Capture(*Tooltip, TEXT("TooltipAmmo.png"), FVector2D(430, 480));
+	}
 	return true;
 }
 

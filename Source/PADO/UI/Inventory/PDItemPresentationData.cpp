@@ -115,7 +115,6 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 	FPDItemTooltipData Data;
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(Context, Item);
 	const UPDItemMagazineTrait* Magazine = PDInventoryUI::FindMagazine(Definition);
-	const UPDItemAmmoTrait* Ammo = Definition ? Definition->FindTrait<UPDItemAmmoTrait>() : nullptr;
 	const UPDTimedActionDefinition* Timed = Definition ? Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()) : nullptr;
 	APlayerController* Controller = Player && Context ? Player->GetPlayerController(Context->GetWorld()) : nullptr;
 	const UAbilitySystemComponent* User = Controller ? UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Controller->PlayerState) : nullptr;
@@ -161,12 +160,7 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 			: FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.WeaponLoaded")),
 				FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity));
 	}
-	else if (Ammo)
-	{
-		Description = FText::Format(NSLOCTEXT("PADO.Inventory", "AmmoPerformance", "{0} 탄약 · 관통 {1}등급 · 기본 피해 {2}"),
-			PDItemTooltip::GetCaliberName(Ammo->Caliber), FText::AsNumber(Ammo->Penetration),
-			FText::AsPercent(Ammo->DamageMultiplier));
-	}
+	// Ammo has no summary line: penetration and damage are stat bars, and the name carries the caliber.
 	else if (Heal > 0.f)
 	{
 		Description = PDInventoryUI::GetText(TEXT("Tooltip.HealingDescription"));
@@ -240,10 +234,6 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 		}
 		if (Magazine && Magazine->Caliber.IsValid()) Tags.Add(PDItemTooltip::GetCaliberName(Magazine->Caliber));
 		Data.Tags = FText::Join(FText::FromString(TEXT(" · ")), Tags);
-	}
-	else if (Ammo && Ammo->Caliber.IsValid())
-	{
-		Data.Tags = PDItemTooltip::GetCaliberName(Ammo->Caliber);
 	}
 	return Data;
 }
@@ -436,20 +426,10 @@ void PDItemPresentation::ApplyStatLines(UUserWidget& Owner, UPanelWidget* List, 
 FPDItemTooltipData PDItemPresentation::MakeTooltipForLocation(const UObject* Context, const FPDItemInstance& Item,
 	const EPDInventoryLocation Location, const int32 Quickslot, const ULocalPlayer* Player, const FText& SourceName)
 {
+	// The tooltip does not name where the item sits: the player is already pointing at that panel.
+	// SourceName stays in the signature for callers that pass an external title.
+	(void)SourceName;
 	auto Data = MakeTooltip(Context, Item, Location == EPDInventoryLocation::Inventory ? Quickslot : INDEX_NONE, Player);
-	FText Source = SourceName;
-	if (Source.IsEmpty())
-	{
-		switch (Location)
-		{
-		case EPDInventoryLocation::Inventory: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceBag", "가방"); break;
-		case EPDInventoryLocation::Equipment: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceEquipment", "장비창"); break;
-		case EPDInventoryLocation::Stash: Source = PDInventoryUI::GetText(TEXT("Stash.Title")); break;
-		case EPDInventoryLocation::LootContainer: Source = PDInventoryUI::GetText(TEXT("Container.Title")); break;
-		case EPDInventoryLocation::SafePocket: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceSafePocket", "안전 주머니"); break;
-		}
-	}
-	Data.Category = FText::Format(NSLOCTEXT("PADO.Inventory", "TooltipCategorySource", "{0} · {1}"), Data.Category, Source);
 	if (Location == EPDInventoryLocation::SafePocket)
 	{
 		Data.ContextHint = NSLOCTEXT("PADO.Inventory", "TooltipSafePocketHint", "우클릭 · 가방으로 꺼내기");
