@@ -24,6 +24,8 @@ APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 void APDHunter::BeginPlay()
 {
 	Super::BeginPlay();
+	// 인원 미달로 Super에서 삭제됐으면 EndPlay가 끝났다. 장비를 다시 만들지 않는다.
+	if (IsActorBeingDestroyed()) return;
 	if (HasAuthority()) AIEquipment->RefreshEquipment();
 	// 캡슐 중심이 아닌 발 위치를 저장한다. 귀환 이동과 도착 판정이 NavMesh 높이를 기준으로 한다.
 	HomeLocation = GetNavAgentLocation();

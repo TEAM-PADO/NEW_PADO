@@ -113,6 +113,8 @@ void APDGunAICharacter::UpdateSearchLight(const float DeltaSeconds)
 void APDGunAICharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	// 레이드가 이미 시작돼 인원 미달로 Super에서 삭제됐으면 EndPlay가 끝났다. 장비·구독을 다시 만들지 않는다.
+	if (IsActorBeingDestroyed()) return;
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddUniqueDynamic(this, &ThisClass::HandleLifeStateChanged);
