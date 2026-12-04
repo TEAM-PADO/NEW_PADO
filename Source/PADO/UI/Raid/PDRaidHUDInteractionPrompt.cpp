@@ -312,7 +312,8 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 		}
 		else
 		{
-			Name = Corpse->GetDisplayName();
+			// 시체 종류와 관계없이 "시체"로 통일한다(루팅 창 제목과 같다).
+			Name = PDInventoryUI::GetText(TEXT("Container.CorpseTitle"));
 			Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Search"));
 		}
 		return true;
