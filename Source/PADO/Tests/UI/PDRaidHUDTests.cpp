@@ -325,6 +325,29 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
 	TestEqual(TEXT("Entering spectating reuses the authored group"),Screen->GetWidgetFromName(TEXT("Group_Spectating")),AuthoredSpectating);
 	TestTrue(TEXT("Spectating text retains its authored font"),CastChecked<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SpectatingTarget")))->GetFont()==SpectatingFont);
+	auto& SpectatorParticipants = const_cast<TArray<FPDRaidParticipant>&>(State->GetRaidParticipants());
+	FPDRaidParticipant SpectatorSelf;
+	SpectatorSelf.PlayerState = PS;
+	SpectatorSelf.State = EPDRaidParticipantState::Extracted;
+	FPDRaidParticipant Teammate;
+	Teammate.PlayerState = Guest;
+	SpectatorParticipants = { SpectatorSelf, Teammate };
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("A spectator keeps the target controls while a teammate remains"),
+		AuthoredSpectating->GetVisibility() != ESlateVisibility::Collapsed);
+	SpectatorParticipants[1].State = EPDRaidParticipantState::Extracted;
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("All extracted hides spectator waiting and target controls"),
+		AuthoredSpectating->GetVisibility() == ESlateVisibility::Collapsed);
+	SpectatorParticipants[0].State = EPDRaidParticipantState::Extracting;
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("A late self extraction update cannot become a teammate to spectate"),
+		AuthoredSpectating->GetVisibility() == ESlateVisibility::Collapsed);
+	SpectatorParticipants[1].State = EPDRaidParticipantState::Failed;
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("A dead teammate does not show spectator waiting for the finisher"),
+		AuthoredSpectating->GetVisibility() == ESlateVisibility::Collapsed);
+	SpectatorParticipants.Reset();
 	auto* NativeHUD=CreateWidget<UPDRaidHUDWidget>(Instance,UPDRaidHUDWidget::StaticClass());const auto NativeSlate=NativeHUD->TakeWidget();
 	TestNotNull(TEXT("The used native compatibility path also installs the authored spectating group"),NativeHUD->GetWidgetFromName(TEXT("Group_Spectating")));
 	for (auto* HUD : { Screen, NativeHUD })
