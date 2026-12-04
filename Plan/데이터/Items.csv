@@ -1,6 +1,5 @@
 ﻿Name,ItemId,DisplayName,Category,MaxStackSize,Weight,Buyable,BuyPrice,SellPrice,SupplySellPrice,Unlock,CraftRecipe,CraftYield,ServiceNPC,Source,Notes
 Weapon_Pistol,Item.Id.Weapon.Pistol,보급 권총,Weapon,1,1,False,0,0,0,기본 보급,,0,None,출격 시 공용 보급,판매 가치 0. 구매·제작 없음
-Weapon_SupplyRifle,Item.Id.Weapon.SupplyRifle,보급 라이플,Weapon,1,3.5,False,0,0,0,상자 속 라이플 의뢰,,0,None,출격 시 공용 보급(상자 속 라이플 의뢰 완료자 몫),2026-12-03 추가. 라이플과 같은 성능. 판매 가치 0. 구매·제작 없음
 Weapon_Shotgun,Item.Id.Weapon.Shotgun,샷건,Weapon,1,3,True,600,60,-1,처음부터,Material_ScrapMetal:4;Material_FrameParts:2;Material_FiringParts:2,1,Blacksmith,"샷건 의뢰 보상, 제작, 구매",
 Weapon_Rifle,Item.Id.Weapon.AssaultRifle,라이플,Weapon,1,3.5,True,1200,80,-1,거리를 두는 법 의뢰,Material_ScrapMetal:4;Material_FrameParts:3;Material_FiringParts:3;Material_EquipmentParts:2,1,Blacksmith,"라이플 의뢰 보상, 제작, 구매",
 Weapon_WFRifle03,Item.Id.Weapon.WFRifle03,WF-03,Weapon,1,3.5,True,2000,100,-1,등 뒤의 총성 의뢰,Material_ScrapMetal:4;Material_FrameParts:5;Material_FiringParts:5;Material_EquipmentParts:3,1,Blacksmith,"바스타티아 크레인 작업장 전술 자경단, 카르카스 약탈자",2026-12-03 추가. 라이플탄 사용. 반동이 안정적인 자동 소총
