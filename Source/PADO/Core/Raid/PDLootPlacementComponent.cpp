@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Core/Raid/PDLootCratePoint.h"
+#include "Core/Raid/PDLootFloorCheck.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/PDRaidLootZoneLayout.h"
@@ -292,6 +293,20 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 					}
 					UGameplayStatics::FinishSpawningActor(Box, Transform);
 					if (!IsValid(Box)) { continue; }
+					// 잔해 위·한쪽 뜬 자리면 근처 평평한 바닥으로 비키고, 없으면 이 후보를 버리고 다음 후보를 씁니다.
+					if (const PDLootFloor::EResult Floor = PDLootFloor::CheckActorFloor(World, *Box); !PDLootFloor::IsAcceptable(Floor))
+					{
+						double MovedCm = 0.0;
+						if (!PDLootFloor::MoveToFlatSpot(World, *Box, MovedCm))
+						{
+							UE_LOG(LogPDSession, Warning, TEXT("상자 후보 생성 실패(바닥 %s): %s / %s"),
+								PDLootFloor::ToString(Floor), *GetNameSafe(Building), *GetNameSafe(Candidate));
+							Box->Destroy();
+							continue;
+						}
+						UE_LOG(LogPDSession, Log, TEXT("상자 후보 바닥 보정(%s): %s / %s / %.0fcm"),
+							PDLootFloor::ToString(Floor), *GetNameSafe(Building), *GetNameSafe(Candidate), MovedCm);
+					}
 					if (Budget)
 					{
 						Box->Tags.Add(FName(*FString::Printf(TEXT("LootZone=%s"), *LootZone.ToString())));
@@ -319,6 +334,8 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 	int32 PointSpawned = 0;
 	int32 PointNudged = 0;
 	int32 PointBlocked = 0;
+	int32 PointLeveled = 0;
+	int32 PointBadFloor = 0;
 	struct FEligiblePoint { APDLootCratePoint* Point; UClass* BoxClass; FName Zone; };
 	TArray<FEligiblePoint> Eligible;
 	TMap<FName, TArray<FEligiblePoint>> Backups;
@@ -414,6 +431,26 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 			}
 			continue;
 		}
+		// 잔해 위·한쪽 뜬 자리면 근처(최대 약 60cm) 평평한 바닥으로 옮기고, 없으면 겹침과 같이 빼고 같은 구역 예비 후보로 채웁니다.
+		if (const PDLootFloor::EResult Floor = PDLootFloor::CheckActorFloor(World, *Box); !PDLootFloor::IsAcceptable(Floor))
+		{
+			double MovedCm = 0.0;
+			if (!PDLootFloor::MoveToFlatSpot(World, *Box, MovedCm))
+			{
+				UE_LOG(LogPDSession, Warning, TEXT("상자 지점 생성 실패(바닥 %s): %s / %s / Zone=%s"),
+					PDLootFloor::ToString(Floor), *Point->GetActorNameOrLabel(), *BoxClass->GetName(), *LootZone.ToString());
+				++PointBadFloor;
+				Box->Destroy();
+				if (TArray<FEligiblePoint>* ZoneBackups = Backups.Find(LootZone); ZoneBackups && !ZoneBackups->IsEmpty())
+				{
+					Eligible.Add(ZoneBackups->Pop(EAllowShrinking::No));
+				}
+				continue;
+			}
+			++PointLeveled;
+			UE_LOG(LogPDSession, Log, TEXT("상자 지점 바닥 보정(%s): %s / %s / %.0fcm"),
+				PDLootFloor::ToString(Floor), *Point->GetActorNameOrLabel(), *BoxClass->GetName(), MovedCm);
+		}
 		if (NudgeCm > 0.0)
 		{
 			++PointNudged;
@@ -429,7 +466,7 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 	}
 	if (PointCount > 0)
 	{
-		UE_LOG(LogPDSession, Display, TEXT("상자 지점 배치: Raid=%s 시작인원=%d 지점=%d 생성=%d 비켜놓음=%d 막힘=%d"), *RaidId.ToString(), StartingPlayerCount, PointCount, PointSpawned, PointNudged, PointBlocked);
+		UE_LOG(LogPDSession, Display, TEXT("상자 지점 배치: Raid=%s 시작인원=%d 지점=%d 생성=%d 비켜놓음=%d 막힘=%d 바닥보정=%d 바닥불량=%d"), *RaidId.ToString(), StartingPlayerCount, PointCount, PointSpawned, PointNudged, PointBlocked, PointLeveled, PointBadFloor);
 	}
 	if (Budget)
 	{
