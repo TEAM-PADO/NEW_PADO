@@ -188,9 +188,16 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };
 	const APlayerController* Viewer = Data.GetOwningPlayerController();
 	const bool bSpectating = !bPreview && State && Viewer && Viewer->IsInState(NAME_Spectating);
+	// 결과 RPC와 참가자 복제 도착 순서가 달라도 마지막 탈출자의 HUD에 관전 안내를 띄우지 않는다.
+	const bool bHasRemainingTeammate = bSpectating && State->GetRaidParticipants().ContainsByPredicate(
+		[Viewer](const FPDRaidParticipant& Participant)
+		{
+			return IsValid(Participant.PlayerState) && Participant.PlayerState != Viewer->PlayerState
+				&& !Participant.bLeaving && Participant.IsUnresolved();
+		});
 	auto* SpectatingGroup = Find<UVerticalBox>(this, TEXT("Group_Spectating"));
-	Show(SpectatingGroup, bSpectating);
-	if (bSpectating && SpectatingGroup)
+	Show(SpectatingGroup, bHasRemainingTeammate);
+	if (bHasRemainingTeammate && SpectatingGroup)
 	{
 		const auto* ViewedPawn = Cast<APawn>(Viewer->GetViewTarget());
 		const auto* ViewedPlayer = IsValid(ViewedPawn) ? ViewedPawn->GetPlayerState() : nullptr;
