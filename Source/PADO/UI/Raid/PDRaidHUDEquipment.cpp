@@ -48,13 +48,21 @@ namespace
 		if (Image->GetColorAndOpacity() != Color) Image->SetColorAndOpacity(Color);
 	}
 
-	void SetAmmoTextStyle(UTextBlock* Text, const FLinearColor& Color, FName Typeface)
+	void SetAmmoTextStyle(UTextBlock* Text, const FLinearColor& Color, FName Typeface, const UObject* FontObject)
 	{
 		if (!Text) return;
 		if (Text->GetColorAndOpacity() != FSlateColor(Color)) Text->SetColorAndOpacity(FSlateColor(Color));
-		if (Text->GetFont().TypefaceFontName == Typeface) return;
 		FSlateFontInfo Font = Text->GetFont();
-		Font.TypefaceFontName = Typeface;
+		if (FontObject)
+		{
+			if (Font.FontObject == FontObject) return;
+			Font.FontObject = FontObject;
+		}
+		else
+		{
+			if (Font.TypefaceFontName == Typeface) return;
+			Font.TypefaceFontName = Typeface;
+		}
 		Text->SetFont(Font);
 	}
 }
@@ -202,8 +210,9 @@ void UPDRaidHUDWidget::RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data,
 		ShowIfChanged(Selection, bFocused);
 		const auto Color = bFocused ? FocusColor : LabelColor;
 		const FName Typeface = bFocused ? Presentation.AmmoFocusedTypeface : Presentation.AmmoNormalTypeface;
-		SetAmmoTextStyle(Row.Name.Get(), Color, Typeface);
-		SetAmmoTextStyle(Row.Value.Get(), Color, Typeface);
+		const UObject* FontObject = bFocused ? Presentation.AmmoFocusedFont.Get() : Presentation.AmmoNormalFont.Get();
+		SetAmmoTextStyle(Row.Name.Get(), Color, Typeface, FontObject);
+		SetAmmoTextStyle(Row.Value.Get(), Color, Typeface, FontObject);
 	}
 
 	ShowIfChanged(ExitList.Get(), bShowExitList);

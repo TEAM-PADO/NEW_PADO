@@ -26,6 +26,9 @@ struct FPDRaidHUDPresentation
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor AmmoFocusedColor = FLinearColor(1.f, .76473f, .669635f, 1.f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName AmmoNormalTypeface = TEXT("Medium");
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName AmmoFocusedTypeface = TEXT("Bold");
+	/** 한 굵기만 든 글꼴(Pretendard 등)은 Typeface 이름으로 굵기를 바꿀 수 없다. 지정하면 Typeface 대신 글꼴 자체를 바꾼다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (AllowedClasses = "/Script/Engine.Font")) TObjectPtr<const UObject> AmmoNormalFont;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (AllowedClasses = "/Script/Engine.Font")) TObjectPtr<const UObject> AmmoFocusedFont;
 };
 
 UENUM(BlueprintType)
