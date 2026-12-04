@@ -5,6 +5,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -520,7 +521,14 @@ void UPDHealthComponent::ApplyLifeState()
 			Character->ReleaseBelongingsOnDeath();
 		}
 
-		if (!TryPlayDeathAnimation()) TryStartRagdoll();
+		if (Character->ShouldSkipDeathPresentation())
+		{
+			FreezeForSkippedDeathPresentation();
+		}
+		else if (!TryPlayDeathAnimation())
+		{
+			TryStartRagdoll();
+		}
 
 		// 튜토리얼에서 플레이어가 쓰러지면 잠시 뒤 로딩창과 함께 튜토리얼을 처음부터 다시 연다.
 		if (Character->HasAuthority() && Character->IsPlayerControlled() && UPDTutorialSubsystem::IsTutorialWorld(Character))
@@ -591,6 +599,37 @@ USkeletalMeshComponent* UPDHealthComponent::GetRagdollMesh() const
 	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(
 		RagdollMeshComponent.GetComponent(GetOwner()));
 	return IsValid(Mesh) && Mesh->GetOwner() == Character ? Mesh : nullptr;
+}
+
+void UPDHealthComponent::FreezeForSkippedDeathPresentation()
+{
+	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (!Character)
+	{
+		return;
+	}
+	// 사망 모션·래그돌 대신 그 자리에서 멈춘다. 다른 연출(엔딩 영상)이 화면을 덮을 때까지 몸이 넘어지지 않는다.
+	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->ClearAccumulatedForces();
+		Movement->DisableMovement();
+	}
+	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	TArray<USkeletalMeshComponent*> Meshes;
+	Character->GetComponents<USkeletalMeshComponent>(Meshes);
+	for (USkeletalMeshComponent* Mesh : Meshes)
+	{
+		if (!Mesh) continue;
+		if (UAnimInstance* Anim = Mesh->GetAnimInstance())
+		{
+			Anim->Montage_Pause(nullptr);
+		}
+		Mesh->bPauseAnims = true;
+	}
 }
 
 bool UPDHealthComponent::TryPlayDeathAnimation()

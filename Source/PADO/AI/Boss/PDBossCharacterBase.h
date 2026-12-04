@@ -64,6 +64,13 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="PADO|Boss")
 	FPDBossDiedSignature OnBossDied;
 
+	/**
+	 * 최종 보스 처치가 엔딩 영상으로 바로 이어지면 사망 모션·래그돌을 재생하지 않는다(영상이 사망 연출을 대신함).
+	 * 서버는 RaidGameMode의 결정을 따르고, 클라이언트는 엔딩 RPC보다 사망 복제가 먼저 와도 모션이 보이지 않게
+	 * 같은 설정·레이드 상태로 판단한다.
+	 */
+	virtual bool ShouldSkipDeathPresentation() const override;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

@@ -175,6 +175,8 @@ private:
     void RemoveStateTags();
     void TryStartRagdoll();
     bool TryPlayDeathAnimation();
+    /** 사망 연출을 건너뛸 때(최종 보스 엔딩) 모션·래그돌 없이 그 자리에서 멈춘다. */
+    void FreezeForSkippedDeathPresentation();
     /** 보이는 몸이 따로 있으면 총알을 그 몸이 받게 한다. 다른 채널은 애니메이션 원본이 그대로 맡는다. */
     void ConfigureHitBody();
     void BroadcastLifeStateChanged(EPDLifeState PreviousState);

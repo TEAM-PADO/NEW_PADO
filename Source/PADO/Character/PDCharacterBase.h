@@ -120,6 +120,12 @@ public:
 	 */
 	void ReleaseBelongingsOnDeath();
 
+	/**
+	 * 사망 연출(사망 모션·래그돌)을 건너뛰고 그 자리에서 멈출지. 서버와 각 클라이언트에서 따로 묻는다.
+	 * 최종 보스 처치가 엔딩 컷신으로 바로 이어질 때처럼 다른 연출이 사망을 대신하는 경우에 켠다.
+	 */
+	virtual bool ShouldSkipDeathPresentation() const { return false; }
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
