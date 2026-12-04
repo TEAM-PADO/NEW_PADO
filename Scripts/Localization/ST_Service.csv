@@ -135,7 +135,7 @@ Quest.Quest_FirstAmmo.Title,화약부터
 Quest.Quest_FirstAmmo.Accept,일반탄은 조끼 입은 놈한테 반도 안 들어가. 화약 두 개만 챙겨 와. 더 센 탄을 만들어 주마.
 Quest.Quest_FirstAmmo.Complete,이 정도면 됐어. 이제 고급탄은 내가 만들어 주거나 리비아한테서 살 수 있을 거야. 탄두는 네가 구해 와야 한다.
 Quest.Quest_FirstCore.Title,네 조각의 값
-Quest.Quest_FirstCore.Accept,가져온 물자를 다음 원정에도 남기는 방법이 있어요. 코어 조각 네 개를 가져오면 정제부터 보여드릴게요.
+Quest.Quest_FirstCore.Accept,코어 조각 네 개를 모아 오면 하나로 정제해 드릴게요. 어디에 쓸지는 그다음에 같이 정해요.
 Quest.Quest_FirstCore.Complete,"정제됐어요. 이 코어를 어느 연구에 쓸지는 직접 골라 주세요. 그리고 서쪽 끝 무너진 구역, 붕괴지에서 총성이 들린다는 이야기가 있어요. 그곳을 지키는 사냥꾼 이야기를 해야겠어요."
 Quest.Quest_Shotgun.Title,가까운 거리
 Quest.Quest_Shotgun.Accept,골목 모퉁이에서 마주치면 긴 설명할 시간은 없지. 가까이서 쓸 걸 맞춰 주마.
@@ -143,24 +143,24 @@ Quest.Quest_Shotgun.Complete,샷건이야. 탄도 두 번 장전할 만큼 챙�
 Quest.Quest_Rifle.Title,거리를 두는 법
 Quest.Quest_Rifle.Accept,멀리 있는 상대를 보겠다고 도로 한가운데 서 있지는 마. 화기는 내가 준비할 테니 엄폐는 네가 골라.
 Quest.Quest_Rifle.Complete,"라이플과 탄 두 탄창이다. 싸울 거리도, 물러날 거리도 네가 정해."
-Quest.Quest_Sniper.Title,스나이퍼
+Quest.Quest_Sniper.Title,조준경 너머
 Quest.Quest_Sniper.Accept,멀리서 쏘는 놈들한테는 너도 멀리서 쏴. 조준경에 들어갈 광학 부품부터 구해 와.
 Quest.Quest_Sniper.Complete,아껴 쏴. 탄이 비싸.
 Quest.Quest_ArmorT2.Title,한 겹 더
-Quest.Quest_ArmorT2.Accept,무기를 마련했으면 네 몸을 챙길 차례야. 필요한 재료를 적어 둘게.
+Quest.Quest_ArmorT2.Accept,약상자는 채웠으니 이제 네 몸을 챙길 차례야. 필요한 재료를 적어 둘게.
 Quest.Quest_ArmorT2.Complete,전술 조끼야. 헬멧도 준비할 수 있게 해 뒀어. 그래도 맞아 가면서 싸우라는 뜻은 아니야.
 Quest.Quest_BackpackT2.Title,챙겨 올 자리
 Quest.Quest_BackpackT2.Accept,좋은 걸 찾고도 내려놓는 건 아깝잖아. 가방을 하나 맞춰 보자.
 Quest.Quest_BackpackT2.Complete,전술 가방이야. 자리가 늘었다고 꼭 끝까지 채우고 돌아올 필요는 없어.
-Quest.Quest_ArmorT3.Title,3단계 방어구
+Quest.Quest_ArmorT3.Title,한 겹으로는 부족해
 Quest.Quest_ArmorT3.Accept,카르카스 놈들 탄은 조끼를 뚫어. 더 두꺼운 걸 받으려면 재료부터 가져와. 세라믹 판은 거기 금고나 장갑 입은 놈한테서 나와.
-Quest.Quest_ArmorT3.Complete,"3단계가 들어왔어. 비싸다고 투덜대지 마, 살아 돌아오는 값이니까."
-Quest.Quest_BackpackT3.Title,3단계 가방
+Quest.Quest_ArmorT3.Complete,"중장갑 조끼가 들어왔어. 비싸다고 투덜대지 마, 살아 돌아오는 값이니까."
+Quest.Quest_BackpackT3.Title,통째로 담아 올 자리
 Quest.Quest_BackpackT3.Accept,멀리까지 갔다 오면서 반은 버리고 오더라. 큰 가방 견본 재료 좀 모아 와.
 Quest.Quest_BackpackT3.Complete,이 정도면 카르카스 창고를 통째로 담아 오겠네.
 Quest.Quest_Boss_CityHall.Title,붕괴지의 사냥꾼
-Quest.Quest_Boss_CityHall.Accept,붕괴지를 지키는 사냥꾼 말이에요. 의뢰를 받은 뒤 출격해서 그를 상대해 주세요.
-Quest.Quest_Boss_CityHall.Complete,사냥꾼 처치를 확인했어요. 이제 카르카스 원정을 준비할 수 있어요. 브루노 씨가 그가 쓰던 조준경 달린 소총도 만들 수 있겠다고 하더군요.
+Quest.Quest_Boss_CityHall.Accept,붕괴지를 지키는 사냥꾼 말이에요. 서쪽 끝까지 가 봐 주세요. 무리다 싶으면 돌아와도 괜찮아요.
+Quest.Quest_Boss_CityHall.Complete,사냥꾼 처치를 확인했어요. 이제 카르카스 원정을 준비할 수 있어요. 브루노 씨가 사냥꾼이 쓰던 조준경 달린 소총도 만들 수 있겠다고 하더군요.
 Research.Research_MaxHealth.Title,최대 체력
 Research.Research_MaxHealth.Unit,HP
 Research.Research_HealAmount.Title,회복 아이템 회복량
@@ -177,16 +177,16 @@ Research.Research_CarryWeight.Title,휴대 무게 한도
 Research.Research_CarryWeight.Unit,kg
 Research.Research_RunNoise.Title,달리기 소리 반경
 Research.Research_RunNoise.Unit,m
-Quest.Quest_FirstAmmo.Briefing,브루노는 일반탄만으로는 조끼를 입은 상대를 버티기 어렵다고 말합니다. 화약을 가져오면 고급탄을 만들 준비를 해 주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요. 고급탄은 쓸 수 있는 총의 것부터 열립니다.
-Quest.Quest_FirstCore.Briefing,첫 귀환을 확인한 엘리오 박사는 다음 원정에 남길 수 있는 준비를 보여주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 코어 하나로 정제하고 연구를 시작하세요. 이후 코어 정제는 브루노가 맡습니다.
+Quest.Quest_FirstAmmo.Briefing,브루노는 일반탄만으로는 조끼를 입은 상대를 버티기 어렵다고 말합니다. 화약을 가져오면 고급탄을 만들 준비를 해 주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요.
+Quest.Quest_FirstCore.Briefing,첫 귀환을 확인한 엘리오 박사는 가져온 물자를 다음 원정의 힘으로 바꾸는 법을 보여 주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 코어 하나로 정제하고 연구를 시작하세요. 이후 코어 정제는 브루노가 맡습니다.
 Quest.Quest_Shotgun.Briefing,좁은 골목에서는 상대와 거리를 벌리기 어려울 때가 있습니다. 브루노가 가까운 거리에서 쓸 샷건을 준비해 주기로 했습니다. 금속 조각과 장비 부품을 가져오세요.
 Quest.Quest_Rifle.Briefing,넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 격발 부품 두 개를 전달하세요.
-Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 격발 부품 두 개와 광학 부품, 정밀 부품을 하나씩 모아 브루노에게 전달하세요. 광학 부품과 정밀 부품은 카르카스 동쪽에서 구하기 쉽습니다."
-Quest.Quest_ArmorT2.Briefing,"리비아는 이제 화기만큼 보호 장비도 챙길 때라고 말합니다. 보강판과 직물, 강화 섬유를 모아 전술 조끼를 준비하세요. 더 위험한 곳으로 가기 위한 준비지만, 이 부탁을 마쳐야만 붕괴지에 갈 수 있는 것은 아닙니다."
+Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 스나이퍼 제작을 준비합니다. 격발 부품 두 개와 광학 부품, 정밀 부품을 하나씩 모아 브루노에게 전달하세요. 광학 부품과 정밀 부품은 카르카스 동쪽에서 구하기 쉽습니다."
+Quest.Quest_ArmorT2.Briefing,"약상자를 채운 리비아는 이제 보호 장비도 챙길 때라고 말합니다. 보강판과 직물, 강화 섬유를 모아 전술 조끼를 준비하세요."
 Quest.Quest_BackpackT2.Briefing,"물자를 발견하고도 넣을 자리가 없어 두고 오는 일이 생깁니다. 리비아가 수납과 휴대에 여유가 있는 전술 가방을 준비해 주기로 했습니다. 직물과 강화 섬유, 프레임 부품을 전달하세요."
 Quest.Quest_ArmorT3.Briefing,"카르카스의 강한 위협에 대비할 상위 방어구를 준비합니다. 보강판과 강화 섬유, 그리고 카르카스에서 나오는 세라믹 판을 리비아에게 전달하세요."
 Quest.Quest_BackpackT3.Briefing,더 많은 물품을 회수할 수 있는 상위 가방을 준비합니다. 카르카스 서쪽에서 구하기 쉬운 강화 섬유와 프레임 부품을 모아 리비아에게 전달하세요.
-Quest.Quest_Boss_CityHall.Briefing,"서쪽 끝의 무너진 구역, 붕괴지에는 접근하는 원정자를 노리는 사냥꾼이 있습니다. 엘리오 박사는 서쪽 길을 지나는 원정자들이 계속 사냥꾼의 위협을 받을 것으로 봅니다. 의뢰를 수락한 뒤 붕괴지의 사냥꾼을 상대하세요. 처치가 확인되면 카르카스 원정을 떠날 수 있습니다."
+Quest.Quest_Boss_CityHall.Briefing,"서쪽 끝의 무너진 구역, 붕괴지에는 다가오는 패스파인더를 노리는 사냥꾼이 있습니다. 엘리오 박사는 그대로 두면 서쪽 길을 오가는 패스파인더들이 계속 위협받을 거라고 봅니다. 붕괴지로 출격해 사냥꾼을 상대하세요. 처치가 확인되면 카르카스 원정을 떠날 수 있습니다."
 Item.Item.Id.Consumable.Medkit,대형 회복 주사
 Item.Item.Id.Material.Record.WestMaintenance,서쪽 정비 기록
 Item.Item.Id.Material.Record.ProtectiveEquipment,보호장비 자료
@@ -198,8 +198,8 @@ Quest.Quest_FirstReturn.Briefing,엘리오 박사는 첫 원정에서 돌아오�
 Quest.Quest_PrivacyCurtain.Title,가림막 하나쯤
 Quest.Quest_PrivacyCurtain.Accept,쓸 만한 천이 남으면 두 장만 부탁해. 이번엔 가방 만들려는 건 아니야.
 Quest.Quest_PrivacyCurtain.Complete,"고마워. 별것 아닌데, 이런 게 있으면 하루가 조금 낫더라. 회복 주사 두 개 챙겨 가."
-Quest.Quest_PrivacyCurtain.Briefing,"리비아는 모두가 오가는 캠프에도 잠깐 혼자 있을 자리가 필요하다고 생각합니다. 튼튼한 장비를 만들 천이 아니라, 시선을 조금 가려 줄 천이면 된다고 합니다. 바스타티아에서 남는 직물 두 개를 가져다주세요."
-Quest.Quest_PrivacyCurtain.Record,리비아에게 가림막을 만들 직물을 전달했다. 캠프의 부탁이 모두 다음 원정을 위한 것은 아니다.
+Quest.Quest_PrivacyCurtain.Briefing,"리비아는 모두가 오가는 정거장에도 잠깐 혼자 있을 자리가 필요하다고 생각합니다. 튼튼한 장비를 만들 천이 아니라, 시선을 조금 가려 줄 천이면 된다고 합니다. 바스타티아에서 남는 직물 두 개를 가져다주세요."
+Quest.Quest_PrivacyCurtain.Record,리비아에게 가림막을 만들 직물을 전달했다. 정거장의 부탁이 모두 다음 원정을 위한 것은 아니다.
 Quest.Quest_OldToolbox.Title,버리기엔 아직
 Quest.Quest_OldToolbox.Accept,공구함 경첩이 또 벌어졌어. 금속 조각하고 장비 부품 좀 가져다줘. 덕트 테이프도 두 개. 경첩은 일단 그걸로 감아 둬야겠어.
 Quest.Quest_OldToolbox.Complete,이제 닫히네. 남은 부품으로는 수류탄을 만들어 봤다. 필요하면 말해.
@@ -213,12 +213,12 @@ Quest.Quest_PersonalCuriosity.Record,엘리오 박사의 개인적인 호기심�
 Quest.Quest_GunfireBehind.Title,등 뒤의 총성
 Quest.Quest_GunfireBehind.Accept,물건을 찾는 것만큼 무사히 들고 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘. 놈들이 쓰는 총도 좀 봐 두고.
 Quest.Quest_GunfireBehind.Complete,"수고했다. 놈들 총은 나도 따라 만들 수 있겠어. WF-03, 반동이 얌전한 물건이야. 재료만 가져와."
-Quest.Quest_GunfireBehind.Briefing,브루노는 원정자들이 물자를 가지고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요. 자경단 일부가 들고 다니는 소총 WF-03도 브루노가 눈여겨보고 있습니다.
+Quest.Quest_GunfireBehind.Briefing,브루노는 패스파인더들이 물자를 들고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요. 자경단 일부가 들고 다니는 소총 WF-03도 브루노가 눈여겨보고 있습니다.
 Quest.Quest_ParkRoundTrip.Title,들렀다 가는 길
 Quest.Quest_ParkRoundTrip.Accept,이제 공원 근처를 지나서 돌아오는 길을 한번 확인해 주세요. 둘레길 어느 쪽에서 들러도 괜찮아요.
 Quest.Quest_ParkRoundTrip.Complete,공원 옆길을 지나 돌아올 수 있었군요. 다음에 그쪽으로 가는 사람들에게도 알려 둘게요.
 Quest.Quest_ParkRoundTrip.Briefing,사냥꾼을 상대하고 돌아왔지만 공원 둘레길이 실제로 오가기 편한지는 아직 모릅니다. 엘리오 박사는 공원 근처에 들렀다가 같은 원정에서 무사히 돌아와 달라고 부탁합니다.
-Quest.Quest_Boss_CityHall.Record,붕괴지의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.
+Quest.Quest_Boss_CityHall.Record,붕괴지의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 바스타티아에는 앞으로도 다시 오게 될 것이다.
 Quest.Quest_OldWorkshop.Title,오래된 거래처
 Quest.Quest_OldWorkshop.Briefing,공구함을 고친 브루노가 바스타티아 주민들과 물건과 부품을 주고받던 지하 공방을 떠올립니다. 시작 지점에서 가장 먼 쪽 건물의 낮은 계단으로 내려가세요. 입구 벽의 낡은 공방 간판과 작업대 위 라디오가 그곳을 알아볼 단서입니다.
 Quest.Quest_OldWorkshop.Accept,"그 공방은 시작 지점에서 가장 먼 쪽 건물 지하에 있었어. 계단 입구 벽에 낡은 공방 간판이 있고, 작업대엔 라디오를 뒀지. 아직 남아 있는지 봐 줘."
@@ -226,20 +226,20 @@ Quest.Quest_OldWorkshop.Complete,다 부서져 있었군. 거긴 우리 물건�
 Quest.Quest_OldWorkshop.Record,원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다.
 Quest.Quest_CarcassEliteZombie.Title,던지는 좀비
 Quest.Quest_CarcassEliteZombie.Accept,"보고서에 좀비가 날아들었다고 적혀 있었어요. 처음엔 잘못 본 줄 알았는데, 큰 개체가 다른 좀비를 집어 던지는 걸 봤다고 하더군요."
-Quest.Quest_CarcassEliteZombie.Complete,앞으로는 좀비 한 마리만 보여도 가까이 가기 전에 주위를 살펴야겠네요. 말씀해 주신 건 다음 원정자들에게도 전해 둘게요.
-Quest.Quest_CarcassEliteZombie.Briefing,카르카스 남쪽에서 덩치 큰 엘리트 좀비를 찾아 처치하세요.
+Quest.Quest_CarcassEliteZombie.Complete,앞으로는 좀비 한 마리만 보여도 가까이 가기 전에 주위를 살펴야겠네요. 말씀해 주신 건 다른 패스파인더들에게도 전해 둘게요.
+Quest.Quest_CarcassEliteZombie.Briefing,엘리오 박사는 큰 좀비가 다른 좀비를 집어 던진다는 보고를 아직 믿기 어려워합니다. 카르카스 남쪽에서 좀비를 던지는 큰 좀비를 찾아 처치하세요.
 Quest.Quest_CarcassEliteRaider.Title,불을 뿜는 약탈자
-Quest.Quest_CarcassEliteRaider.Accept,카르카스에 대해 처음 들었을 때부터 저 동굴 안쪽이 궁금했어요. 입구를 보러 간 원정자들도 북쪽 길목에서 발길을 돌렸고요.
+Quest.Quest_CarcassEliteRaider.Accept,카르카스에 대해 처음 들었을 때부터 저 동굴 안쪽이 궁금했어요. 입구를 보러 간 패스파인더들도 북쪽 길목에서 발길을 돌렸고요.
 Quest.Quest_CarcassEliteRaider.Complete,덕분에 동굴 입구 가까이까지 가 볼 수 있겠어요. 멀리서 봐서는 바위가 얼마나 깊이 들어앉았는지도 알 수 없었거든요.
-Quest.Quest_CarcassEliteRaider.Briefing,카르카스 북쪽 길목에서 화염방사기를 든 엘리트 약탈자를 찾아 처치하세요.
+Quest.Quest_CarcassEliteRaider.Briefing,엘리오 박사는 동굴 입구를 보러 간 패스파인더들이 북쪽 길목에서 번번이 발길을 돌렸다고 합니다. 카르카스 북쪽 길목에서 화염방사기 약탈자를 찾아 처치하세요.
 Quest.Quest_CarcassCaveEntry.Title,동굴 진입
 Quest.Quest_CarcassCaveEntry.Accept,막힌 입구 너머는 아직 아는 게 없어요. 이번엔 설치까지만 해 두고 돌아와 주세요. 길을 여는 건 돌아온 뒤에 하죠.
 Quest.Quest_CarcassCaveEntry.Complete,기다리는 동안 지도에서 그 두 곳만 몇 번이나 들여다봤어요. 직접 돌아와 얘기해 주니 이제야 마음이 놓이네요.
-Quest.Quest_CarcassCaveEntry.Briefing,창고에 지급된 TNT 두 개를 가방에 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고 같은 레이드에서 탈출하세요. TNT가 더 필요하면 리비아 상점에서 구할 수 있습니다.
+Quest.Quest_CarcassCaveEntry.Briefing,창고에 지급된 TNT 두 개를 가방에 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고 같은 원정에서 탈출하세요. TNT가 더 필요하면 리비아 상점에서 구할 수 있습니다.
 Quest.Quest_CarcassOcto.Title,동굴의 옥토
 Quest.Quest_CarcassOcto.Accept,입구 너머는 제가 안내해 드릴 수 없어요. 함께 들어갈 분들과 어디서 돌아설지부터 얘기해 주세요.
 Quest.Quest_CarcassOcto.Complete,바스타티아에서 첫 원정을 떠날 때 돌아오는 길부터 익혀 달라고 했죠. 이번에도 돌아와 줘서 고마워요.
-Quest.Quest_CarcassOcto.Briefing,카르카스 동굴의 옥토를 처치하세요. 출격하는 파티원 모두가 이 의뢰를 진행 중이거나 완료했다면 두 입구가 열립니다. 완료한 뒤에도 다시 들어가 옥토를 사냥할 수 있습니다.
+Quest.Quest_CarcassOcto.Briefing,막혔던 동굴 입구 너머에 옥토가 자리 잡고 있습니다. 카르카스 동굴의 옥토를 처치하세요. 출격하는 파티원 모두가 이 의뢰를 진행 중이거나 완료했다면 두 입구가 열립니다. 완료한 뒤에도 다시 들어가 옥토를 사냥할 수 있습니다.
 Item.Item.Id.Quest.TNT,TNT
 Quest.Quest_CarcassArmoredRaider.Title,두꺼운 조끼
 Quest.Quest_CarcassArmoredRaider.Accept,카르카스 서쪽에 조끼를 두껍게 껴입은 놈이 하나 있대. 웬만한 탄은 다 막아 낸다더라. 그놈만 치워 주면 철갑탄 들여올 길을 뚫어 볼게.
@@ -251,13 +251,13 @@ Item.Item.Id.Ammo.Rifle.ArmorPiercing,라이플 철갑탄
 Item.Item.Id.Ammo.Sniper.ArmorPiercing,스나이퍼 철갑탄
 Quest.Quest_MedicineBox.Title,약상자 채우기
 Quest.Quest_MedicineBox.Accept,"작은 주사는 어떻게든 구하는데, 큰 건 약이 모자라서 못 들여놔. 의약품 네 개만 찾아다 줘. 보급 상자나 캐비닛에 있을 거야."
-Quest.Quest_MedicineBox.Complete,"이 정도면 됐어. 대형 회복 주사, 이제 나한테서 살 수 있고 브루노한테 재료를 주면 만들어도 줘. 하나는 그냥 가져가."
+Quest.Quest_MedicineBox.Complete,"이 정도면 됐어. 대형 회복 주사, 이제 나한테서 살 수 있고 브루노한테 재료를 주면 만들어 줄 거야. 하나는 그냥 가져가."
 Quest.Quest_MedicineBox.Briefing,리비아의 약상자가 비어 갑니다. 바스타티아의 보급 상자와 캐비닛에서 의약품 네 개를 찾아 가져다주세요. 약이 채워지면 한 번에 크게 회복하는 대형 회복 주사를 들여놓을 수 있습니다.
 Quest.Quest_MedicineBox.Record,리비아의 약상자를 채웠다. 큰 상처에 쓸 주사를 구할 수 있게 되었다.
 Quest.Quest_KS1Custom.Title,손본 총
-Quest.Quest_KS1Custom.Accept,두꺼운 조끼 입은 놈이 들고 다니는 총 봤나. 연사가 빠르게 손봐 놨더군. 정밀 부품하고 격발 부품을 가져오면 나도 그렇게 만들어 주지.
+Quest.Quest_KS1Custom.Accept,"두꺼운 조끼 입은 놈이 들고 다닌다는 총, 소문 들었나. 연사가 빠르게 손봐 놨다더군. 정밀 부품하고 격발 부품을 가져오면 나도 그렇게 만들어 주지."
 Quest.Quest_KS1Custom.Complete,"됐다. KS1 개조형, 이제 재료만 있으면 만들어 준다. 빨리 쏘는 만큼 탄도 빨리 떨어지니까 그건 네가 챙겨."
-Quest.Quest_KS1Custom.Briefing,화염 약탈자를 쓰러뜨렸다는 소식에 브루노는 장갑 약탈자가 들고 다니는 개조 소총을 떠올립니다. 정밀 부품 두 개와 격발 부품 두 개를 가져다주면 같은 방식으로 손본 KS1을 만들 수 있게 됩니다.
+Quest.Quest_KS1Custom.Briefing,화염방사기 약탈자를 쓰러뜨렸다는 소식에 브루노는 카르카스 서쪽의 장갑 약탈자가 들고 다닌다는 개조 소총 이야기를 꺼냅니다. 정밀 부품 두 개와 격발 부품 두 개를 가져다주면 같은 방식으로 손본 KS1을 만들 수 있게 됩니다.
 Quest.Quest_CarcassZombieHorde.Title,좀비 떼
 Quest.Quest_CarcassZombieHorde.Accept,카르카스는 좀비가 떼로 다닌다며. 열 마리쯤 잡아 보고 탄이 얼마나 드는지 알려 줘. 그래야 내가 뭘 만들어 둘지 알지.
 Quest.Quest_CarcassZombieHorde.Complete,"열 마리에 그만큼 썼단 말이지. 알았다, 고급탄을 좀 챙겨 주마. 떼로 올 땐 아끼지 말고 써."
@@ -273,10 +273,10 @@ Item.Item.Id.Material.CeramicPlate,세라믹 판
 Quest.Quest_SupplyPrep.Title,출발 전 챙김
 Quest.Quest_SupplyPrep.Accept,"출격 상자에 권총이랑 탄만 있으면 다쳤을 때 버티기 힘들잖아. 직물 셋, 의약품 둘만 가져와. 주사 하나씩은 꼭 넣어 둘게."
 Quest.Quest_SupplyPrep.Complete,됐어. 다음 출격부터 상자에 네 몫으로 소형 주사가 하나 더 들어갈 거야. 같이 가는 사람도 이걸 끝내면 똑같이 챙겨 줄게.
-Quest.Quest_SupplyPrep.Briefing,리비아는 출격 보급 상자에 권총과 탄만 들어 있는 게 마음에 걸린다고 합니다. 직물과 의약품을 가져다주면 다음 출격부터 보급 상자에 소형 회복 주사를 하나씩 더 넣어 두겠다고 합니다. 주사는 이 의뢰를 끝낸 사람 몫만큼 들어갑니다.
+Quest.Quest_SupplyPrep.Briefing,리비아는 출격 보급 상자에 권총과 탄만 들어 있는 게 마음에 걸린다고 합니다. 직물과 의약품을 가져다주면 다음 출격부터 보급 상자에 소형 회복 주사를 하나씩 더 넣어 두겠다고 합니다. 주사는 이 의뢰를 끝낸 사람의 상자에만 들어갑니다.
 Quest.Quest_SupplyPrep.Record,리비아에게 직물과 의약품을 건넸다. 출격 보급 상자에 내 몫의 소형 회복 주사가 하나 더 들어간다.
 Quest.Quest_SupplyRifle.Title,상자 속 라이플
-Quest.Quest_SupplyRifle.Accept,브루노가 라이플을 고칠 줄 알게 됐다며? 그럼 출격 상자에 권총 말고 라이플을 넣자. 화약 넷이랑 격발 부품 둘만 구해 와.
+Quest.Quest_SupplyRifle.Accept,브루노가 라이플을 만들 줄 알게 됐다며? 그럼 출격 상자에 권총 말고 라이플을 넣자. 화약 넷이랑 격발 부품 둘만 구해 와.
 Quest.Quest_SupplyRifle.Complete,이제 네 몫은 권총 대신 라이플이야. 탄도 라이플탄으로 바꿔 넣어 둘게.
-Quest.Quest_SupplyRifle.Briefing,"브루노가 라이플을 손볼 수 있게 되자, 리비아는 출격 보급 상자의 권총을 라이플로 바꿔 보겠다고 합니다. 화약과 격발 부품을 모아 오면 다음 출격부터 보급 상자에 권총 대신 라이플과 라이플탄이 들어갑니다. 바뀌는 수는 이 의뢰를 끝낸 사람 수만큼입니다."
+Quest.Quest_SupplyRifle.Briefing,"브루노가 라이플을 만들 수 있게 되자, 리비아는 출격 보급 상자의 권총을 라이플로 바꿔 보겠다고 합니다. 화약과 격발 부품을 모아 오면 다음 출격부터 보급 상자에 권총 대신 라이플과 라이플탄이 들어갑니다. 이 의뢰를 끝낸 사람의 상자만 바뀝니다."
 Quest.Quest_SupplyRifle.Record,리비아에게 화약과 격발 부품을 건넸다. 출격 보급 상자에 내 몫은 권총 대신 라이플과 라이플탄이 들어간다.

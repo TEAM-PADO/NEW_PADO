@@ -13,8 +13,8 @@ RuinedCity,Extract,RuinedCity,바스타티아 거주구역,,,
 Region_Next,Extract,Region_Next,카르카스,,,
 Vastatia_FerrisWheel,Visit,RuinedCity,관람차 유원지,,,/Game/PADO/Levels/L_RaidVastatia_ETC.L_RaidVastatia_ETC:PersistentLevel.PDQuestVisitPoint_1
 Vastatia_CollapseOverlook,Visit,RuinedCity,붕괴지가 보이는 곳,,,/Game/PADO/Levels/L_RaidVastatia_ETC.L_RaidVastatia_ETC:PersistentLevel.PDQuestVisitPoint_2
-Carcass_EliteZombie,Kill,Region_Next,엘리트 좀비,/Game/PADO/AI/BluePrints/Zombie/Elite/BP_PDZombie_Elite.BP_PDZombie_Elite_C,,
-Carcass_EliteRaider,Kill,Region_Next,엘리트 약탈자,/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss.BP_PDRaiderBoss_C,,
+Carcass_EliteZombie,Kill,Region_Next,좀비를 던지는 큰 좀비,/Game/PADO/AI/BluePrints/Zombie/Elite/BP_PDZombie_Elite.BP_PDZombie_Elite_C,,
+Carcass_EliteRaider,Kill,Region_Next,화염방사기 약탈자,/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss.BP_PDRaiderBoss_C,,
 Carcass_Octo,Kill,Region_Next,옥토,/Script/PADO.PDOcto,,
 Carcass_ArmoredRaider,Kill,Region_Next,서쪽 장갑 약탈자,/Game/PADO/AI/BluePrints/Raider/BP_PDRaider.BP_PDRaider_C,,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_PDRaider_C_0
 Carcass_CaveCharge_A,Interact,Region_Next,동굴 입구 A,,,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.PDCaveChargePoint_0
