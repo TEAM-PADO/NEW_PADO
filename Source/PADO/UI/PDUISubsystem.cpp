@@ -20,6 +20,7 @@
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
 #include "UI/ViewModel/PDViewModelBase.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -340,7 +341,7 @@ bool UPDUISubsystem::RequestGameExit(bool bQuitApplication)
 		return false;
 	}
 	FString PackageName;
-	if (!bQuitApplication && !FPackageName::SearchForPackageOnDisk(GetDefault<UPDUISettings>()->MainMenuMap.ToString(), &PackageName))
+	if (!bQuitApplication && !UPDTutorialSubsystem::ResolveMapPackageName(GetDefault<UPDUISettings>()->MainMenuMap, PackageName))
 	{
 		UE_LOG(LogPDUI, Error, TEXT("Cannot resolve the main menu map."));
 		return false;

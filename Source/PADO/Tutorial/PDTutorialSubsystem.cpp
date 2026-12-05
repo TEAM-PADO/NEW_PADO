@@ -8,6 +8,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Settings/PDGameUserSettings.h"
 #include "TimerManager.h"
 #include "UI/PDUILog.h"
@@ -275,10 +276,33 @@ bool UPDTutorialSubsystem::ShouldRedirectToTutorial(const UWorld* World) const
 	return false;
 }
 
+bool UPDTutorialSubsystem::ResolveMapPackageName(const FName MapName, FString& OutPackageName)
+{
+	if (MapName.IsNone()) return false;
+	const FString Name = MapName.ToString();
+	if (!FPackageName::IsShortPackageName(Name))
+	{
+		OutPackageName = FPackageName::ObjectPathToPackageName(Name);
+		return FPackageName::DoesPackageExist(OutPackageName);
+	}
+	// 패키징 게임(IoStore)에서는 짧은 이름 디스크 검색이 쿠킹된 맵을 찾지 못한다. 게임 흐름 설정에 전체 경로로 적힌 맵과 이름이 같으면 그 경로를 쓴다.
+	const UPDGameFlowSettings* Flow = GetDefault<UPDGameFlowSettings>();
+	for (const TSoftObjectPtr<UWorld>* Map : {&Flow->MainMenuMap, &Flow->StationMap})
+	{
+		const FString LongName = Map->ToSoftObjectPath().GetLongPackageName();
+		if (!LongName.IsEmpty() && FPackageName::GetShortName(LongName).Equals(Name, ESearchCase::IgnoreCase))
+		{
+			OutPackageName = LongName;
+			return true;
+		}
+	}
+	return FPackageName::SearchForPackageOnDisk(Name, &OutPackageName);
+}
+
 bool UPDTutorialSubsystem::OpenConfiguredMap(const UObject* WorldContextObject, const FName MapName)
 {
 	FString PackageName;
-	if (!WorldContextObject || MapName.IsNone() || !FPackageName::SearchForPackageOnDisk(MapName.ToString(), &PackageName))
+	if (!WorldContextObject || !ResolveMapPackageName(MapName, PackageName))
 	{
 		return false;
 	}

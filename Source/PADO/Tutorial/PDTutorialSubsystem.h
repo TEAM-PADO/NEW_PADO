@@ -62,6 +62,9 @@ public:
 	/** 맵 이름이 튜토리얼 맵 이름과 같은지다. PIE 접두사(UEDPIE_0_)는 무시한다. */
 	static bool IsTutorialMapName(const FString& MapName, FName TutorialMap);
 
+	/** 설정의 맵 이름(짧은 이름 또는 /Game 경로)을 패키지 경로로 바꾼다. 짧은 이름 디스크 검색이 안 되는 패키징 게임에서도 동작한다. */
+	static bool ResolveMapPackageName(FName MapName, FString& OutPackageName);
+
 	/** 이 플레이어의 튜토리얼 무전 HUD를 찾거나 만든다. UPDUISettings::TutorialHUDClass가 없으면 nullptr이다. */
 	class UPDTutorialHUDWidget* FindOrCreateHUD(APlayerController* PlayerController);
 

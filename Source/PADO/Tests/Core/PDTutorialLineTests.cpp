@@ -20,6 +20,14 @@ bool FPDTutorialLineRulesTest::RunTest(const FString&)
 	TestFalse(TEXT("Main menu"), UPDTutorialSubsystem::IsTutorialMapName(TEXT("UEDPIE_0_L_MainMenu"), TEXT("L_Tutorial")));
 	TestFalse(TEXT("Disabled setting"), UPDTutorialSubsystem::IsTutorialMapName(TEXT("L_Tutorial"), NAME_None));
 
+	// 맵 경로 풀기: 패키징 게임처럼 짧은 이름 디스크 검색에 기대지 않고 설정의 전체 경로로 풀린다.
+	FString Resolved;
+	TestTrue(TEXT("Tutorial package path resolves"), UPDTutorialSubsystem::ResolveMapPackageName(TEXT("/Game/PADO/Levels/Tutorial/L_Tutorial"), Resolved));
+	TestEqual(TEXT("Tutorial package path"), Resolved, FString(TEXT("/Game/PADO/Levels/Tutorial/L_Tutorial")));
+	TestTrue(TEXT("Short main menu name resolves"), UPDTutorialSubsystem::ResolveMapPackageName(TEXT("L_MainMenu"), Resolved));
+	TestEqual(TEXT("Main menu uses the game flow path"), Resolved, FString(TEXT("/Game/PADO/Levels/L_MainMenu")));
+	TestFalse(TEXT("Empty map does not resolve"), UPDTutorialSubsystem::ResolveMapPackageName(NAME_None, Resolved));
+
 	// 자막 시간: 음성이 있으면 음성 길이에 여유를 더하고, 없으면 지정 시간을 쓴다.
 	FPDTutorialLine Line;
 	Line.Duration = 3.f;
