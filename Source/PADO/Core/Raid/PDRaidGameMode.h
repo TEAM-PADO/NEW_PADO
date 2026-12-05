@@ -208,6 +208,8 @@ private:
 		const FPDPersonalItemSnapshot& Before, const FPDPersonalItemSnapshot& Final, struct FPDRaidResultPresentation& Result) const;
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bPlayExtractionCinematic = false);
+	/** 숨긴 탈출 몸의 숨김·정지가 클라이언트에 복제된 뒤 충돌을 끄기까지의 시간(초)입니다. */
+	static constexpr float ExtractedBodyCollisionDelay = 1.f;
 	bool AreRaidResultsAcknowledged() const;
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();

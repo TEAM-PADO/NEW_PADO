@@ -20,6 +20,8 @@
 #include "Character/PDPlayerState.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -1264,9 +1266,27 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 	if (bHidePawn && Pawn)
 	{
 		/** 추출 몸을 파괴하면 HeldItem EndPlay가 물품을 바닥에 다시 만들 수 있어 월드 수명까지만 숨깁니다. */
+		/** 달리던 속도가 다른 화면에 남아 발소리가 이어지지 않게 먼저 멈춥니다. */
+		if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				Movement->StopMovementImmediately();
+				Movement->DisableMovement();
+			}
+		}
 		Pawn->SetActorHiddenInGame(true);
-		Pawn->SetActorEnableCollision(false);
 		Pawn->SetActorTickEnabled(false);
+		Pawn->ForceNetUpdate();
+		/**
+		 * 숨김과 충돌 끄기를 같은 틱에 하면 엔진 relevancy가 곧바로 이 몸을 빼서 숨김·정지가 다른 클라이언트에
+		 * 전달되지 않습니다. 숨김이 복제될 시간을 둔 뒤 충돌을 끕니다.
+		 */
+		FTimerHandle CollisionHandle;
+		GetWorldTimerManager().SetTimer(CollisionHandle, FTimerDelegate::CreateWeakLambda(Pawn, [Pawn]
+		{
+			Pawn->SetActorEnableCollision(false);
+		}), ExtractedBodyCollisionDelay, false);
 	}
 	if (Pawn)
 	{
