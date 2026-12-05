@@ -10,6 +10,8 @@
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/Item/PDWorldItemActor.h"
+#include "Character/PDCharacterBase.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDGameplayCueFragment, Log, All);
 
@@ -183,6 +185,15 @@ bool UPDExecuteGameplayCueFragment::Execute(
 	{
 		CueHitResult.Location = ItemSocketLocation;
 		CueHitResult.ImpactPoint = ItemSocketLocation;
+	}
+	/** 대상이 명중 연출용 재질을 정해 두었으면(드론의 금속 등) Cue Notify의 표면 조건이 그 재질을 보게 합니다. */
+	if (CueHit)
+	{
+		const APDCharacterBase* HitCharacter = Cast<APDCharacterBase>(CueHitResult.GetActor());
+		if (UPhysicalMaterial* ImpactMaterial = HitCharacter ? HitCharacter->GetImpactPhysicalMaterial() : nullptr)
+		{
+			CueHitResult.PhysMaterial = ImpactMaterial;
+		}
 	}
 
 	// Instigator는 논리적 주체(ASC 소유자)다. 연출 기준인 Cue 파라미터의
