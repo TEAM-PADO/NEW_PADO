@@ -308,4 +308,61 @@ bool FPDAIInventoryAmmoSupplyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Later inventory events cannot supply a corpse"), F.Inventory->CountByItemId(AmmoId), 0);
 	return true;
 }
+
+namespace PDAIInventoryTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AdvancedAmmoId, "Item.Id.Ammo.Test.AIInventory.Advanced");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(OtherCaliber, "Item.Caliber.Test.AIInventory.Other");
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAIInventoryStartingLoadedAmmoTest, "PADO.AI.Inventory.StartingLoadedAmmo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDAIInventoryStartingLoadedAmmoTest::RunTest(const FString& Parameters)
+{
+	using namespace PDAIInventoryTests;
+	FFixture F;
+	if (!TestTrue(*F.Error, F.bReady)) return false;
+	// 강한 적은 고급탄으로 시작한다. 예비탄도 같은 탄이라 첫 탄창 뒤에도 같은 탄으로 재장전한다.
+	UPDItemDefinition* Advanced = MakeDefinition(AdvancedAmmoId);
+	Advanced->MaxStackSize = 100;
+	UPDItemAmmoTrait* AdvancedTrait = NewObject<UPDItemAmmoTrait>(Advanced);
+	AdvancedTrait->Caliber = Caliber;
+	Advanced->Traits.Add(AdvancedTrait);
+	F.Catalog = NewObject<UPDItemCatalog>();
+	if (!TestTrue(*F.Error, F.Catalog->Initialize({F.Helmet, F.Weapon, F.Ammo, F.Heal, Advanced}, F.Error))) return false;
+	F.Inventory->SetCatalogOverride(F.Catalog);
+	UPDAIEquipmentPreset* Preset = NewObject<UPDAIEquipmentPreset>();
+	Preset->PrimaryWeapon = F.Weapon;
+	Preset->StartingLoadedAmmo = Advanced;
+	FPDAIStartingItem& Reserve = Preset->StartingItems.AddDefaulted_GetRef();
+	Reserve.Definition = Advanced;
+	Reserve.Quantity = 5;
+	Preset->AmmoSupplyPolicy = NewObject<UPDAIAmmoSupplyPolicy>(Preset);
+	F.Body->GetAIEquipmentComponent()->SetEquipmentPreset(Preset);
+	const FPDItemInstance* Primary = F.Inventory->GetEquipment().FindBySlot(0);
+	if (!TestNotNull(TEXT("Primary weapon granted"), Primary)) return false;
+	TestEqual(TEXT("New weapon starts with the preset ammunition"), Primary->LoadedAmmoItemId, AdvancedAmmoId.GetTag());
+	TestEqual(TEXT("Magazine still starts full"), Primary->LoadedAmmo, 3);
+	UPDHeldItemComponent* Hand = F.Body->GetHeldItemComponent();
+	APDWorldItemActor* Gun = Hand->GetHeldItem();
+	if (!TestNotNull(TEXT("Preset weapon held"), Gun)) return false;
+	UPDWeaponMagazineComponent* Magazine = Gun->GetMagazineComponent();
+	while (Magazine->GetCurrentMagazineAmmo() > 0) Magazine->TryConsumeRound();
+	TestTrue(TEXT("Empty magazine reloads from the matching reserve"), Hand->TryReloadHeldItem());
+	TestEqual(TEXT("Reload refills with the same ammunition"), Magazine->GetCurrentMagazineAmmo(), 3);
+	TestEqual(TEXT("Reserve is kept at its target"), F.Inventory->CountByItemId(AdvancedAmmoId), 5);
+	TestEqual(TEXT("No basic ammunition is involved"), F.Inventory->CountByItemId(AmmoId), 0);
+
+	// 무기에 맞지 않는 탄을 넣으면 무기의 시작 탄종으로 장전한다.
+	const UPDItemMagazineTrait* WeaponMagazine = F.Weapon->FindTrait<UPDItemMagazineTrait>();
+	if (!TestNotNull(TEXT("Weapon magazine trait"), WeaponMagazine)) return false;
+	AdvancedTrait->Caliber = OtherCaliber;
+	TestEqual(TEXT("Mismatched ammunition falls back to the weapon's starting ammunition"),
+		Preset->ResolveStartingLoadedAmmo(*WeaponMagazine, *F.Catalog), AmmoId.GetTag());
+	Preset->StartingLoadedAmmo = nullptr;
+	AdvancedTrait->Caliber = Caliber;
+	TestEqual(TEXT("Empty field keeps the weapon's starting ammunition"),
+		Preset->ResolveStartingLoadedAmmo(*WeaponMagazine, *F.Catalog), AmmoId.GetTag());
+	return true;
+}
 #endif

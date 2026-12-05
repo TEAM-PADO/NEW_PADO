@@ -88,9 +88,18 @@ public:
 	/** 빛줄기 밝기. 머티리얼의 BeamIntensity에 넣는다. 색은 조명 색을 따른다. */
 	UPROPERTY(EditAnywhere, Category="PADO|SearchLight|Beam", meta=(ClampMin="0.0"))
 	float BeamIntensity = 0.15f;
+	/**
+	 * 빛줄기를 벽·바닥에서 자른다. 매 프레임 빛 방향으로 선 추적(Visibility)해 처음 막히는 곳까지만 늘인다.
+	 * 켜면 BeamLength를 월드 거리(cm)로 보고, 액터를 키워도(스케일) 빛줄기 길이는 그대로 둔다.
+	 * 빛 자체가 벽을 넘지 않게 하려면 스포트 라이트의 Cast Shadows도 켠다. 기본은 꺼져 있다(레이드 탐조등은 그대로).
+	 */
+	UPROPERTY(EditAnywhere, Category="PADO|SearchLight|Beam")
+	bool bClipBeamToWalls = false;
 
 private:
 	void ApplyColor(const FLinearColor& Color);
+	/** bClipBeamToWalls일 때 빛줄기 길이(월드 cm)를 막히는 곳까지로 줄여 메시에 반영한다. */
+	void UpdateClippedBeam();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BeamMaterial;

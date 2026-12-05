@@ -380,6 +380,22 @@ void UPDLoadingScreenSubsystem::Show(const FString& MapName)
 	UE_LOG(LogPDUI, Log, TEXT("Loading screen shown (%s)."), *DestinationMap);
 }
 
+void UPDLoadingScreenSubsystem::ShowForTravel(const FString& MapName)
+{
+	if (bShowing)
+	{
+		SetDestination(MapName);
+	}
+	else
+	{
+		Show(MapName);
+	}
+	if (bShowing && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().Tick();
+	}
+}
+
 void UPDLoadingScreenSubsystem::Hide()
 {
 	if (!bShowing)

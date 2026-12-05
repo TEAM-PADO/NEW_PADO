@@ -48,13 +48,21 @@ namespace
 		if (Image->GetColorAndOpacity() != Color) Image->SetColorAndOpacity(Color);
 	}
 
-	void SetAmmoTextStyle(UTextBlock* Text, const FLinearColor& Color, FName Typeface)
+	void SetAmmoTextStyle(UTextBlock* Text, const FLinearColor& Color, FName Typeface, const UObject* FontObject)
 	{
 		if (!Text) return;
 		if (Text->GetColorAndOpacity() != FSlateColor(Color)) Text->SetColorAndOpacity(FSlateColor(Color));
-		if (Text->GetFont().TypefaceFontName == Typeface) return;
 		FSlateFontInfo Font = Text->GetFont();
-		Font.TypefaceFontName = Typeface;
+		if (FontObject)
+		{
+			if (Font.FontObject == FontObject) return;
+			Font.FontObject = FontObject;
+		}
+		else
+		{
+			if (Font.TypefaceFontName == Typeface) return;
+			Font.TypefaceFontName = Typeface;
+		}
 		Text->SetFont(Font);
 	}
 }
@@ -126,7 +134,7 @@ void UPDRaidHUDWidget::BindEquipmentAndLists()
 		ExitRows[I].Bind(Find<UUserWidget>(this, *FString::Printf(TEXT("ExitRow_%d"), I)));
 	ExitGauge = GetWidgetFromName(TEXT("Extraction_Gauge"));
 	ExitCountdown = Find<UTextBlock>(this, TEXT("Text_Extraction"));
-	ExitProgress = Find<UProgressBar>(this, TEXT("Bar_Extraction"));
+	ExitProgress = GetWidgetFromName(TEXT("Bar_Extraction"));
 	DisplayedAmmoCount.Reset();
 	DisplayedAmmoHintKey.Reset();
 	DisplayedExitTime.Reset();
@@ -146,6 +154,8 @@ void UPDRaidHUDWidget::RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data,
 		WeaponSlots[I].Refresh(Data.Weapons.IsValidIndex(I) ? &Data.Weapons[I] : nullptr,
 			Data.SelectedWeapon == I && Data.SelectedQuickslot == INDEX_NONE, true);
 	UpdateWeaponStack(Data, DeltaSeconds, bPreview);
+	RefreshKeyHints(Data);
+	RefreshBreathGauge(Data, bSpectating);
 
 	const auto ST = &UPDRaidHUDViewModel::Text;
 	const auto* Settings = GetDefault<UPDUISettings>();
@@ -200,8 +210,9 @@ void UPDRaidHUDWidget::RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data,
 		ShowIfChanged(Selection, bFocused);
 		const auto Color = bFocused ? FocusColor : LabelColor;
 		const FName Typeface = bFocused ? Presentation.AmmoFocusedTypeface : Presentation.AmmoNormalTypeface;
-		SetAmmoTextStyle(Row.Name.Get(), Color, Typeface);
-		SetAmmoTextStyle(Row.Value.Get(), Color, Typeface);
+		const UObject* FontObject = bFocused ? Presentation.AmmoFocusedFont.Get() : Presentation.AmmoNormalFont.Get();
+		SetAmmoTextStyle(Row.Name.Get(), Color, Typeface, FontObject);
+		SetAmmoTextStyle(Row.Value.Get(), Color, Typeface, FontObject);
 	}
 
 	ShowIfChanged(ExitList.Get(), bShowExitList);
@@ -237,9 +248,8 @@ void UPDRaidHUDWidget::RefreshExitGauge(const UPDRaidHUDViewModel& Data, const F
 		}
 		DisplayedExitTime = Data.ExtractionRemaining;
 	}
-	if (auto* Bar = ExitProgress.Get())
 	{
 		const float Percent = bExtracting ? FMath::Clamp(1.f - Data.ExtractionRemaining / Data.ExtractionDuration, 0.f, 1.f) : 0.f;
-		if (Bar->GetPercent() != Percent) Bar->SetPercent(Percent);
+		PDRaidHUDUMG::Percent(ExitProgress.Get(), Percent);
 	}
 }

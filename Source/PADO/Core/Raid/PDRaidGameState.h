@@ -90,6 +90,7 @@ private:
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
 	friend class FPDRaidBossClearTest;
+	friend class FPDRaidEndingTest;
 	friend class FPDRaidStartInfoTest;
 	friend class FPDRaidResultConfirmationTest;
 	friend class FPDAIKillCountTest;

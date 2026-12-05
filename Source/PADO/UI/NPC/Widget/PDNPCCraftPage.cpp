@@ -29,6 +29,8 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "Misc/ScopeExit.h"
+#include "UI/Inventory/PDItemStatRowWidget.h"
+#include "Components/PanelWidget.h"
 
 namespace
 {
@@ -122,7 +124,8 @@ void UPDNPCCraftPage::Refresh()
 		if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(nullptr); Hero->SetVisibility(ESlateVisibility::Collapsed); }
 		if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::Collapsed);
 		if (auto* Category = Cast<UCommonTextBlock>(Find(TEXT("CraftCategory")))) Category->SetText(FText::GetEmpty());
-		for (const TCHAR* Key : {TEXT("CraftDescription"), TEXT("CraftAttributes")})
+		if (UWidget* StatList = Find(TEXT("CraftStatList"))) StatList->SetVisibility(ESlateVisibility::Collapsed);
+		for (const TCHAR* Key : {TEXT("CraftDescription"), TEXT("CraftAttributes"), TEXT("CraftTagsText")})
 			if (auto* Text = Cast<UCommonTextBlock>(Find(Key))) { Text->SetText(FText::GetEmpty()); Text->SetVisibility(ESlateVisibility::Collapsed); }
 		if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned")))) Owned->SetText(FText::GetEmpty());
 		return;
@@ -178,7 +181,13 @@ void UPDNPCCraftPage::Refresh()
 	Preview.ItemId = Selected->ItemId;
 	Preview.Quantity = 1;
 	const FPDItemTooltipData Summary = PDItemPresentation::MakeTooltip(&Screen(), Preview);
-	for (const auto& Field : {TPair<const TCHAR*, FText>(TEXT("CraftDescription"), Summary.Description), TPair<const TCHAR*, FText>(TEXT("CraftAttributes"), Summary.EquipmentStats)})
+	auto* StatList = Cast<UPanelWidget>(Find(TEXT("CraftStatList")));
+	const bool bStatBars = StatList && Screen().StatRowClass;
+	if (bStatBars) PDItemPresentation::ApplyStatLines(Screen(), StatList, Screen().StatRowClass, Summary.StatLines);
+	else if (StatList) StatList->SetVisibility(ESlateVisibility::Collapsed);
+	for (const auto& Field : {TPair<const TCHAR*, FText>(TEXT("CraftDescription"), Summary.Description),
+		TPair<const TCHAR*, FText>(TEXT("CraftAttributes"), bStatBars ? FText::GetEmpty() : Summary.EquipmentStats),
+		TPair<const TCHAR*, FText>(TEXT("CraftTagsText"), Summary.Tags)})
 		if (auto* Text = Cast<UCommonTextBlock>(Find(Field.Key)))
 		{
 			Text->SetText(Field.Value);

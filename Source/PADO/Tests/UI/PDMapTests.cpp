@@ -204,19 +204,16 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	const FVector2D BottomRight=Screen->LocalToImage(Screen->Viewport->ViewSize);
 	TestTrue(TEXT("Cover scale leaves no empty gutters"),TopLeft.X>=-.01&&TopLeft.Y>=-.01&&BottomRight.X<=1000.01&&BottomRight.Y<=1000.01);
 	Screen->PanBy({300, 200});
-	TestTrue(TEXT("At zoom 1 only the cropped axis can pan"),FMath::IsNearlyEqual(Screen->LocalToImage(Middle).X,500.,.01)&&Screen->LocalToImage(Middle).Y<500.);
+	TestTrue(TEXT("At zoom 1 both axes can pan past the cover crop"),Screen->LocalToImage(Middle).X<500.&&Screen->LocalToImage(Middle).Y<500.);
 	Screen->ZoomAt(Middle + FVector2D(200, 0), 100.f);
 	TestTrue(TEXT("Zoom stops at the limit"), FMath::IsNearlyEqual(Screen->GetZoom(), GetDefault<UPDUISettings>()->MapMaxZoom));
 	CheckProjection(TEXT("The teammate still uses the common transform after zoom"));
 	Screen->PanBy({-100000, -100000});
-	const FVector2D Corner = Screen->LocalToImage(Screen->Viewport->ViewSize);
-	TestTrue(TEXT("Panning stops at the map edge"), Corner.X <= 1000.01 && Corner.Y <= 1000.01);
+	TestTrue(TEXT("Panning stops once the map corner reaches the view centre"), Screen->LocalToImage(Middle).Equals({1000, 1000}, .01));
 	const FVector2D OriginalSize = Screen->Viewport->ViewSize;
 	Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(900,1600), FSlateLayoutTransform()));
-	const FVector2D ResizedMin = Screen->LocalToImage(Screen->Viewport->ViewOrigin);
-	const FVector2D ResizedMax = Screen->LocalToImage(Screen->Viewport->ViewOrigin + Screen->Viewport->ViewSize);
-	TestTrue(TEXT("Changing aspect ratio after panning leaves no empty gutters"),
-		ResizedMin.X >= -.01 && ResizedMin.Y >= -.01 && ResizedMax.X <= 1000.01 && ResizedMax.Y <= 1000.01);
+	TestTrue(TEXT("Changing aspect ratio after panning keeps the centred corner"),
+		Screen->LocalToImage(Screen->Viewport->ViewOrigin + Screen->Viewport->ViewSize * .5f).Equals({1000, 1000}, .01));
 	Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(OriginalSize, FSlateLayoutTransform()));
 	TestTrue(TEXT("Screen and image positions round trip"), Screen->ImageToLocal(Screen->LocalToImage({123, 456})).Equals({123, 456}, .01));
 	Screen->ZoomAt(Middle, -100.f);

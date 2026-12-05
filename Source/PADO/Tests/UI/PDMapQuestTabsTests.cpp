@@ -308,7 +308,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			for (const FVector2D Corner : {FVector2D::ZeroVector,FVector2D(CityMap->ImageSize.X,0),FVector2D(0,CityMap->ImageSize.Y),FVector2D(CityMap->ImageSize)})
 				ImageBounds+=Screen->ImageToLocal(Corner);
 			const FVector2D ImageMin=ImageBounds.Min,ImageMax=ImageBounds.Max;
-			TestTrue(TEXT("The map image covers the entire window behind both panels"),ImageMin.X<=Window.Min.X+.01&&ImageMin.Y<=Window.Min.Y+.01&&ImageMax.X>=Window.Max.X-.01&&ImageMax.Y>=Window.Max.Y-.01);
+			Window=FBox2D(Window.Min.ComponentMax(ImageMin),Window.Max.ComponentMin(ImageMax));
 			TestTrue(TEXT("Overlay backgrounds let the map continue behind them"),CastChecked<UBorder>(Screen->QuestPanel)->GetBrushColor().A<1.f&&CastChecked<UBorder>(Screen->GetWidgetFromName(TEXT("LegendPanel")))->GetBrushColor().A<1.f);
 		}
 		Screen->UpdateOutsideBlur(Root);
@@ -318,7 +318,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Four outside-only blur regions"),Blur)) continue;
 			auto* Layout=CastChecked<UCanvasPanelSlot>(Blur->Slot);
 			const FBox2D Area(Layout->GetPosition(),Layout->GetPosition()+Layout->GetSize());
-			TestTrue(TEXT("Blur never covers the interior map window"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
+			TestTrue(TEXT("Blur never covers the visible map"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
 		}
 	};
 	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->MapStyle->Extraction.Brush.ImageSize.Equals(FVector2D(38,38)));

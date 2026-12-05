@@ -30,3 +30,10 @@ Carcass_RaiderArmored_Core_Lesser,Carcass_RaiderArmored,Core_Lesser,0.3,1,1
 Carcass_EliteZombie_Core_Lesser,Carcass_EliteZombie,Core_Lesser,1,1,1
 Carcass_FlameElite_Core_Lesser,Carcass_FlameElite,Core_Lesser,1,1,1
 Carcass_FlameElite_Core_Lesser_Bonus,Carcass_FlameElite,Core_Lesser,0.5,1,1
+Resident_South_Material_FiringParts,Resident_South,Material_FiringParts,0.25,1,1
+Resident_Middle_Material_FiringParts,Resident_Middle,Material_FiringParts,0.25,1,1
+Resident_North_Material_FiringParts,Resident_North,Material_FiringParts,0.25,1,1
+Vastatia_Tactical_Material_FiringParts,Vastatia_Tactical,Material_FiringParts,0.25,1,1
+Carcass_Raider_Material_FiringParts,Carcass_Raider,Material_FiringParts,0.25,1,1
+Carcass_RaiderArmored_Material_CeramicPlate,Carcass_RaiderArmored,Material_CeramicPlate,0.3,1,1
+Vastatia_Hunter_Material_OpticsParts,Vastatia_Hunter,Material_OpticsParts,1,2,2

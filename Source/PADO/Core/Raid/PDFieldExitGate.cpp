@@ -172,6 +172,22 @@ void APDFieldExitGate::Tick(const float DeltaSeconds)
 	}
 }
 
+void APDFieldExitGate::ApplyPreviewPose(const float Seconds, const float LampCharge)
+{
+	// 실제 가동 중에는 서버 시간 기준 연출이 우선한다.
+	if (ActivationTime >= 0.0 || !HasActorBegunPlay())
+	{
+		return;
+	}
+	UpdateMechanism(FMath::Clamp(Seconds, 0.f, ChargeCompleteTime), false);
+	Emitters->SetCustomPrimitiveDataFloat(0, FMath::Clamp(LampCharge, 0.f, 1.f));
+}
+
+float APDFieldExitGate::GetPreviewPoseEndTime()
+{
+	return ChargeCompleteTime;
+}
+
 void APDFieldExitGate::UpdateMechanism(const float Seconds, const bool bClosing)
 {
 	const float Press = bClosing ? 0.f : Ease(Seconds, 0.f, .13f) * (1.f - Ease(Seconds, .24f, .40f));

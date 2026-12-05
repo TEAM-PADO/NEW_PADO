@@ -5,6 +5,7 @@
 #include "GameFramework/Actor.h"
 #include "PDBreakableActor.generated.h"
 
+class UBoxComponent;
 class UGeometryCollectionComponent;
 class UNiagaraSystem;
 class UPDAbilitySystemComponent;
@@ -55,6 +56,9 @@ public:
 	APDBreakableActor();
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved,
+		FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -76,6 +80,34 @@ protected:
 	 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
 	TObjectPtr<UGeometryCollectionComponent> Fragments;
+
+	/**
+	 * 깨지기 전 메시의 경계 상자 전체를 막는 충돌이다. bBlockWholeBounds를 켜면 쓴다.
+	 * 창문처럼 메시의 단순 충돌이 틀(창틀)에만 있고 유리 면에는 없을 때, 유리에 맞은 탄도 이 물체를 맞힌 것으로 치고
+	 * 캐릭터도 깨지기 전 유리를 지나가지 못하게 한다. 깨지면 꺼진다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
+	TObjectPtr<UBoxComponent> BoundsBlocker;
+
+	/** 메시 경계 상자 전체를 충돌로 막는다(평평한 창문용). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
+	bool bBlockWholeBounds = false;
+
+	/** 캐릭터가 빠르게(달려서) 부딪히면 몸으로 깨진다. 총에 맞아 깨질 때와 같은 연출이다. 기본은 꺼짐. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Breakable")
+	bool bBreakOnPawnImpact = false;
+
+	/** 몸으로 깨지는 최소 속도(cm/s)다. 걸어서 천천히 닿으면 깨지지 않는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Breakable", meta = (ClampMin = "0", Units = "cm/s", EditCondition = "bBreakOnPawnImpact"))
+	float PawnImpactSpeed = 450.0f;
+
+	/** 서버에서 깨진 상태로 바꾸고 연출을 재생한다. 피해·몸통 박치기가 함께 쓴다. */
+	void BreakAt(const FVector& Point, const FVector& Direction);
+	/** bBreakOnPawnImpact: 빠르게 다가와 막힌 상자에 닿은 캐릭터가 있는지 짧은 간격으로 본다. 충돌 이벤트가 오지 않는 경우(이동 보정·파쿠르)도 잡는다. */
+	void CheckPawnImpact();
+	FTimerHandle PawnImpactTimer;
+
+	void UpdateBoundsBlocker();
 
 	UPROPERTY(VisibleAnywhere, Category = "PD|Breakable")
 	TObjectPtr<UPDAbilitySystemComponent> AbilitySystem;

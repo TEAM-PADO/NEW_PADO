@@ -81,9 +81,19 @@ bool FPDCarcassBalanceTest::RunTest(const FString& Parameters)
 		TEXT("/Game/PADO/AI/BluePrints/Raider/DA_RaiderBoss_Equipment.DA_RaiderBoss_Equipment"));
 	if (TestNotNull(TEXT("Flame elite gear"), FlameGear))
 	{
-		TestTrue(TEXT("Flame elite wears the tactical vest"), FlameGear->Vest && FlameGear->Vest->GetName() == TEXT("DA_Item_Vest_Advanced"));
+		TestTrue(TEXT("Flame elite wears the heavy vest"), FlameGear->Vest && FlameGear->Vest->GetName() == TEXT("DA_Item_Vest_Elite"));
 		TestNull(TEXT("Flame elite has no helmet"), FlameGear->Helmet.Get());
 	}
+
+	// Carcass gear is tier 2-3 (Vastatia is 0-2). Armor comes only from the worn vest, so it drops on the corpse too.
+	const UPDRaiderStatsData* GruntStats = LoadObject<UPDRaiderStatsData>(nullptr,
+		TEXT("/Game/PADO/AI/BluePrints/Raider/DA_RaiderStats_Grunt.DA_RaiderStats_Grunt"));
+	if (TestNotNull(TEXT("Raider stats"), GruntStats))
+	{
+		TestEqual(TEXT("Raider health"), GruntStats->MaxHealth, 150.0f);
+		TestEqual(TEXT("Raider armor is only its vest"), GruntStats->BodyArmorGrade, 0);
+	}
+	TestEqual(TEXT("Flame elite armor is only its vest"), FlameStats->BodyArmorGrade, 0);
 
 	// Gun raiders refill a one-magazine reserve so they keep shooting without flooding their corpses.
 	for (const TCHAR* Name : {TEXT("DA_Raider_Rifle"), TEXT("DA_Raider_Pistol"), TEXT("DA_Raider_Shotgun"), TEXT("DA_Carcass_Raider_Rifle_Armored")})
@@ -91,6 +101,8 @@ bool FPDCarcassBalanceTest::RunTest(const FString& Parameters)
 		const UPDAIEquipmentPreset* Preset = LoadObject<UPDAIEquipmentPreset>(nullptr,
 			*FString::Printf(TEXT("/Game/PADO/AI/BluePrints/Raider/%s.%s"), Name, Name));
 		if (!TestNotNull(Name, Preset) || !TestNotNull(TEXT("Raider weapon"), Preset->PrimaryWeapon.Get())) continue;
+		const bool bArmored = FCString::Strcmp(Name, TEXT("DA_Carcass_Raider_Rifle_Armored")) == 0;
+		TestTrue(TEXT("Raider vest tier"), Preset->Vest && Preset->Vest->GetName() == (bArmored ? TEXT("DA_Item_Vest_Elite") : TEXT("DA_Item_Vest_Advanced")));
 		TestNotNull(TEXT("Raider refills its reserve"), Preset->AmmoSupplyPolicy.Get());
 		const UPDItemMagazineTrait* Magazine = Preset->PrimaryWeapon->FindTrait<UPDItemMagazineTrait>();
 		TestTrue(TEXT("Raider reserve is one magazine"), Magazine && Preset->StartingItems.Num() == 1

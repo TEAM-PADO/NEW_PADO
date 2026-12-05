@@ -238,6 +238,10 @@ public:
 	/** 숨 참는 중인지·남은 숨(0~1). UI 표시용. */
 	bool IsHoldingBreath() const { return bHoldingBreath; }
 	float GetBreathLeft() const { return BreathLeft; }
+	/** 지금 든 조준경에 숨 참기가 있고 정조준 중인지다. */
+	bool CanHoldBreath() const;
+	/** 숨을 다 써서 잠깐 다시 참을 수 없는 동안인지다. */
+	bool IsBreathExhausted() const;
 private:
 	/** 마지막 1인칭 시점 위치다(1인칭 크기 보정에 쓴다). */
 	FVector LastViewLocation = FVector::ZeroVector;

@@ -158,6 +158,17 @@ void UPDFirstPersonAimComponent::TickComponent(
 	}
 }
 
+bool UPDFirstPersonAimComponent::CanHoldBreath() const
+{
+	// UpdateSway의 숨 참기 조건과 같다: 총이 보이고(정조준), 흔들림과 숨 참기 시간이 있는 조준경.
+	return bGunShown && ActiveTrait && ActiveTrait->ScopeSwayAngle > 0.0f && ActiveTrait->HoldBreathSeconds > 0.0f;
+}
+
+bool UPDFirstPersonAimComponent::IsBreathExhausted() const
+{
+	return GetWorld() && GetWorld()->GetTimeSeconds() < ExhaustedUntil;
+}
+
 void UPDFirstPersonAimComponent::UpdateSway(ATPSCharacterBase& Character, float DeltaSeconds)
 {
 	APlayerController* Controller = Cast<APlayerController>(Character.GetController());

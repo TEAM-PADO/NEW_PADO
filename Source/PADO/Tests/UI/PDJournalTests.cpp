@@ -50,7 +50,7 @@ bool FPDJournalProjectionTest::RunTest(const FString&)
 		}
 	}
 	FPDServiceRuntimeState Empty;TestTrue(TEXT("A new profile has empty history"),UPDJournalViewModel::BuildCompleted(Empty,Table,nullptr).IsEmpty());
-	FPDServiceRuntimeState WeaponState;WeaponState.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+	FPDServiceRuntimeState WeaponState;WeaponState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
 	const auto WeaponRecords=UPDJournalViewModel::BuildCompleted(WeaponState,Table,nullptr);
 	TestEqual(TEXT("Three actual quest records remain available"),WeaponRecords.Num(),3);
 	for(const auto& Record:WeaponRecords)

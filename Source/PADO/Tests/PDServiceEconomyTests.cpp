@@ -329,11 +329,20 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 		TestTrue(TEXT("Armored raider report unlocks this caliber"), APQuest->UnlockItems.Contains(Row->ItemId.GetTagName()));
 		Service->RuntimeState.UnlockedItems.AddTag(Row->ItemId);
 		const FGameplayTag BasicId = FGameplayTag::RequestGameplayTag(*FString::Printf(TEXT("Item.Id.Ammo.%s.Basic"), Offer.Caliber));
-		TestEqual(TEXT("AP offer requires its caliber's basic ammo"), Row->RequiredUnlockItemId, BasicId);
-		Service->RuntimeState.UnlockedItems.RemoveTag(BasicId);
-		TestFalse(TEXT("Quest unlock alone keeps an unopened caliber's AP locked"), Service->IsServiceItemUnlocked(*Row));
-		TestEqual(TEXT("AP purchase for an unopened caliber is rejected"), Send().Code, EPDServiceResultCode::Locked);
-		Service->RuntimeState.UnlockedItems.AddTag(BasicId);
+		const auto* BasicRow = LiveItems->FindRow<FPDServiceItemData>(*FString::Printf(TEXT("Ammo_%s_Basic"), Offer.Caliber), TEXT("AP shop test"));
+		// 2026-12-03: pistol/shotgun basic ammo is open from the start, so their AP has no caliber condition.
+		if (BasicRow && BasicRow->bInitiallyUnlocked)
+		{
+			TestFalse(TEXT("A caliber open from the start adds no AP condition"), Row->RequiredUnlockItemId.IsValid());
+		}
+		else
+		{
+			TestEqual(TEXT("AP offer requires its caliber's basic ammo"), Row->RequiredUnlockItemId, BasicId);
+			Service->RuntimeState.UnlockedItems.RemoveTag(BasicId);
+			TestFalse(TEXT("Quest unlock alone keeps an unopened caliber's AP locked"), Service->IsServiceItemUnlocked(*Row));
+			TestEqual(TEXT("AP purchase for an unopened caliber is rejected"), Send().Code, EPDServiceResultCode::Locked);
+			Service->RuntimeState.UnlockedItems.AddTag(BasicId);
+		}
 		TestTrue(TEXT("Quest unlock plus the opened caliber opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
 		const int64 Wallet = Service->RuntimeState.Money;
 		TestTrue(TEXT("One unlocked AP magazine can be bought from Livia"), Send().IsSuccess());

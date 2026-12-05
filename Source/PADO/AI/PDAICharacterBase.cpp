@@ -6,6 +6,7 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Core/Raid/PDRaidGameState.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "GameFramework/PlayerState.h"
 
 APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializer)
@@ -72,6 +73,11 @@ void APDAICharacterBase::ResolveRaidPlacement(const FGuid& RaidId, int32 Startin
 {
 	if (StartingPlayers < MinimumStartingPlayers)
 	{
+		// 인원 미달로 빠지는 적은 죽은 게 아니다. 손의 무기가 EndPlay에서 바닥에 남지 않게 먼저 없앤다.
+		if (UPDHeldItemComponent* Hand = GetHeldItemComponent())
+		{
+			Hand->DestroyHeldItem();
+		}
 		Destroy();
 		return;
 	}

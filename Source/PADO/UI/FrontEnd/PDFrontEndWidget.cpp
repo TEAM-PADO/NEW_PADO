@@ -1,5 +1,6 @@
 #include "UI/FrontEnd/PDFrontEndWidget.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
+#include "UI/FrontEnd/PDFrontEndGateScene.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDConfirmDialogWidget.h"
@@ -214,7 +215,9 @@ void UPDFrontEndWidget::Render()
 	int32 Index=0;
 	for (int32 I=0; I<UE_ARRAY_COUNT(FrontEndPages); ++I) if (FrontEndPages[I]==VisiblePage) Index=I;
 	Switcher_Pages->SetActiveWidgetIndex(Index);
-	Show(Image_Background, bUseMenuBackground);
+	// 메인 메뉴 맵에 3D 장면이 있으면 배경 이미지 대신 그 장면을 보여 주고, 페이지에 맞춰 차원문을 가동한다.
+	const bool bSceneBackground=bUseMenuBackground && APDFrontEndGateScene::NotifyMenuPage(this, VisiblePage);
+	Show(Image_Background, bUseMenuBackground && !bSceneBackground);
 	Show(Image_InGameDim, !bUseMenuBackground);
 	for (const auto& Button : BoundButtons) Button->SetIsEnabled(!bBusy);
 	Password=Page==TEXT("Create") && bFriendsOnly ? CreatePassword.Get() : Page==TEXT("Password") ? JoinPassword.Get() : nullptr;

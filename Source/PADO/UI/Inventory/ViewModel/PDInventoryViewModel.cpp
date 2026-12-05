@@ -13,7 +13,10 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
+#include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
+#include "Inventory/Loot/PDStartingSupplyBoxActor.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
@@ -319,7 +322,12 @@ void UPDInventoryViewModel::RefreshExternalData()
 		{
 			const auto* Controller = GetOwningPlayerController();
 			const APlayerState* Viewer = Controller ? Controller->PlayerState.Get() : nullptr;
-			ViewData.ExternalTitle = BoundContainer->GetDisplayName().IsEmpty() ? PDInventoryUI::GetText(TEXT("Container.Title")) : BoundContainer->GetDisplayName();
+			// 상자 종류 이름(탄약 상자 등)이 내용물을 오해하게 하므로 파밍 상자는 "상자", 시체는 "시체"로 통일한다.
+			// 출격 보급 상자처럼 따로 이름을 정한 상자만 자기 이름을 쓴다.
+			const AActor* ContainerOwner = BoundContainer->GetOwner();
+			if (BoundContainer->IsA<UPDCorpseLootComponent>()) ViewData.ExternalTitle = PDInventoryUI::GetText(TEXT("Container.CorpseTitle"));
+			else if (ContainerOwner && ContainerOwner->GetClass()->IsChildOf(APDLootBoxActor::StaticClass()) && !ContainerOwner->IsA<APDStartingSupplyBoxActor>()) ViewData.ExternalTitle = PDInventoryUI::GetText(TEXT("Container.LootBoxTitle"));
+			else ViewData.ExternalTitle = BoundContainer->GetDisplayName().IsEmpty() ? PDInventoryUI::GetText(TEXT("Container.Title")) : BoundContainer->GetDisplayName();
 			const auto& Container = BoundContainer->GetContainer();
 			ViewData.ExternalSectionTitle = Container.GetSlotCapacity() > 0
 				? FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(Container.GetUsedSlotCount()), FText::AsNumber(Container.GetSlotCapacity()))

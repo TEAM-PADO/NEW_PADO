@@ -15,6 +15,7 @@ class UPDHealthComponent;
 class UPDHeldItemComponent;
 class UPDInteractionComponent;
 class UPDKnockbackComponent;
+class UPhysicalMaterial;
 struct FOnAttributeChangeData;
 
 /**
@@ -120,6 +121,15 @@ public:
 	 */
 	void ReleaseBelongingsOnDeath();
 
+	/**
+	 * 사망 연출(사망 모션·래그돌)을 건너뛰고 그 자리에서 멈출지. 서버와 각 클라이언트에서 따로 묻는다.
+	 * 최종 보스 처치가 엔딩 컷신으로 바로 이어질 때처럼 다른 연출이 사망을 대신하는 경우에 켠다.
+	 */
+	virtual bool ShouldSkipDeathPresentation() const { return false; }
+
+	/** 명중 연출이 맞은 바디의 물리 재질 대신 쓸 재질입니다. 비어 있으면 맞은 바디의 재질을 씁니다. */
+	UPhysicalMaterial* GetImpactPhysicalMaterial() const { return ImpactPhysicalMaterial; }
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -143,6 +153,13 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Combat")
 	TArray<FName> HeadHitBones = { FName(TEXT("head")) };
+
+	/**
+	 * 명중 연출(GameplayCue)의 표면 판정에 쓸 물리 재질입니다. 드론·센트리처럼 몸 전체가 같은 재질인 대상에서
+	 * 바디마다 재질을 넣지 않고 한 번에 정합니다. Cue Notify의 표면 조건(예: Metal이면 피 대신 불꽃)이 이 값을 봅니다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Combat")
+	TObjectPtr<UPhysicalMaterial> ImpactPhysicalMaterial;
 
 private:
 	void ApplyFallDamage(float LandingSpeed);

@@ -50,7 +50,22 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Loot")
 	bool ServerBecomeCorpse();
 
+	/** 이 시체를 뒤질 수 있는가. 끄면 시체는 되지만 상호작용 대상이 아니고, 손에 든 무기도 떨어뜨리지 않는다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Loot")
+	bool IsLootable() const { return bLootable; }
+
+	/** 죽을 때 소지품(인벤토리·손의 무기)을 시체에 옮기는가. 끄면 시체에는 LootTable에서 굴린 것만 남는다. */
+	bool KeepsBelongings() const { return bKeepBelongings; }
+
 protected:
+	/** 배치한 개체마다 끌 수 있다. 튜토리얼처럼 쓸 수 없는 전리품을 남기면 안 되는 적에 쓴다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
+	bool bLootable = true;
+
+	/** 배치한 개체마다 끌 수 있다. 끄면 쓰던 무기·탄약은 사라지고 LootTable 보상만 남는다(예: 튜토리얼 정문 센트리의 코어 5개). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
+	bool bKeepBelongings = true;
+
 	/** 맵에 처음부터 시체로 놓는다. 시작할 때 서버가 시체로 만든다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
 	bool bStartAsCorpse = false;

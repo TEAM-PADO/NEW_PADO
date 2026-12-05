@@ -181,6 +181,8 @@ public:
 
 	/** 튜토리얼 완료를 기록하고 GameUserSettings.ini에 바로 저장한다. 설정 초기화(SetToDefaults)로는 되돌리지 않는다. */
 	void MarkTutorialCompleted();
+	/** 튜토리얼 완료 기록을 지운다(시험용, PD.Tutorial.Reset). 다음 실행에서 다시 튜토리얼로 간다. */
+	void ResetTutorialCompleted();
 
 	// 미리보기
 	/** 저장하지 않고 밝기와 음량만 미리 반영한다. ClearPreview로 저장된 값으로 되돌린다. */

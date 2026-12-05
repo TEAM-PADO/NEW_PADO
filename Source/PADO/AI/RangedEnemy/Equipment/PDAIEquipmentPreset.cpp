@@ -1,9 +1,12 @@
 #include "PDAIEquipmentPreset.h"
 
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemEquipmentTrait.h"
 #include "PADO/Item/Trait/PDItemEquipmentVisualTrait.h"
+#include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
 #endif
@@ -19,6 +22,15 @@ const UPDItemDefinition* UPDAIEquipmentPreset::GetDefinitionForSlot(const int32 
 	case BackpackSlot: return Backpack;
 	default: return nullptr;
 	}
+}
+
+FGameplayTag UPDAIEquipmentPreset::ResolveStartingLoadedAmmo(const UPDItemMagazineTrait& Magazine, const UPDItemCatalog& Catalog) const
+{
+	if (StartingLoadedAmmo && Catalog.IsAmmoFor(StartingLoadedAmmo->ItemId, Magazine))
+	{
+		return StartingLoadedAmmo->ItemId;
+	}
+	return Magazine.StartingAmmoItemId;
 }
 
 TConstArrayView<int32> UPDAIEquipmentPreset::GetSlots()
@@ -65,6 +77,23 @@ EDataValidationResult UPDAIEquipmentPreset::IsDataValid(FDataValidationContext& 
 		{
 			Context.AddWarning(FText::FromString(FString::Printf(
 				TEXT("%s에 Equipment Visual Trait이 없어 착용 외형이 보이지 않습니다."), *Definition->ItemId.ToString())));
+		}
+	}
+	if (StartingLoadedAmmo)
+	{
+		// 카탈로그 없이 볼 수 있는 규칙만 검사한다: 탄약이어야 하고, 지정한 무기 중 하나와 규격이 같아야 한다.
+		const UPDItemAmmoTrait* Ammo = StartingLoadedAmmo->FindTrait<UPDItemAmmoTrait>();
+		bool bFitsWeapon = false;
+		for (const UPDItemDefinition* Weapon : { PrimaryWeapon.Get(), SecondaryWeapon.Get() })
+		{
+			const UPDItemMagazineTrait* Magazine = Weapon ? Weapon->FindTrait<UPDItemMagazineTrait>() : nullptr;
+			bFitsWeapon |= Ammo && Magazine && Magazine->UsesInventoryAmmo() && Ammo->Caliber == Magazine->Caliber;
+		}
+		if (!bFitsWeapon)
+		{
+			Context.AddError(FText::FromString(FString::Printf(
+				TEXT("처음 장전할 탄 %s가 이 프리셋의 무기에 맞는 탄약이 아닙니다."), *GetNameSafe(StartingLoadedAmmo))));
+			Result = EDataValidationResult::Invalid;
 		}
 	}
 	return Result;

@@ -16,6 +16,7 @@ class UDataTable;
 class UUserWidget;
 class UPDMapData;
 class USoundBase;
+class UPDTutorialHUDWidget;
 
 UENUM()
 enum class EPDUIFeedbackSound : uint8
@@ -78,6 +79,14 @@ public:
 	/** 첫 실행에서 메인 메뉴 대신 TutorialMap으로 보낼지다. 튜토리얼이 완성되기 전까지 기본으로 끈다. */
 	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
 	bool bEnableFirstRunTutorial = false;
+
+	/** 튜토리얼 맵에서 레이드 HUD 위에 따로 올리는 무전 자막·키 안내 층이다(UPDTutorialHUDWidget을 부모로 한 WBP). 없으면 C++ 기본 레이아웃을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	TSoftClassPtr<class UPDTutorialHUDWidget> TutorialHUDClass = TSoftClassPtr<UPDTutorialHUDWidget>(FSoftObjectPath(TEXT("/Game/PADO/UI/Tutorial/WBP_TutorialHUD.WBP_TutorialHUD_C")));
+
+	/** 튜토리얼 무전 대사 표(행 구조 FPDTutorialLine, 행 이름 = 대본 id)다. 트리거는 id만 가진다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd", meta = (RequiredAssetDataTags = "RowStructure=/Script/PADO.PDTutorialLine"))
+	TSoftObjectPtr<UDataTable> TutorialLineTable = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/Levels/Tutorial/Data/DT_TutorialLines.DT_TutorialLines")));
 
 	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
 	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;

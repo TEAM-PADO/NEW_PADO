@@ -170,7 +170,8 @@ void APDCharacterBase::ReleaseBelongingsOnDeath()
 		{
 			EquipmentVisualComponent->ServerFollowCorpse(*CorpseLootComponent);
 		}
-		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
+		UPDInventoryComponent* Inventory = CorpseLootComponent->KeepsBelongings() ? UPDInventoryComponent::FindForPawn(this) : nullptr;
+		if (Inventory)
 		{
 			if (APDRaidGameMode* Raid = GetWorld()->GetAuthGameMode<APDRaidGameMode>())
 			{
@@ -189,6 +190,13 @@ void APDCharacterBase::ReleaseBelongingsOnDeath()
 	APDWorldItemActor* Item = HeldItemComponent ? HeldItemComponent->GetHeldItem() : nullptr;
 	if (!Item)
 	{
+		return;
+	}
+
+	// 뒤질 수 없는 시체(튜토리얼 적 등)나 소지품을 남기지 않는 시체는 손의 물건도 주울 수 있게 남기지 않는다.
+	if (CorpseLootComponent && (!CorpseLootComponent->IsLootable() || !CorpseLootComponent->KeepsBelongings()))
+	{
+		HeldItemComponent->DestroyHeldItem();
 		return;
 	}
 

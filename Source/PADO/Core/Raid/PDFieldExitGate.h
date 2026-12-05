@@ -26,6 +26,15 @@ public:
 
 	FVector GetConsolePromptLocation() const;
 
+	/** 실제 가동 없이 연출 포즈만 보여 준다. 메인 메뉴처럼 탈출 판정이 없는 곳에서 쓴다.
+	 *  Seconds는 기본 5초 연출 기준 시간이며 램프 충전 완료(4.3초)에서 멈춰 전송면은 열지 않는다.
+	 *  램프는 시간과 따로 LampCharge(0~1)로 채운다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Field Exit")
+	void ApplyPreviewPose(float Seconds, float LampCharge);
+
+	/** 미리보기 포즈가 멈추는 시간(램프 충전 완료)이다. */
+	static float GetPreviewPoseEndTime();
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit") TObjectPtr<UStaticMeshComponent> Housing;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit") TObjectPtr<UStaticMeshComponent> Rotor;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit") TObjectPtr<UStaticMeshComponent> LockA;

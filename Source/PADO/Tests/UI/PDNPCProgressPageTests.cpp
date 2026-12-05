@@ -216,18 +216,18 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All 25 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 25);
+	TestEqual(TEXT("All 24 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 24);
 	const TArray<FName> ResearchIds = Research->GetRowNames();
-	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
+	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Rifle"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
 	TestTrue(TEXT("Shotgun requires the first ammo quest"), Shotgun->Prerequisites.Num() == 1 &&
 		Shotgun->Prerequisites[0].AllOf.Num() == 1 && Shotgun->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_FirstAmmo")));
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
-	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
+	TestTrue(TEXT("Prerequisite imported as one group"), Backpack && Backpack->Prerequisites.Num() == 1);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
-	TestTrue(TEXT("Hunter is a manual offer after the park survey report"), Boss && !Boss->bAutoAccept && Boss->Prerequisites.Num() == 1
+	TestTrue(TEXT("Hunter is a manual offer after the first core report"), Boss && !Boss->bAutoAccept && Boss->Prerequisites.Num() == 1
 		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Completed
-		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_ParkSurvey")));
+		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_FirstCore")));
 	TArray<UWidget*> Widgets;
 	GatherNPCWidgets(Screen, Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
@@ -297,7 +297,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			return Block && Block->GetText().EqualTo(Expected);
 		});
 	};
-	TestFalse(TEXT("Future locked quests are absent from the active NPC list"), SelectQuest(TEXT("Quest_Shotgun")));
+	TestFalse(TEXT("Future locked quests are absent from the active NPC list"), SelectQuest(TEXT("Quest_Rifle")));
 	const UWidget* ActiveListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
 	const auto Evaluation=Service->EvaluateQuest(TEXT("Quest_FirstAmmo"));
 	TestTrue(TEXT("Actual NPC notice uses the common submission reason"),HasText(PDQuestPresentation::SubmissionReason(Evaluation)));
@@ -740,19 +740,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Screen->BindNPCService(*NPC);
 		Screen->ShowQuestTab();
 		TestTrue(TEXT("Station retains an accepted quest"), SelectQuest(TEXT("Quest_FirstAmmo")));
-		TestFalse(TEXT("Station hides the locked successor of an active quest"), SelectQuest(TEXT("Quest_Shotgun")));
+		TestFalse(TEXT("Station hides the locked successor of an active quest"), SelectQuest(TEXT("Quest_Rifle")));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_FirstAmmo"));
 		Screen->BindNPCService(*NPC);
 		Screen->ShowQuestTab();
 		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
-		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
-		TestFalse(TEXT("Rifle is hidden after the gunpowder report"), SelectQuest(TEXT("Quest_Rifle")));
+		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Rifle")));
+		TestFalse(TEXT("Rifle is hidden after the gunpowder report"), SelectQuest(TEXT("Quest_OldToolbox")));
 		TestFalse(TEXT("Toolbox is hidden after the gunpowder report"), SelectQuest(TEXT("Quest_OldToolbox")));
-		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Shotgun"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Rifle"));
 		Screen->ShowQuestTab();
-		TestTrue(TEXT("Rifle is offered after the shotgun report"), SelectQuest(TEXT("Quest_Rifle")));
+		TestTrue(TEXT("Rifle is offered after the shotgun report"), SelectQuest(TEXT("Quest_OldToolbox")));
 		const FPDNPCMenuBookmark QuestBookmark=Screen->CaptureMenuBookmark();
-		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_Rifle")));
+		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_OldToolbox")));
 		TestTrue(TEXT("Toolbox is also offered after the shotgun report"), SelectQuest(TEXT("Quest_OldToolbox")));
 		Screen->RestoreMenuBookmark(QuestBookmark);
 		TestEqual(TEXT("Returning from journal restores the same quest rather than the first sorted row"),Screen->CaptureMenuBookmark().OfferId,QuestBookmark.OfferId);
@@ -1016,7 +1016,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationQuest-%dx%d.png"), Size.X, Size.Y);
 			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
 		}
-		const FName FirstAmmoId(TEXT("Quest_FirstAmmo")), ShotgunId(TEXT("Quest_Shotgun")), RifleId(TEXT("Quest_Rifle"));
+		const FName FirstAmmoId(TEXT("Quest_FirstAmmo")), ShotgunId(TEXT("Quest_Rifle")), RifleId(TEXT("Quest_OldToolbox"));
 		const auto CompleteOtherAssignedQuests = [&]
 		{
 			// Isolate this three-weapon sequence from additional quests added to the same NPC.
@@ -1043,7 +1043,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto* Notice = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestNotice")));
 		if (!TestNotNull(TEXT("Authored quest action"), QuestAction) || !TestNotNull(TEXT("Authored quest title"), Title) ||
 			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
-		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
+		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && QuestAction->GetIsEnabled());
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
 		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
 		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
@@ -1059,11 +1059,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Reporting keeps the Current tab selected"), CurrentAfterSubmit && CurrentAfterSubmit->GetSelected()
 			&& HistoryAfterSubmit && !HistoryAfterSubmit->GetSelected());
 		TestTrue(TEXT("After completion the report remains open with its action collapsed"),
-			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && !QuestAction->IsVisible());
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Completed.png"));
-		TestTrue(TEXT("A newly unlocked quest can be selected from Current"), SelectQuest(TEXT("Quest_Rifle"), Authored));
+		TestTrue(TEXT("A newly unlocked quest can be selected from Current"), SelectQuest(TEXT("Quest_OldToolbox"), Authored));
 		TestTrue(TEXT("Selecting a listed quest opens it without implicitly accepting"),
-			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_OldToolbox"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
 		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
 		TestTrue(TEXT("The explicit accept action uses its authored softer accent"), AcceptStyle && AcceptStyle != ReadyStyle && QuestAction->GetStyleCDO() == AcceptStyle.GetDefaultObject());
@@ -1102,9 +1102,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("The rifle and first Carcass reports make the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
-		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+		Runtime->AcceptedQuests={TEXT("Quest_Rifle"),TEXT("Quest_OldToolbox"),TEXT("Quest_Sniper")};
 		CompleteOtherAssignedQuests();
-		for(const FName Id:{FName(TEXT("Quest_Shotgun")),FName(TEXT("Quest_Rifle")),FName(TEXT("Quest_Sniper"))})
+		for(const FName Id:{FName(TEXT("Quest_Rifle")),FName(TEXT("Quest_OldToolbox")),FName(TEXT("Quest_Sniper"))})
 		{
 			FPDNPCMenuBookmark Bookmark;Bookmark.ServiceTab=EPDServiceTab::Quest;Bookmark.OfferId=Id;
 			Authored->RestoreMenuBookmark(Bookmark);
@@ -1172,16 +1172,16 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestEqual(TEXT("Current shows both available offers"), AvailableList->GetChildrenCount(), 2);
 			TestEqual(TEXT("Current shows the in-progress quest alongside the offers"), QuestList->GetChildrenCount(), 1);
 			CaptureAuthored(TEXT("Quest-Current-Sections.png"));
-			TestTrue(TEXT("The first available offer is selected for acceptance"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))));
+			TestTrue(TEXT("The first available offer is selected for acceptance"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))));
 			QuestAction->OnClicked().Broadcast();
 			TestTrue(TEXT("Acceptance updates the service"), Runtime->AcceptedQuests.Contains(ShotgunId));
 			TestTrue(TEXT("Acceptance stays on Current and selects the next offer"),
-				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))));
+				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_OldToolbox"))));
 			TestEqual(TEXT("The accepted offer moves into In Progress"), QuestList->GetChildrenCount(), 2);
 			QuestAction->OnClicked().Broadcast();
 			TestTrue(TEXT("The last offer can be accepted immediately"), Runtime->AcceptedQuests.Contains(RifleId));
 			TestTrue(TEXT("After accepting the last offer its objectives stay open"),
-				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle")))
+				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_OldToolbox")))
 				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(
 					Service->EvaluateQuest(RifleId).bGoalsMet ? TEXT("Quest.Submit") : TEXT("Quest.Accepted"))));
 			TestEqual(TEXT("The available group is empty after both offers are accepted"), AvailableList->GetChildrenCount(), 0);
@@ -1212,31 +1212,26 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
 		{
 			const FPDServiceRuntimeState Previous = *Runtime;
-			const FName FirstReturnId(TEXT("Quest_FirstReturn")), SurveyId(TEXT("Quest_ParkSurvey")), HunterId(TEXT("Quest_Boss_CityHall"));
+			// 2026-12-04: the park survey was removed; Elio's report before Hunter is now the four-fragment first core request.
+			const FName FirstReturnId(TEXT("Quest_FirstReturn")), FirstCoreId(TEXT("Quest_FirstCore")), HunterId(TEXT("Quest_Boss_CityHall"));
 			Runtime->CompletedQuests.Remove(HunterId);
-			Runtime->CompletedQuests.Remove(SurveyId);
-			Runtime->CompletedQuests.Remove(FirstReturnId);
-			Runtime->AcceptedQuests.AddUnique(FirstReturnId);
-			Runtime->AcceptedQuests.AddUnique(SurveyId);
-			for (const FName Id : {FirstReturnId, SurveyId})
-			{
-				const auto* Definition = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Follow-up UI"));
-				auto& Goal = Runtime->QuestObjectives.AddDefaulted_GetRef();
-				Goal.QuestId = Id;
-				Goal.ObjectiveId = Definition->Objectives[0].Id;
-				Goal.Count = Definition->Objectives[0].Count;
-			}
+			Runtime->CompletedQuests.Remove(FirstCoreId);
+			Runtime->AcceptedQuests.Remove(HunterId);
+			Runtime->CompletedQuests.AddUnique(FirstReturnId);
+			Runtime->AcceptedQuests.Remove(FirstReturnId);
+			Runtime->AcceptedQuests.AddUnique(FirstCoreId);
+			SupplyQuestMaterials(*Quests->FindRow<FPDServiceQuestData>(FirstCoreId, TEXT("Follow-up UI")));
 			Authored->RefreshServiceTrade();
 			FPDNPCMenuBookmark Report;
 			Report.ServiceTab = EPDServiceTab::Quest;
-			Report.OfferId = SurveyId;
+			Report.OfferId = FirstCoreId;
 			Authored->RestoreMenuBookmark(Report);
-			TestTrue(TEXT("Elio can receive a completed field survey"),
-				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && QuestAction->GetIsEnabled());
+			TestTrue(TEXT("Elio can receive the four core fragments"),
+				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstCore"))) && QuestAction->GetIsEnabled());
 			QuestAction->OnClicked().Broadcast();
-			TestTrue(TEXT("Park reporting leaves the completed detail open without an action"),
-				Runtime->CompletedQuests.Contains(SurveyId) && !QuestAction->IsVisible());
-			TestTrue(TEXT("Hunter becomes available in Current after reporting the field survey"),
+			TestTrue(TEXT("First core reporting leaves the completed detail open without an action"),
+				Runtime->CompletedQuests.Contains(FirstCoreId) && !QuestAction->IsVisible());
+			TestTrue(TEXT("Hunter becomes available in Current after reporting the first core"),
 				SelectQuest(TEXT("Quest_Boss_CityHall"), Authored));
 			const auto* OfferDialogue = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestDialogue")));
 			TestTrue(TEXT("Hunter's newly available detail stays unaccepted until explicitly accepted"),
@@ -1245,13 +1240,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 				OfferDialogue && OfferDialogue->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Quest_Boss_CityHall.Accept"))));
 			*Runtime = Previous;
 		}
-		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
-		FPDNPCMenuBookmark SurveyBookmark;SurveyBookmark.ServiceTab=EPDServiceTab::Quest;SurveyBookmark.OfferId=TEXT("Quest_ParkRoundTrip");
-		Authored->RestoreMenuBookmark(SurveyBookmark);
-		const auto* SurveyDefinition=Quests->FindRow<FPDServiceQuestData>(SurveyBookmark.OfferId,TEXT("Compound UI"));
+		// 2026-12-04: the compound detail moved from the removed park survey to Elio's cave entry (install, then extract).
+		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_CarcassCaveEntry"));
+		FPDNPCMenuBookmark CompoundBookmark;CompoundBookmark.ServiceTab=EPDServiceTab::Quest;CompoundBookmark.OfferId=TEXT("Quest_CarcassCaveEntry");
+		Authored->RestoreMenuBookmark(CompoundBookmark);
+		const auto* CompoundDefinition=Quests->FindRow<FPDServiceQuestData>(CompoundBookmark.OfferId,TEXT("Compound UI"));
 		const auto* Briefing=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
 		const auto* Dialogue=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestDialogue")));
-		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),SurveyDefinition && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkRoundTrip"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*SurveyDefinition,false)));
+		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),CompoundDefinition && CompoundDefinition->Objectives.Num()>1 && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_CarcassCaveEntry"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*CompoundDefinition,false)));
 		TestTrue(TEXT("NPC response remains separate from the briefing"),Dialogue && !Dialogue->GetText().EqualTo(Briefing->GetText()));
 		CaptureAuthored(TEXT("Quest-Compound-NoArtwork.png"));
 		// Exercise the real supplier catalog as well as the legacy trade layout.
@@ -1349,9 +1345,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		if (TestNotNull(TEXT("Supplier details use the real item icon"), HeroTexture))
 		{
 			const FVector2D DrawSize = Hero->GetCachedGeometry().GetAbsoluteSize();
-			const double SourceAspect = static_cast<double>(HeroTexture->GetSizeX()) / HeroTexture->GetSizeY();
+			// Detail artwork is cropped to its painted area; the drawn box must keep that cropped aspect.
+			const FBox2f UVBox = Hero->GetBrush().GetUVRegion();
+			const FVector2f UV = UVBox.GetSize();
+			const double SourceAspect = (static_cast<double>(HeroTexture->GetSizeX()) * UV.X) / (HeroTexture->GetSizeY() * UV.Y);
 			TestTrue(TEXT("Supplier preserves the source icon aspect ratio at 720p"), DrawSize.Y > 0 &&
 				FMath::IsNearlyEqual(DrawSize.X / DrawSize.Y, SourceAspect, 0.02));
+			TestTrue(TEXT("Supplier detail artwork is cropped to its painted area"), UV.X * UV.Y < 0.999f);
 		}
 		const auto* Detail = Cast<UBorder>(PDNPCDesigner::FindWidget(Authored, TEXT("TradeDetailsPanel")));
 		if (TestNotNull(TEXT("Supplier details have a reading surface"), Detail))
