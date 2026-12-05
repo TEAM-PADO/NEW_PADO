@@ -10,6 +10,10 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Character/PDPlayerController.h"
+#include "Character/PDCharacterBase.h"
+#include "Character/PDHealthComponent.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "GameFramework/PlayerState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -531,6 +535,33 @@ namespace PDGameFlowDebug
 				*Participant.ExtractionId.ToString(), Participant.ExtractionDurationSeconds,
 				Participant.ExtractionEndServerTime));
 		}
+		// 지도에 그리는 팀원 위치는 서버가 만들어 복제한다. 클라이언트에서 실행하면 받은 값을 본다.
+		for (const FPDRaidMapPosition& Position : State->GetRaidMapPositions())
+		{
+			WriteMessage(FString::Printf(TEXT("MapPosition Player=%s LifeState=%s Location=%s"),
+				*GetNameSafe(Position.PlayerState),
+				*StaticEnum<EPDLifeState>()->GetNameStringByValue(static_cast<int64>(Position.LifeState)),
+				*FVector(Position.Location).ToCompactString()));
+		}
+	}
+
+	/** 서버에서 대상 플레이어에게 체력을 넘는 피해를 줘 기절(팀원이 없는 맵이면 사망)시킵니다. 기절 표시 복제를 시험합니다. */
+	void DownRaidPlayer(const TArray<FString>& Args, UWorld* World)
+	{
+		const bool bAuthority = World && World->GetAuthGameMode<APDRaidGameMode>();
+		const APlayerState* PlayerState = bAuthority && Args.Num() <= 1 ? FindRaidDebugPlayer(World, Args, 0) : nullptr;
+		APDCharacterBase* Character = PlayerState ? PlayerState->GetPawn<APDCharacterBase>() : nullptr;
+		UPDAbilitySystemComponent* AbilitySystem = Character ? Character->GetPDAbilitySystemComponent() : nullptr;
+		if (!AbilitySystem)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Down [PlayerId] (raid host only, player needs a pawn)"));
+			return;
+		}
+		constexpr float DebugDownDamage = 100000.0f;
+		UPDGE_Damage::ApplyDamage(*AbilitySystem, *AbilitySystem, DebugDownDamage, Character);
+		const UPDHealthComponent* Health = Character->GetHealthComponent();
+		WriteMessage(FString::Printf(TEXT("Down requested: Player=%d LifeState=%s"), PlayerState->GetPlayerId(),
+			Health ? *StaticEnum<EPDLifeState>()->GetNameStringByValue(static_cast<int64>(Health->GetLifeState())) : TEXT("None")));
 	}
 
 	/** 실제 UI 진입점으로 본인 이탈 또는 호스트 종료를 요청합니다. */
@@ -598,6 +629,9 @@ namespace PDGameFlowDebug
 	FAutoConsoleCommandWithWorldAndArgs RaidStatusCommand(
 		TEXT("PD.Raid.Status"), TEXT("복제된 레이드 상태와 서버 로딩 인원 확인: PD.Raid.Status"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PrintRaidStatus));
+	FAutoConsoleCommandWithWorldAndArgs RaidDownCommand(
+		TEXT("PD.Raid.Down"), TEXT("호스트 개발 전용 기절 시험: PD.Raid.Down [PlayerId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&DownRaidPlayer));
 	FAutoConsoleCommandWithWorldAndArgs RaidExtractionEnterCommand(
 		TEXT("PD.Raid.Extraction.Enter"), TEXT("탈출구 진입 시험: PD.Raid.Extraction.Enter <ExitId> [PlayerId]"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&EnterRaidExtraction));
