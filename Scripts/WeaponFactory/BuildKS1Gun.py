@@ -71,6 +71,10 @@ def sm_mesh(name):
     base_mats = [m.get_editor_property("material_interface") for m in sm.get_editor_property("static_materials")]
     bp_mats = BP_MATS.get(name)
     mats_ = [bp_mats[i] if bp_mats and i < len(bp_mats) and bp_mats[i] else base_mats[i] for i in range(len(base_mats))]
+    # 블루프린트가 덮어쓰지 않는 탄창·뚜껑·손잡이는 팩 기본(회색) 재질이라 탄 색 총에서 깨져 보인다. 탄 색 인스턴스로 맞춘다.
+    TAN = "/Game/KS1_Assault_Rifle/Materials/Material_Instances/Tan/"
+    tan_swap = {"M_Mag_V1": "MI_Mag_V1_Tan", "M_Mag_V1_Opacity": "MI_Mag_V1_Tan", "M_ForeGrip_V1": "MI_ForeGrip_V1_Tan"}
+    mats_ = [u.load_asset(TAN + tan_swap[m.get_name()]) if m and m.get_name() in tan_swap else m for m in mats_]
     # 조준경의 조준선 판·유리·렌즈 칸은 투명 유리로(창 안이 막혀 보이지 않게). 조준선은 우리 도트/십자, 배율은 렌즈 속 확대가 맡는다.
     lens_mat = u.load_asset("/Game/PADO/Item/Sight/M_PD_SightLens")
     slot_names = [str(m.get_editor_property("material_slot_name")) for m in sm.get_editor_property("static_materials")]
