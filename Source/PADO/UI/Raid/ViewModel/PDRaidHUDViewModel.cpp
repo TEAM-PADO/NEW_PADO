@@ -35,6 +35,7 @@
 #include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 
 namespace PDRaidHUDViewModel
@@ -216,8 +217,12 @@ void UPDRaidHUDViewModel::Refresh()
 	{
 		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 		KeyHints.Reset();
-		KeyHints.Emplace(Settings->MapKey, Text(TEXT("Hint.Map")));
-		KeyHints.Emplace(FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/Player/Input/IA_Flashlight.IA_Flashlight"), EKeys::F), Text(TEXT("Hint.Flashlight")));
+		// 튜토리얼에서는 지도·손전등 키 안내를 숨긴다. 다른 레벨에서는 그대로 보인다.
+		if (!UPDTutorialSubsystem::IsTutorialWorld(PC))
+		{
+			KeyHints.Emplace(Settings->MapKey, Text(TEXT("Hint.Map")));
+			KeyHints.Emplace(FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/Player/Input/IA_Flashlight.IA_Flashlight"), EKeys::F), Text(TEXT("Hint.Flashlight")));
+		}
 		BreathKey = FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/GASP/Input/IA_Sprint.IA_Sprint"), EKeys::LeftShift);
 	}
 	RefreshTimedAction();
