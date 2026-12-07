@@ -156,6 +156,18 @@ bool APDCharacterBase::CancelTimedActions()
 	return bCancelled;
 }
 
+bool APDCharacterBase::CancelTimedActionAbilities()
+{
+	UPDAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	if (!HasAuthority() || !CurrentAbilitySystem || !CurrentAbilitySystem->IsTimedActionActive())
+	{
+		return false;
+	}
+	const FGameplayTagContainer TimedActionTags(TAG_PD_Ability_Action_Timed);
+	CurrentAbilitySystem->CancelAbilities(&TimedActionTags);
+	return true;
+}
+
 void APDCharacterBase::ReleaseBelongingsOnDeath()
 {
 	if (!HasAuthority())

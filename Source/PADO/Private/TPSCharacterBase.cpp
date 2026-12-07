@@ -675,7 +675,12 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
     AimState = NewAimState;
     if (bChanged)
     {
-        if (HasAuthority()) ForceNetUpdate();
+        if (HasAuthority())
+        {
+            ForceNetUpdate();
+            // 조준을 올리면 소생·회복품 사용을 끝낸다(2026-12-07).
+            if (NewAimState != EPDAimState::Idle) CancelTimedActionAbilities();
+        }
         else if (IsLocallyControlled()) ServerSetAimState(NewAimState);
     }
     // Both raised states share the predicted aim intent, so the server replays the same speed.
@@ -700,6 +705,8 @@ void ATPSCharacterBase::ServerSetAimState_Implementation(EPDAimState NewAimState
     // 이동 속도/예측은 기존 CMC 이동 패킷을 따릅니다. 이 RPC는 표시 단계만 전달합니다.
     AimState = NewAimState;
     ForceNetUpdate();
+    // 조준을 올리면 소생·회복품 사용을 끝낸다(2026-12-07).
+    if (NewAimState != EPDAimState::Idle) CancelTimedActionAbilities();
 }
 
 bool ATPSCharacterBase::IsHeldItemReloading() const
