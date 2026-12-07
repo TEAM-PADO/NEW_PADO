@@ -148,7 +148,7 @@
     ],
     "Rewards": [
       {
-        "ItemId": "Item.Id.Weapon.AssaultRifle",
+        "ItemId": "Item.Id.Weapon.WFRifle03",
         "Count": 1
       },
       {
@@ -157,16 +157,15 @@
       }
     ],
     "UnlockItems": [
-      "Item.Id.Weapon.AssaultRifle",
-      "Item.Id.Ammo.Rifle.Basic"
+      "Item.Id.Weapon.WFRifle03"
     ],
     "UnlockServices": [],
     "UnlockRegions": [],
     "bAutoAccept": false,
     "Title": "거리를 두는 법",
     "AcceptLine": "멀리 있는 상대를 보겠다고 도로 한가운데 서 있지는 마. 화기는 내가 준비할 테니 엄폐는 네가 골라.",
-    "CompleteLine": "라이플과 탄 두 탄창이다. 싸울 거리도, 물러날 거리도 네가 정해.",
-    "Briefing": "넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 격발 부품 두 개를 전달하세요.",
+    "CompleteLine": "조립 소총이다. 반동이 얌전해서 멀리서도 잘 붙어. 이제 재료만 가져오면 만들어 주고, 가게에도 내놓을게.",
+    "Briefing": "넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 기본 라이플보다 반동이 얌전한 조립 소총 WF-03을 손보고 있습니다. 금속 조각 두 개와 격발 부품 두 개를 전달하세요.",
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
@@ -561,11 +560,13 @@
       {
         "ItemId": "Item.Id.Consumable.Grenade",
         "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Rifle.Advanced",
+        "Count": 30
       }
     ],
-    "UnlockItems": [
-      "Item.Id.Weapon.WFRifle03"
-    ],
+    "UnlockItems": [],
     "UnlockServices": [],
     "UnlockRegions": [],
     "GoalUnlockRegions": [],
@@ -589,9 +590,9 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "등 뒤의 총성",
-    "Briefing": "브루노는 패스파인더들이 물자를 들고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요. 자경단 일부가 들고 다니는 소총 WF-03도 브루노가 눈여겨보고 있습니다.",
-    "AcceptLine": "물건을 찾는 것만큼 무사히 들고 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘. 놈들이 쓰는 총도 좀 봐 두고.",
-    "CompleteLine": "수고했다. 놈들 총은 나도 따라 만들 수 있겠어. WF-03, 반동이 얌전한 물건이야. 재료만 가져와."
+    "Briefing": "브루노는 패스파인더들이 물자를 들고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요.",
+    "AcceptLine": "물건을 찾는 것만큼 무사히 들고 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘.",
+    "CompleteLine": "수고했다. 놈들 상대할 때 쓰라고 고급탄 좀 챙겨 뒀어. 수류탄도 하나 가져가."
   },
   {
     "Name": "Quest_Boss_CityHall",

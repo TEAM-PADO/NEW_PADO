@@ -142,7 +142,7 @@ Quest.Quest_Shotgun.Accept,골목 모퉁이에서 마주치면 긴 설명할 시
 Quest.Quest_Shotgun.Complete,샷건이야. 탄도 두 번 장전할 만큼 챙겼어. 가까이 붙을 때도 돌아설 자리는 남겨 둬.
 Quest.Quest_Rifle.Title,거리를 두는 법
 Quest.Quest_Rifle.Accept,멀리 있는 상대를 보겠다고 도로 한가운데 서 있지는 마. 화기는 내가 준비할 테니 엄폐는 네가 골라.
-Quest.Quest_Rifle.Complete,"라이플과 탄 두 탄창이다. 싸울 거리도, 물러날 거리도 네가 정해."
+Quest.Quest_Rifle.Complete,"조립 소총이다. 반동이 얌전해서 멀리서도 잘 붙어. 이제 재료만 가져오면 만들어 주고, 가게에도 내놓을게."
 Quest.Quest_Sniper.Title,조준경 너머
 Quest.Quest_Sniper.Accept,멀리서 쏘는 놈들한테는 너도 멀리서 쏴. 조준경에 들어갈 광학 부품부터 구해 와.
 Quest.Quest_Sniper.Complete,아껴 쏴. 탄이 비싸.
@@ -180,7 +180,7 @@ Research.Research_RunNoise.Unit,m
 Quest.Quest_FirstAmmo.Briefing,브루노는 일반탄만으로는 조끼를 입은 상대를 버티기 어렵다고 말합니다. 화약을 가져오면 고급탄을 만들 준비를 해 주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요.
 Quest.Quest_FirstCore.Briefing,첫 귀환을 확인한 엘리오 박사는 가져온 물자를 다음 원정의 힘으로 바꾸는 법을 보여 주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 코어 하나로 정제하고 연구를 시작하세요. 이후 코어 정제는 브루노가 맡습니다.
 Quest.Quest_Shotgun.Briefing,좁은 골목에서는 상대와 거리를 벌리기 어려울 때가 있습니다. 브루노가 가까운 거리에서 쓸 샷건을 준비해 주기로 했습니다. 금속 조각과 장비 부품을 가져오세요.
-Quest.Quest_Rifle.Briefing,넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 격발 부품 두 개를 전달하세요.
+Quest.Quest_Rifle.Briefing,넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 기본 라이플보다 반동이 얌전한 조립 소총 WF-03을 손보고 있습니다. 금속 조각 두 개와 격발 부품 두 개를 전달하세요.
 Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 스나이퍼 제작을 준비합니다. 격발 부품 두 개와 광학 부품, 정밀 부품을 하나씩 모아 브루노에게 전달하세요. 광학 부품과 정밀 부품은 카르카스 동쪽에서 구하기 쉽습니다."
 Quest.Quest_ArmorT2.Briefing,"약상자를 채운 리비아는 이제 보호 장비도 챙길 때라고 말합니다. 보강판과 직물, 강화 섬유를 모아 전술 조끼를 준비하세요."
 Quest.Quest_BackpackT2.Briefing,"물자를 발견하고도 넣을 자리가 없어 두고 오는 일이 생깁니다. 리비아가 수납과 휴대에 여유가 있는 전술 가방을 준비해 주기로 했습니다. 직물과 강화 섬유, 프레임 부품을 전달하세요."
@@ -211,9 +211,9 @@ Quest.Quest_PersonalCuriosity.Complete,"네, 생각보다 더 들여다봐야겠
 Quest.Quest_PersonalCuriosity.Briefing,엘리오 박사는 정해진 정제 작업이 끝난 뒤에도 코어 조각을 들여다보고 있습니다. 이번에는 장비를 개량하려는 것이 아니라 개인적으로 확인하고 싶은 것이 있다고 합니다. 연구에 쓸 조각이 여유로울 때 두 개를 전달하세요.
 Quest.Quest_PersonalCuriosity.Record,엘리오 박사의 개인적인 호기심에 코어 조각 두 개를 보탰다. 새 연구 항목이 생기지는 않았다.
 Quest.Quest_GunfireBehind.Title,등 뒤의 총성
-Quest.Quest_GunfireBehind.Accept,물건을 찾는 것만큼 무사히 들고 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘. 놈들이 쓰는 총도 좀 봐 두고.
-Quest.Quest_GunfireBehind.Complete,"수고했다. 놈들 총은 나도 따라 만들 수 있겠어. WF-03, 반동이 얌전한 물건이야. 재료만 가져와."
-Quest.Quest_GunfireBehind.Briefing,브루노는 패스파인더들이 물자를 들고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요. 자경단 일부가 들고 다니는 소총 WF-03도 브루노가 눈여겨보고 있습니다.
+Quest.Quest_GunfireBehind.Accept,물건을 찾는 것만큼 무사히 들고 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘.
+Quest.Quest_GunfireBehind.Complete,수고했다. 놈들 상대할 때 쓰라고 고급탄 좀 챙겨 뒀어. 수류탄도 하나 가져가.
+Quest.Quest_GunfireBehind.Briefing,브루노는 패스파인더들이 물자를 들고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요.
 Quest.Quest_ParkRoundTrip.Title,들렀다 가는 길
 Quest.Quest_ParkRoundTrip.Accept,이제 공원 근처를 지나서 돌아오는 길을 한번 확인해 주세요. 둘레길 어느 쪽에서 들러도 괜찮아요.
 Quest.Quest_ParkRoundTrip.Complete,공원 옆길을 지나 돌아올 수 있었군요. 다음에 그쪽으로 가는 사람들에게도 알려 둘게요.
