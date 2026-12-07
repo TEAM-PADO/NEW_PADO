@@ -82,6 +82,31 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit", meta = (Units = "cm"))
 	FVector ButtonTravel = FVector(0., -1.35688, -.84787);
 
+	/** 콘솔을 누른 순간 콘솔에서 낸다. 각 머신이 가동 시각 복제로 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound")
+	TObjectPtr<USoundBase> ConsolePressSound;
+
+	/** 충전하는 동안 문에서 낸다. 램프 충전이 끝나는 시점에 페이드아웃한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound")
+	TObjectPtr<USoundBase> ChargingSound;
+
+	/** 충전이 끝나 전송면이 열리기 시작할 때 문에서 낸다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound")
+	TObjectPtr<USoundBase> ChargeCompleteSound;
+
+	/** 비우면 아래 반경으로 만든 선형 구 감쇠를 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound")
+	TObjectPtr<USoundAttenuation> SoundAttenuation;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound", meta = (ClampMin = "0.0", Units = "cm"))
+	float SoundInnerRadius = 500.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound", meta = (ClampMin = "1.0", Units = "cm"))
+	float SoundFalloffDistance = 4000.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit|Sound", meta = (ClampMin = "0.0", Units = "s"))
+	float ChargingFadeOutSeconds = .4f;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual bool TracksPlayersOnOverlap() const override { return false; }
@@ -99,6 +124,18 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_ActivationTime)
 	double ActivationTime = -1.0;
+
+	/** 이 머신이 소리를 맞춘 가동 시각. 새 가동이면 처음부터, 늦게 받았으면 지난 소리는 건너뛴다. */
+	void UpdateSounds(double Age, double Duration);
+	void StopChargingSound(float FadeSeconds);
+	USoundAttenuation* GetSoundAttenuation();
+	double SoundActivationTime = -1.0;
+	bool bChargingSoundStopped = false;
+	bool bChargeCompletePlayed = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> ChargingAudio;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> DefaultSoundAttenuation;
 
 	FQuat RotorRest = FQuat::Identity;
 	FVector ButtonRest = FVector::ZeroVector;
