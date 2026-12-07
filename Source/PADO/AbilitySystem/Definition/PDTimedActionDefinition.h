@@ -4,6 +4,7 @@
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PDTimedActionDefinition.generated.h"
 
+class UAnimMontage;
 class USoundBase;
 
 /**
@@ -16,6 +17,7 @@ class USoundBase;
  * ActionMontage를 넣으면 사용 동작으로 튼다(회복 주사, 2026-12-07). 시간은 여전히 Duration(연구 보정 포함)이
  * 정하고, 몽타주는 그 시간 동안 한 번 재생되도록 재생률을 맞춘다. ActionMontage.PlayRate는 쓰지 않는다.
  * 상체 슬롯 몽타주를 쓰면 이동하면서도 다리는 걷는 동작을 유지한다.
+ * 다른 사람(팀원)에게 쓰면 OtherTargetMontage를 대신 튼다(상체로 손 뻗기, 2026-12-07).
  */
 UCLASS(
 	BlueprintType,
@@ -52,6 +54,14 @@ public:
 	/** 진행 중 조건을 다시 확인하는 간격이다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Timed Action", meta = (ClampMin = "0.02", Units = "s"))
 	float CheckInterval = 0.1f;
+
+	/**
+	 * 다른 사람(팀원)에게 쓸 때의 사용 동작이다. ActionMontage처럼 사용 시간에 맞춰 늘이거나 줄여 튼다.
+	 * 비우면 자기에게 쓸 때와 같은 ActionMontage를 쓴다. 전신 슬롯(이름에 FullBody) 몽타주를 넣으면 그동안
+	 * 사용자는 제자리에 멈춘다. 기본값은 상체로 손 뻗기(AM_TeammateHeal_Reach_Upper)다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Timed Action|Animation")
+	TObjectPtr<UAnimMontage> OtherTargetMontage;
 
 protected:
 	virtual bool ValidateLifecycle(FString& OutError) const override;

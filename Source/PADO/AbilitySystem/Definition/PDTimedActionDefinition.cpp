@@ -17,6 +17,11 @@ UPDTimedActionDefinition::UPDTimedActionDefinition()
 	static ConstructorHelpers::FObjectFinder<UAnimMontage> UseMontage(
 		TEXT("/Game/PADO/Mocap/Video20261207/AM_Injector_Use_VideoMocap.AM_Injector_Use_VideoMocap"));
 	ActionMontage.Montage = UseMontage.Object;
+
+	// 팀원에게 쓸 때는 손 뻗는 동작을 상체에만 입힌다(소생 동작에서 만든 상체 몽타주, 2026-12-07 사용자 선택).
+	static ConstructorHelpers::FObjectFinder<UAnimMontage> OtherMontage(
+		TEXT("/Game/PADO/Player/Anims/MHC/Revive/AM_TeammateHeal_Reach_Upper.AM_TeammateHeal_Reach_Upper"));
+	OtherTargetMontage = OtherMontage.Object;
 }
 
 TSubclassOf<UPDGA_Base> UPDTimedActionDefinition::GetAbilityClass() const
@@ -31,6 +36,11 @@ bool UPDTimedActionDefinition::ValidateLifecycle(FString& OutError) const
 		(ActionMontage.Montage->HasRootMotion() || !ActionMontage.StartSection.IsNone()))
 	{
 		OutError = TEXT("Timed Action의 몽타주는 루트 모션 없이 처음부터 재생해야 합니다.");
+		return false;
+	}
+	if (IsValid(OtherTargetMontage) && OtherTargetMontage->HasRootMotion())
+	{
+		OutError = TEXT("Timed Action의 OtherTargetMontage는 루트 모션이 없어야 합니다.");
 		return false;
 	}
 

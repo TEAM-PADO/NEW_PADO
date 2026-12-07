@@ -14,6 +14,7 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/Character/PDCharacterVoiceComponent.h"
+#include "PADO/Item/Animation/PDAnimNotify_UseSound.h"
 #include "Animation/AnimMontage.h"
 #include "TimerManager.h"
 #include "TPSCharacterBase.h"
@@ -69,19 +70,13 @@ void UPDGA_TimedAction::ActivateAbility(
 	{
 		return;
 	}
-	// 시작 소리. 서버 전용 행동이라 사용자 몸의 목소리 컴포넌트가 모든 화면에 전한다.
-	if (Definition->StartSound)
 	{
-		if (const AActor* Avatar = GetAvatarActorFromActorInfo())
-		{
-			if (UPDCharacterVoiceComponent* Voice = Avatar->FindComponentByClass<UPDCharacterVoiceComponent>())
-			{
-				Voice->PlayActionSound(Definition->StartSound);
-				bStartSoundPlaying = true;
-			}
-		}
+		const AActor* Avatar = GetAvatarActorFromActorInfo();
+		const AActor* Target = bHasActivationTarget ? BuildTargetingContext().ActivationTarget : nullptr;
+		bTargetsOther = IsValid(Target) && Target != Avatar;
 	}
-
+	UAnimMontage* const UseMontage = ResolveUseMontage(*Definition);
+	const bool bFullBodyUse = IsFullBodyMontage(UseMontage);
 	// 사용 시간(Value.UseTime)을 사용자 값 규칙으로 보정한다(회복품이면 회복 시간 연구). 진행 막대와 완료 시각이
 	// 같은 값을 쓴다. 0 이하 시간은 타이머가 돌지 않으므로 아주 짧은 시간으로 둔다.
 	const float Duration = FMath::Max(UE_KINDA_SMALL_NUMBER, UPDUserValueRules::Resolve(
@@ -89,12 +84,25 @@ void UPDGA_TimedAction::ActivateAbility(
 	if (UPDAbilitySystemComponent* AbilitySystem =
 		Cast<UPDAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
 	{
-		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration, Definition->MoveSpeedScale);
+		// 전신 슬롯 동작 중에는 미끄러지지 않게 멈춘다. 상체 동작이면 사용 중 이동 배율을 따른다.
+		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration, bFullBodyUse ? 0.0f : Definition->MoveSpeedScale);
 	}
 
 	BeginTargetProgress(*Definition, Duration);
 	BeginUseMontage(*Definition, Duration);
 	FTimerManager& Timers = World->GetTimerManager();
+	// 시작 소리는 몽타주의 PD Use Sound 노티파이 순간(주사는 바늘이 꽂히는 순간)에 낸다. 몽타주가 사용
+	// 시간에 맞춰 늘거나 줄므로 같은 비율의 시각에 낸다. 노티파이가 없으면 바로 낸다.
+	const float StartSoundDelay =
+		Duration * UPDAnimNotify_UseSound::FindFraction(UseMontage);
+	if (StartSoundDelay <= UE_KINDA_SMALL_NUMBER)
+	{
+		PlayStartSound();
+	}
+	else
+	{
+		Timers.SetTimer(StartSoundTimerHandle, this, &UPDGA_TimedAction::PlayStartSound, StartSoundDelay, false);
+	}
 	Timers.SetTimer(
 		CheckTimerHandle,
 		this,
@@ -332,9 +340,51 @@ void UPDGA_TimedAction::EndTargetProgress()
 	TargetProgress.Reset();
 }
 
+void UPDGA_TimedAction::PlayStartSound()
+{
+	const UPDTimedActionDefinition* Definition =
+		Cast<UPDTimedActionDefinition>(GetActiveDefinition());
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	if (!IsActive() || !Definition || !Definition->StartSound || !Avatar)
+	{
+		return;
+	}
+
+	// 서버 전용 행동이라 사용자 몸의 목소리 컴포넌트가 모든 화면에 전한다.
+	if (UPDCharacterVoiceComponent* Voice = Avatar->FindComponentByClass<UPDCharacterVoiceComponent>())
+	{
+		Voice->PlayActionSound(Definition->StartSound);
+		bStartSoundPlaying = true;
+	}
+}
+
+UAnimMontage* UPDGA_TimedAction::ResolveUseMontage(const UPDTimedActionDefinition& Definition) const
+{
+	return bTargetsOther && IsValid(Definition.OtherTargetMontage)
+		? Definition.OtherTargetMontage.Get()
+		: Definition.ActionMontage.Montage.Get();
+}
+
+bool UPDGA_TimedAction::IsFullBodyMontage(const UAnimMontage* Montage)
+{
+	if (!IsValid(Montage))
+	{
+		return false;
+	}
+	for (const FSlotAnimationTrack& Track : Montage->SlotAnimTracks)
+	{
+		if (Track.SlotName.ToString().Contains(TEXT("FullBody")))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void UPDGA_TimedAction::BeginUseMontage(const UPDTimedActionDefinition& Definition, float Duration)
 {
-	UAnimMontage* Montage = Definition.ActionMontage.Montage;
+	UAnimMontage* Montage = ResolveUseMontage(Definition);
+	const bool bFullBody = IsFullBodyMontage(Montage);
 	ATPSCharacterBase* Character = Cast<ATPSCharacterBase>(GetAvatarActorFromActorInfo());
 	if (!IsValid(Montage) || !Character || Montage->RateScale <= 0.0f || Duration <= 0.0f)
 	{
@@ -344,7 +394,7 @@ void UPDGA_TimedAction::BeginUseMontage(const UPDTimedActionDefinition& Definiti
 	// 몽타주가 사용 시간 동안 딱 한 번 재생되게 재생률을 맞춘다. 회복 시간 연구로 시간이 줄면
 	// 동작도 같이 빨라져 완료 순간과 동작 끝이 맞는다. ActionMontage.PlayRate는 쓰지 않는다.
 	const float PlayRate = Montage->GetPlayLength() / (Montage->RateScale * Duration);
-	UseMontageToken = Character->PlayAnimationMontage(TEXT("TimedAction"), Montage, PlayRate, false);
+	UseMontageToken = Character->PlayAnimationMontage(TEXT("TimedAction"), Montage, PlayRate, bFullBody);
 	if (UseMontageToken == 0)
 	{
 		UE_LOG(LogPDTimedAction, Warning, TEXT("'%s'의 사용 동작 몽타주 '%s'를 틀지 못했습니다."),
@@ -373,9 +423,11 @@ void UPDGA_TimedAction::StopTimers()
 	{
 		World->GetTimerManager().ClearTimer(CheckTimerHandle);
 		World->GetTimerManager().ClearTimer(DurationTimerHandle);
+		World->GetTimerManager().ClearTimer(StartSoundTimerHandle);
 	}
 	CheckTimerHandle.Invalidate();
 	DurationTimerHandle.Invalidate();
+	StartSoundTimerHandle.Invalidate();
 }
 
 void UPDGA_TimedAction::Interrupt(const FString& Reason)
