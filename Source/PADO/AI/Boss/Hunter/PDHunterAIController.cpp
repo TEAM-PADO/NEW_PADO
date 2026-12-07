@@ -163,15 +163,19 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 			if (bEngage) return Engage(RequestTarget, bStartHold);
 			// 수색: 요청 표적이 현재 표적과 다를 때만 바꾼다. 같은 표적을 다시 본 경우 유지시간을 새로 세지 않는다.
 			SwitchTarget(RequestTarget, bStartHold, TEXT("resume from search"));
+			if (Previous == EPDHunterBehavior::Search) Hunter->PlayVoice(EPDHunterVoice::Reacquire);
 		}
 		Behavior = EPDHunterBehavior::Chase;
 		SearchElapsed = 0.0f;
 		return true;
 	case EPDHunterBehavior::Search:
 		BeginSearch();
+		Hunter->PlayVoice(EPDHunterVoice::Search);
 		return true;
 	case EPDHunterBehavior::Return:
 		BeginReturn();
+		// 수색을 채우고 돌아갈 때만 말한다. 레이드 종료·정지는 이 경로로 오지 않는다.
+		if (Previous == EPDHunterBehavior::Search) Hunter->PlayVoice(EPDHunterVoice::GiveUp);
 		return true;
 	default:
 		return false;
@@ -364,6 +368,10 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	// 1) 기절·사망·탈출·접속 종료한 표적은 최소 유지시간과 관계없이 즉시 다시 고른다.
 	if (CurrentTarget.IsValid() && !IsEligibleTarget(CurrentTarget.Get()))
 	{
+		// 쓰러뜨린 경우만 말한다. 탈출(관전 전환)·접속 종료는 몸이 사라지거나 플레이어 조종이 풀린 것으로 구분한다.
+		const APDCharacterBase* Fallen = Cast<APDCharacterBase>(CurrentTarget.Get());
+		const UPDHealthComponent* FallenHealth = IsValid(Fallen) && Fallen->IsPlayerControlled() ? Fallen->GetHealthComponent() : nullptr;
+		if (FallenHealth && (FallenHealth->IsDowned() || FallenHealth->IsDead())) Hunter->PlayVoice(EPDHunterVoice::TargetDown);
 		ClearTarget();
 		if (AActor* Next = SelectBestTarget(EligibleVisible))
 		{
@@ -618,6 +626,7 @@ bool APDHunterAIController::Engage(AActor* Target, const bool bStartHold)
 	NextReturnMoveTime = 0.0f;
 	SwitchTarget(Target, bStartHold, TEXT("engage"));
 	Behavior = EPDHunterBehavior::Chase;
+	Hunter->PlayVoice(EPDHunterVoice::Engage);
 	return true;
 }
 
@@ -1019,6 +1028,8 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 	// 최근 공격 시각만 남긴다(피해량·횟수 누적 없음). 같은 판단 사이의 여러 펠릿·피해 이벤트는 같은 값으로 덮어쓴다.
 	// 교전·고정 사격·전환 보류 중에도 기록하고, 점수는 보이는 후보에만 쓰므로 가려진 공격자의 위치를 주지 않는다.
 	LastAttackTimes.Add(Attacker, BehaviorTime);
+	// 이미 싸우는 중일 때만 피격 대사를 낸다. 대기·귀환 중 첫 피격은 교전 시작 대사가 대신한다.
+	if (Behavior == EPDHunterBehavior::Chase || Behavior == EPDHunterBehavior::Search) Hunter->PlayVoice(EPDHunterVoice::Hit);
 
 	// 대기·귀환 중 유효 피격은 공격자와 교전을 시작한다. 보이지 않으면 피격 순간 위치부터 수색한다.
 	// 교전 요청만 남기고, 다음 StateTree 갱신의 Combat Requested 전환이 교전 상태로 보낸다.
@@ -1034,6 +1045,8 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 
 void APDHunterAIController::HandleBossDied(APDBossCharacterBase* DeadBoss)
 {
+	// 최종 보스 처치가 엔딩 영상으로 바로 이어지면 영상이 사망 연출을 대신하므로 말하지 않는다.
+	if (Hunter.IsValid() && !Hunter->ShouldSkipDeathPresentation()) Hunter->PlayVoice(EPDHunterVoice::Death);
 	StopBehavior();
 }
 
