@@ -394,6 +394,24 @@ bool FPDZombieDecisionTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("플레이어 ASC"), PlayerASC) || !TestNotNull(TEXT("좀비 ASC"), ZombieASC)) return false;
 	const FVector ShotLocation = Player->GetActorLocation();
 	const FVector LastSeenLocation = ShotLocation - FVector(0.0f, 1000.0f, 0.0f);
+
+	// 시야 거리 밖에서 직접 맞으면 맞으면 쏜 사람을 아는 시간 동안 그 사람이 보이는 것처럼 쫓는다(쏜 자리 수색이 아님).
+	TestTrue(TEXT("맞으면 쏜 사람을 아는 시간 기본 6초"), GetDefault<UPDZombieStatsData>()->HitAwarenessSeconds == 6.0f);
+	TestTrue(TEXT("시야 밖 50m에서 사수에게 피해"), UPDGE_Damage::ApplyDamage(*PlayerASC, *ZombieASC, 5.0f, Player));
+	TestTrue(TEXT("멀리서 맞으면 쏜 사람을 바로 표적으로 앎"), AI->IsTargetVisible() && AI->GetTarget() == Player);
+	Player->SetActorLocation(ShotLocation + FVector(0.0f, 600.0f, 0.0f));
+	AI->RefreshDecision();
+	TestTrue(TEXT("아는 시간 동안은 사수가 움직여도 계속 쫓음"), AI->IsTargetVisible() && AI->GetTarget() == Player);
+	AI->RevealedUntil = -1.0f;
+	AI->RefreshDecision();
+	TestFalse(TEXT("아는 시간이 지나면 시야 밖 사수를 놓침"), AI->IsTargetVisible());
+	AI->FinishSearch();
+	AI->NotifyReturnedHome();
+	Player->SetActorLocation(ShotLocation);
+
+	// 아는 시간을 끄면 맞은 순간 사수 위치만 수색 단서로 쓴다.
+	UPDZombieStatsData& HitStats = const_cast<UPDZombieStatsData&>(Zombie->GetStats());
+	TGuardValue<float> NoHitAwareness(HitStats.HitAwarenessSeconds, 0.0f);
 	Player->SetActorLocation(LastSeenLocation);
 	AI->TargetSensing->RememberVisibleTarget(*Player);
 	AI->TargetSensing->MarkTargetLost();
