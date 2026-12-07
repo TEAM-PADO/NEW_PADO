@@ -262,6 +262,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	if (!bPreview && State && Viewer && IsValid(Viewer->PlayerState))
 		RefreshCompassDownedMarkers(State->GetRaidMapPositions(), *Viewer->PlayerState, ViewLocation, Yaw);
 	else CompassDownedMarkers.Reset();
+	RefreshCompassDownedMarkerWidgets();
 
 	const bool bAction = Data.bTimedAction && (!Data.bDowned || Data.bTimedActionIsBeingRevived) && Data.TimedActionDuration > 0.f;
 	const bool bRevive = !bAction && Data.bShowRevivePrompt && !Data.bDowned;

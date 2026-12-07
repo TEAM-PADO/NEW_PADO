@@ -3,20 +3,18 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
-#include "Components/SizeBox.h"
 #include "Core/Raid/Struct/PDRaidMapPosition.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerState.h"
-#include "Rendering/DrawElements.h"
 #include "Rendering/SlateRenderer.h"
 #include "UI/Map/PDMapUIUtils.h"
-#include "UI/Raid/PDAllyMarkerDrawing.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
 namespace
 {
-	constexpr float IconHalfSize = PDAllyMarkerDrawing::MedicalMarkerSize * .5f;
+	/** WBP_RaidHUD_CompassDownedMarker 아이콘 폭(24)의 절반이다. 겹침 계산과 방위 맞춤에 쓴다. */
+	constexpr float IconHalfSize = 12.f;
 	constexpr float LabelOffset = IconHalfSize + 4.f;
 	constexpr float MarkerGap = 4.f;
 }
@@ -28,7 +26,7 @@ void UPDRaidHUDWidget::BindCompassDownedMarkerAnchor()
 	if (CompassDownedMarkerAnchor) return;
 	if (auto* Compass = PDRaidHUDUMG::Find<UCanvasPanel>(this, TEXT("Group_Compass_Canvas")); Compass && WidgetTree)
 	{
-		CompassDownedMarkerAnchor = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), AnchorName);
+		CompassDownedMarkerAnchor = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), AnchorName);
 		CompassDownedMarkerAnchor->SetVisibility(ESlateVisibility::HitTestInvisible);
 		auto* AnchorSlot = Compass->AddChildToCanvas(CompassDownedMarkerAnchor);
 		AnchorSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
@@ -78,22 +76,20 @@ void UPDRaidHUDWidget::RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPos
 	}
 }
 
-int32 UPDRaidHUDWidget::PaintCompassDownedMarkers(FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style) const
+void UPDRaidHUDWidget::RefreshCompassDownedMarkerWidgets()
 {
-	if (CompassDownedMarkers.IsEmpty() || !CompassDownedMarkerAnchor || !CompassDownedMarkerAnchor->IsVisible()) return Layer;
-	const FGeometry& Geometry = CompassDownedMarkerAnchor->GetPaintSpaceGeometry();
-	const FVector2D Size = Geometry.GetLocalSize();
-	if (Size.GetMin() <= 0.f) return Layer;
-
-	const FVector2D RowCenter = Size * .5;
-	const FLinearColor Tint = Style.GetColorAndOpacityTint();
-	for (const FCompassDownedMarker& Marker : CompassDownedMarkers)
+	// 아이콘·거리 글자 모양은 CompassDownedMarkerClass WBP가 정한다. 나침반 줄 가운데에서 방위만큼 옮기고 거리 글자만 바꾼다.
+	auto* Anchor = Cast<UCanvasPanel>(CompassDownedMarkerAnchor.Get());
+	FillPartPool(CompassDownedMarkerWidgets, CompassDownedMarkerClass, Anchor, CompassDownedMarkers.Num(), FAnchors(.5f, .5f), FVector2D(0.f, .5f), 0);
+	for (int32 Index = 0; Index < CompassDownedMarkerWidgets.Num(); ++Index)
 	{
-		const FVector2D Center = RowCenter + FVector2D(Marker.Offset, 0.f);
-		PDAllyMarkerDrawing::Paint(Geometry, Elements, Layer + 1, Center, EPDLifeState::Downed, Tint, 1.f, true);
-		const FVector2D LabelPosition = Center + FVector2D(LabelOffset, -.5 * Marker.LabelSize.Y);
-		FSlateDrawElement::MakeText(Elements, Layer + 2, Geometry.ToPaintGeometry(Marker.LabelSize, FSlateLayoutTransform(LabelPosition)),
-			Marker.Distance, CompassDownedDistanceFont, ESlateDrawEffect::None, Tint * PDAllyMarkerDrawing::MedicalMarkerColor);
+		UUserWidget* Widget = CompassDownedMarkerWidgets[Index].Get();
+		if (!Widget) continue;
+		const FCompassDownedMarker* Marker = CompassDownedMarkers.IsValidIndex(Index) ? &CompassDownedMarkers[Index] : nullptr;
+		PDRaidHUDUMG::Show(Widget, Marker != nullptr);
+		if (!Marker) continue;
+		// 왼쪽 정렬이라 아이콘 반 폭만큼 당겨 아이콘 가운데가 방위에 오게 한다.
+		if (auto* MarkerSlot = Cast<UCanvasPanelSlot>(Widget->Slot)) MarkerSlot->SetPosition(FVector2D(Marker->Offset - IconHalfSize, 0.f));
+		PDRaidHUDUMG::Text(Widget, TEXT("Text_Distance"), Marker->Distance);
 	}
-	return Layer + 2;
 }

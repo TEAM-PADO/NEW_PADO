@@ -76,6 +76,8 @@ public:
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
 	bool NotifyDamageDirection(const FVector2D& WorldDirection);
+	/** 나를 맞힌 적을 레이드 HUD에 잠깐 표시한다. 레이드 HUD가 없으면 false다. */
+	bool NotifyAttacker(const AActor* Attacker);
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
 	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */

@@ -5,8 +5,12 @@
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
+#include "AI/PDAICharacterBase.h"
 #include "Character/PDHealthComponent.h"
+#include "EngineUtils.h"
+#include "GameFramework/Character.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/TextBlock.h"
 #include "Core/Raid/PDCaveChargePoint.h"
 #include "Core/Raid/PDFieldExitGate.h"
@@ -36,6 +40,26 @@ namespace
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDWorldPromptVisibility), false, &Viewer);
 		Params.AddIgnoredActor(&Target);
 		return !World.LineTraceTestByChannel(Eye, Anchor, ECC_Visibility, Params);
+	}
+
+	/** 적 표식을 놓을 머리 위 점. 앉으면 캡슐이 줄어 몸보다 낮아지므로 머리 뼈가 있으면 그 위를 쓴다. */
+	FVector EnemyMarkerAnchor(const AActor& Enemy)
+	{
+		FVector Anchor = Enemy.GetActorLocation() + FVector(0.f, 0.f, Enemy.GetSimpleCollisionHalfHeight() + 30.f);
+		if (const auto* Body = Cast<ACharacter>(&Enemy); Body && Body->GetMesh())
+		{
+			static const FName HeadBone(TEXT("head"));
+			if (Body->GetMesh()->DoesSocketExist(HeadBone)) Anchor = Body->GetMesh()->GetSocketLocation(HeadBone) + FVector(0.f, 0.f, 35.f);
+		}
+		return Anchor;
+	}
+
+	/** 머리나 몸 가운데 중 한 곳이라도 보이면 보인다. 벽 뒤 적은 안 보인다. 덤불은 시야선을 막지 않아 덤불 속 적은 보인다. */
+	bool HasBodySight(const UWorld& World, const AActor& Viewer, const FVector& Eye, const AActor& Target)
+	{
+		const FVector Origin = Target.GetActorLocation();
+		return HasWorldPromptSight(World, Viewer, Eye, Target, Origin + FVector(0.f, 0.f, Target.GetSimpleCollisionHalfHeight() * .8f))
+			|| HasWorldPromptSight(World, Viewer, Eye, Target, Origin);
 	}
 }
 
@@ -96,6 +120,27 @@ void UPDRaidHUDWidget::RefreshWorldPrompts(const FGeometry& Geometry, float Delt
 		});
 	}
 	else AllyMarkers.Reset();
+	RefreshAllyMarkerWidgets();
+	if (View.IsValid())
+	{
+		RefreshAttackerMarkers(*View.Character, View.Eye, [&View](const FVector& Anchor, FVector2D& Position)
+		{
+			return View.Project(Anchor, Position);
+		});
+	}
+	else
+	{
+		for (FAttackerMarker& Marker : AttackerMarkers) Marker.bVisible = Marker.bInSight = false;
+	}
+	if (View.IsValid())
+	{
+		RefreshEnemyMarkers(*View.Character, View.Eye, [&View](const FVector& Anchor, FVector2D& Position)
+		{
+			return View.Project(Anchor, Position);
+		});
+	}
+	else EnemyMarkers.Reset();
+	RefreshAttackerMarkerWidgets();
 	RefreshLootPrompt(View, DeltaSeconds);
 	RefreshTeammateName(View);
 }
@@ -174,6 +219,109 @@ void UPDRaidHUDWidget::RefreshAllyMarkers(const APDRaidGameState& Raid, const AP
 		if (!HasWorldPromptSight(*Raid.GetWorld(), Viewer, Eye, *Body, Anchor)) continue;
 		AllyMarkers.Add({Body, ScreenPosition, Health->GetLifeState()});
 	}
+}
+
+void UPDRaidHUDWidget::RefreshAttackerMarkers(const APDCharacterBase& Viewer, const FVector& Eye,
+	TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition)
+{
+	const UWorld* World = Viewer.GetWorld();
+	for (FAttackerMarker& Marker : AttackerMarkers)
+	{
+		Marker.bVisible = false;
+		Marker.bInSight = false;
+		const AActor* Attacker = Marker.Attacker.Get();
+		if (!World || !Attacker || Attacker->IsHidden()) continue;
+		if (const auto* Character = Cast<APDCharacterBase>(Attacker); Character && !Character->IsAlive())
+		{
+			// 쓰러뜨린 적의 표식은 바로 지운다.
+			Marker.bExpired = true;
+			continue;
+		}
+		const FVector Origin = Attacker->GetActorLocation();
+		const FVector Anchor = EnemyMarkerAnchor(*Attacker);
+		// 화면 밖에 있으면 시야 밖이다.
+		if (!ProjectPosition(Anchor, Marker.Position)) continue;
+		// 머리나 몸 가운데 중 한 곳이라도 보여야 한다. 벽 뒤 적은 시야 밖이다. 덤불은 시야선을 막지 않아 덤불 속 적은 보인다.
+		Marker.bInSight = HasBodySight(*World, Viewer, Eye, *Attacker);
+		// 너무 가까운 적은 시야 안으로 쳐서 표식을 유지하지만, 머리를 가리지 않게 그리지는 않는다.
+		Marker.bVisible = Marker.bInSight && FVector::DistSquared(Eye, Origin) >= FMath::Square(AttackerMarkerMinDistance);
+	}
+}
+
+void UPDRaidHUDWidget::RefreshEnemyMarkers(const APDCharacterBase& Viewer, const FVector& Eye,
+	TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition)
+{
+	EnemyMarkers.Reset();
+	const UWorld* World = Viewer.GetWorld();
+	if (!World) return;
+	const double MinDistanceSquared = FMath::Square(AttackerMarkerMinDistance);
+	// 1) 나를 맞힌 적: RefreshAttackerMarkers가 보인다고 정한 것만. 처음 맞은 순간 튀어나오는 크기를 함께 넘긴다.
+	constexpr float PopSeconds = .14f;
+	for (const FAttackerMarker& Marker : AttackerMarkers)
+	{
+		if (!Marker.bVisible || !Marker.Attacker.IsValid()) continue;
+		FEnemyMarker& Entry = EnemyMarkers.AddDefaulted_GetRef();
+		Entry.Enemy = Marker.Attacker;
+		Entry.Position = Marker.Position;
+		Entry.Pop = 1.f + .4f * (1.f - FMath::Clamp(Marker.Age / PopSeconds, 0.f, 1.f));
+		Entry.bCombat = true;
+		Entry.DistanceSquared = FVector::DistSquared(Eye, Marker.Attacker->GetActorLocation());
+	}
+	// 2) 맞지 않았어도 실제로 보이는 적. 시선 검사는 가까운 적부터 0.1초마다 한다.
+	if (EnemyMarkerMaxDistance > 0.f)
+	{
+		const double Now = World->GetTimeSeconds();
+		const double MaxDistanceSquared = FMath::Square(EnemyMarkerMaxDistance);
+		if (Now >= NextEnemySightScan)
+		{
+			NextEnemySightScan = Now + .1;
+			TArray<TPair<double, const APDAICharacterBase*>, TInlineAllocator<32>> Candidates;
+			for (TActorIterator<APDAICharacterBase> It(const_cast<UWorld*>(World)); It; ++It)
+			{
+				const APDAICharacterBase* Enemy = *It;
+				if (!IsValid(Enemy) || Enemy->IsHidden() || !Enemy->IsAlive()) continue;
+				const double DistanceSquared = FVector::DistSquared(Eye, Enemy->GetActorLocation());
+				if (DistanceSquared < MinDistanceSquared || DistanceSquared > MaxDistanceSquared) continue;
+				FVector2D Unused;
+				if (!ProjectPosition(EnemyMarkerAnchor(*Enemy), Unused)) continue;
+				Candidates.Emplace(DistanceSquared, Enemy);
+			}
+			Candidates.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+			int32 Seen = 0;
+			for (const auto& Candidate : Candidates)
+			{
+				if (Seen >= EnemyMarkerMaxCount * 2) break;
+				if (!HasBodySight(*World, Viewer, Eye, *Candidate.Value)) continue;
+				SightedEnemies.Add(Candidate.Value, Now);
+				++Seen;
+			}
+		}
+		// 기둥·난간 같은 얇은 가림에 깜빡이지 않도록 AttackerMarkerLostSightGrace만큼은 마지막으로 본 것으로 둔다.
+		for (auto It = SightedEnemies.CreateIterator(); It; ++It)
+		{
+			const auto* Enemy = Cast<APDAICharacterBase>(It.Key().Get());
+			if (!Enemy || !Enemy->IsAlive() || Now - It.Value() > AttackerMarkerLostSightGrace)
+			{
+				It.RemoveCurrent();
+				continue;
+			}
+			if (EnemyMarkers.ContainsByPredicate([Enemy](const FEnemyMarker& Entry) { return Entry.Enemy.Get() == Enemy; })) continue;
+			const double DistanceSquared = FVector::DistSquared(Eye, Enemy->GetActorLocation());
+			if (DistanceSquared < MinDistanceSquared || DistanceSquared > MaxDistanceSquared) continue;
+			FEnemyMarker Entry;
+			if (!ProjectPosition(EnemyMarkerAnchor(*Enemy), Entry.Position)) continue;
+			Entry.Enemy = Enemy;
+			Entry.bCombat = Enemy->IsEngagedWith(&Viewer);
+			Entry.DistanceSquared = DistanceSquared;
+			EnemyMarkers.Add(Entry);
+		}
+	}
+	// 싸우는 중인 적을 먼저, 그다음 가까운 적을 남긴다.
+	EnemyMarkers.Sort([](const FEnemyMarker& A, const FEnemyMarker& B)
+	{
+		return A.bCombat != B.bCombat ? A.bCombat : A.DistanceSquared < B.DistanceSquared;
+	});
+	if (EnemyMarkers.Num() > EnemyMarkerMaxCount) EnemyMarkers.SetNum(EnemyMarkerMaxCount);
 }
 
 void UPDRaidHUDWidget::HideLootPrompt()
@@ -355,6 +503,21 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float Del
 	{
 		bShow = bReady ? ProjectLoot(Target, AimedComponent)
 			: Interaction->FindInteractionPreviewTarget(LootPreviewDistance, ProjectLoot, Target);
+		// 가동 전 탈출구는 콘솔에 닿기 전부터 같은 카드로 이름과 할 일을 보인다. E 키는 콘솔에 닿으면 위 분기에서 붙는다.
+		AActor* PreviewGate = nullptr;
+		if (!bShow && !bReady && Interaction->FindInteractionPreviewTarget(FieldExitPreviewDistance,
+			[&](AActor* Candidate, UPrimitiveComponent*)
+			{
+				const auto* CandidateGate = Cast<APDFieldExitGate>(Candidate);
+				return CandidateGate && CandidateGate->GetStatus().Phase == EPDFieldExitPhase::Idle
+					&& ProjectAnchor(Candidate, CandidateGate->GetConsolePromptLocation());
+			}, PreviewGate))
+		{
+			Target = PreviewGate;
+			bShow = true;
+			Name = NSLOCTEXT("PADO.FieldExit", "Name", "필드 탈출구");
+			Action = NSLOCTEXT("PADO.FieldExit", "Activate", "탈출구 가동");
+		}
 	}
 	if (!bShow)
 	{

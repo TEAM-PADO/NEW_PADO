@@ -685,6 +685,16 @@ bool UPDUISubsystem::NotifyDamageDirection(const FVector2D& WorldDirection)
 	return false;
 }
 
+bool UPDUISubsystem::NotifyAttacker(const AActor* Attacker)
+{
+	const auto* HUDStack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
+	if (auto* HUD = HUDStack ? Cast<UPDRaidHUDWidget>(HUDStack->GetActiveWidget()) : nullptr)
+	{
+		return HUD->ShowAttackerMarker(Attacker);
+	}
+	return false;
+}
+
 bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 {
 	if (!PrimaryLayout || IsWindowOpen()) return false;

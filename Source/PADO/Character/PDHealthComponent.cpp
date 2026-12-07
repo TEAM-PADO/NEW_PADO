@@ -74,6 +74,21 @@ namespace PDHealth
 		const FVector AttackerDirection = FromActor(Event.Instigator);
 		return AttackerDirection.IsNearlyZero() ? FromActor(Event.EffectCauser) : AttackerDirection;
 	}
+
+	/** 나를 맞힌 AI의 몸이다. 플레이어 상태·컨트롤러는 조종 중인 몸으로, 투사체는 쏜 몸으로 바꾼다. 플레이어가 조종하는 몸은 표시하지 않는다. */
+	APawn* GetAttackerPawn(const AActor& Victim, const FPDDamageEvent& Event)
+	{
+		const auto ToPawn = [](AActor* Source) -> APawn*
+		{
+			if (const auto* State = Cast<APlayerState>(Source)) return State->GetPawn();
+			if (const auto* Controller = Cast<AController>(Source)) return Controller->GetPawn();
+			if (auto* Pawn = Cast<APawn>(Source)) return Pawn;
+			return Source ? Source->GetInstigator() : nullptr;
+		};
+		APawn* Attacker = ToPawn(Event.Instigator);
+		if (!Attacker) Attacker = ToPawn(Event.EffectCauser);
+		return IsValid(Attacker) && Attacker != &Victim && !Attacker->IsPlayerControlled() ? Attacker : nullptr;
+	}
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -292,6 +307,7 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 	{
 		LastDamageNoticeFrame = GFrameCounter;
 		LastNoticeDirectionMask = 0;
+		LastNoticeAttacker.Reset();
 	}
 	if (bPlayCameraFeedback)
 	{
@@ -300,9 +316,15 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	FVector Direction = FVector::ZeroVector;
 	bool bNewDirection = false;
+	APawn* Attacker = nullptr;
+	bool bNewAttacker = false;
 	const APawn* Pawn = Cast<APawn>(Owner);
 	if (LifeState.State == EPDLifeState::Alive && Pawn && Cast<APlayerController>(Pawn->GetController()))
 	{
+		// 같은 프레임에 같은 공격자에게 여러 번 맞으면 표식은 한 번만 갱신한다.
+		Attacker = PDHealth::GetAttackerPawn(*Owner, Event);
+		bNewAttacker = Attacker && LastNoticeAttacker.Get() != Attacker;
+		if (bNewAttacker) LastNoticeAttacker = Attacker;
 		Direction = PDHealth::GetDamageDirection(*Owner, Event);
 		if (!Direction.IsNearlyZero())
 		{
@@ -313,14 +335,14 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 			LastNoticeDirectionMask |= Mask;
 		}
 	}
-	if (bPlayCameraFeedback || bNewDirection)
+	if (bPlayCameraFeedback || bNewDirection || bNewAttacker)
 	{
-		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback);
+		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback, Attacker);
 	}
 }
 
 void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
-	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback)
+	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback, APawn* Attacker)
 {
 	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
 	const APawn* Pawn = Cast<APawn>(GetOwner());
@@ -331,14 +353,16 @@ void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
 	}
 
 	bool bDirectionShown = false;
-	if (!WorldDirection.IsNearlyZero() && Controller->GetPawn() == Pawn)
+	const ULocalPlayer* Player = Controller->GetPawn() == Pawn ? Controller->GetLocalPlayer() : nullptr;
+	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
 	{
-		if (const ULocalPlayer* Player = Controller->GetLocalPlayer())
+		if (!WorldDirection.IsNearlyZero())
 		{
-			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
-			{
-				bDirectionShown = UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
-			}
+			bDirectionShown = UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
+		}
+		if (Attacker)
+		{
+			UI->NotifyAttacker(Attacker);
 		}
 	}
 	APlayerCameraManager* Camera = Controller->PlayerCameraManager;

@@ -49,14 +49,21 @@ public:
 
 	/** 서버 전용. 피해를 준 적이 있는 플레이어 전원이다. 처치 퀘스트 크레딧을 함께 받는다. */
 	void GetPlayerDamageContributors(TArray<APlayerState*>& OutPlayers) const;
-
+	/** 이 적이 지금 그 플레이어를 인식하고 싸우는 중인지. 서버가 0.25초마다 정해 복제하므로 클라이언트 HUD 표식 색에 쓴다. */
+	bool IsEngagedWith(const AActor* Player) const { return Player && EngagedPlayers.Contains(Player); }
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 protected:
+	/** 서버 전용. 이 적이 인식한 플레이어 폰을 모은다. 기본은 컨트롤러의 위협 기억(확정·추정)과 각 컨트롤러의 현재 표적이다. */
+	virtual void GatherEngagedPlayers(TArray<AActor*>& OutPlayers) const;
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void InitializeOwnedAbilitySystem();
+	void RefreshEngagedPlayers();
+	FTimerHandle EngagedPlayersTimer;
+	UPROPERTY(Replicated) TArray<TObjectPtr<AActor>> EngagedPlayers;
 	void ResolveRaidPlacement(const FGuid& RaidId, int32 StartingPlayers);
 	bool bRaidPlacementResolved = false;
 

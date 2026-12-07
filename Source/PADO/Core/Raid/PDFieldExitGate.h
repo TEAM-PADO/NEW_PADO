@@ -5,8 +5,28 @@
 #include "Interaction/Interface/PDInteractable.h"
 #include "PDFieldExitGate.generated.h"
 
+class UAudioComponent;
 class USceneComponent;
+class USoundAttenuation;
+class USoundBase;
 class UStaticMeshComponent;
+
+/** 탈출구 콘솔을 누른 뒤의 단계다. 가동 전은 Idle, 열림이 끝나 문이 닫히는 동안은 Closing이다. */
+enum class EPDFieldExitPhase : uint8
+{
+	Idle,
+	Charging,
+	Open,
+	Closing
+};
+
+/** HUD가 보여 줄 탈출구 상태다. Remaining·Duration은 충전·열림 단계의 남은 시간과 전체 시간(초)이다. */
+struct FPDFieldExitStatus
+{
+	EPDFieldExitPhase Phase = EPDFieldExitPhase::Idle;
+	float Remaining = 0.f;
+	float Duration = 0.f;
+};
 
 /** A field gate admits a player to the raid's usual extraction pipeline after an open traversal. */
 UCLASS(Blueprintable)
@@ -23,6 +43,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Field Exit")
 	bool IsGateOpen() const;
+
+	/** 복제된 가동 시각과 서버 시간으로 지금 단계를 계산한다. 클라이언트에서도 같은 값을 얻는다. */
+	FPDFieldExitStatus GetStatus() const;
 
 	FVector GetConsolePromptLocation() const;
 

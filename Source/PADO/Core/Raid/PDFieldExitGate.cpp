@@ -118,6 +118,34 @@ bool APDFieldExitGate::IsGateOpen() const
 	return ActivationTime >= 0.0 && Age >= Duration && Age < Duration + OpenDuration;
 }
 
+FPDFieldExitStatus APDFieldExitGate::GetStatus() const
+{
+	FPDFieldExitStatus Status;
+	if (ActivationTime < 0.0)
+	{
+		return Status;
+	}
+	const double Age = FMath::Max(0.0, GetServerTime() - ActivationTime);
+	const double Duration = GetActivationDuration();
+	if (Age < Duration)
+	{
+		Status.Phase = EPDFieldExitPhase::Charging;
+		Status.Remaining = static_cast<float>(Duration - Age);
+		Status.Duration = static_cast<float>(Duration);
+	}
+	else if (Age < Duration + OpenDuration)
+	{
+		Status.Phase = EPDFieldExitPhase::Open;
+		Status.Remaining = static_cast<float>(Duration + OpenDuration - Age);
+		Status.Duration = OpenDuration;
+	}
+	else
+	{
+		Status.Phase = EPDFieldExitPhase::Closing;
+	}
+	return Status;
+}
+
 float APDFieldExitGate::GetActivationDuration() const
 {
 	return FMath::Max(.1f, ActivationDuration);
