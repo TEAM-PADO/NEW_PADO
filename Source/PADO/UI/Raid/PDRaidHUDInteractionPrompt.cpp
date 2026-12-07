@@ -21,6 +21,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Interaction/Door/PDDoorActor.h"
+#include "Settings/PDGameUserSettings.h"
 #include "Tutorial/PDTutorialSubsystem.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
@@ -121,7 +122,10 @@ void UPDRaidHUDWidget::RefreshWorldPrompts(const FGeometry& Geometry, float Delt
 	}
 	else AllyMarkers.Reset();
 	RefreshAllyMarkerWidgets();
-	if (View.IsValid())
+	// 옵션에서 적 표식을 끄면 시야 검사도 하지 않고 표식을 모두 숨긴다. 나를 쏜 적 기억은 남겨 다시 켜면 이어서 보인다.
+	const UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
+	const bool bEnemyMarkersOn = !UserSettings || UserSettings->IsEnemyMarkersEnabled();
+	if (View.IsValid() && bEnemyMarkersOn)
 	{
 		RefreshAttackerMarkers(*View.Character, View.Eye, [&View](const FVector& Anchor, FVector2D& Position)
 		{
@@ -132,7 +136,7 @@ void UPDRaidHUDWidget::RefreshWorldPrompts(const FGeometry& Geometry, float Delt
 	{
 		for (FAttackerMarker& Marker : AttackerMarkers) Marker.bVisible = Marker.bInSight = false;
 	}
-	if (View.IsValid())
+	if (View.IsValid() && bEnemyMarkersOn)
 	{
 		RefreshEnemyMarkers(*View.Character, View.Eye, [&View](const FVector& Anchor, FVector2D& Position)
 		{

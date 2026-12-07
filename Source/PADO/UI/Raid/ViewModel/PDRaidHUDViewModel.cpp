@@ -500,7 +500,7 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const 
 	bLastConfirmedHitKilled = bKilled;
 	bLastConfirmedHitExplosion = bExplosion;
 	HitFeedbackRemaining = 0.f;
-	// 피해 숫자는 기본 꺼짐. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
+	// 피해 숫자는 옵션(기본 켜짐)을 따른다. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
 	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
 	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)
 	{

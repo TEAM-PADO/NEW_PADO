@@ -445,6 +445,40 @@ bool FPDSettingsViewModelNoSettingsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDSettingsCombatFeedbackTogglesTest,
+	"PADO.UI.Settings.ViewModel.CombatFeedbackToggles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSettingsCombatFeedbackTogglesTest::RunTest(const FString& Parameters)
+{
+	UPDGameUserSettings* Settings = PDSettingsViewModelTests::MakeSettings();
+	TestTrue(TEXT("Damage numbers are on by default."), Settings->IsDamageNumbersEnabled());
+	TestTrue(TEXT("Enemy markers are on by default."), Settings->IsEnemyMarkersEnabled());
+
+	UPDSettingsViewModel* ViewModel = PDSettingsViewModelTests::MakeViewModel(Settings);
+	UPDSettingToggleViewModel* DamageNumbers = PDSettingsViewModelTests::FindItem<UPDSettingToggleViewModel>(ViewModel, PDSettingsText::Key::GeneralDamageNumbers);
+	UPDSettingToggleViewModel* EnemyMarkers = PDSettingsViewModelTests::FindItem<UPDSettingToggleViewModel>(ViewModel, PDSettingsText::Key::GeneralEnemyMarkers);
+	if (!TestNotNull(TEXT("Damage number toggle exists."), DamageNumbers) || !TestNotNull(TEXT("Enemy marker toggle exists."), EnemyMarkers))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Both toggles start on."), DamageNumbers->IsOn() && EnemyMarkers->IsOn());
+
+	DamageNumbers->SetIsOnFromUser(false);
+	EnemyMarkers->SetIsOnFromUser(false);
+	FPDSettingsValues Pending = ViewModel->GetPendingValues();
+	TestTrue(TEXT("Turning both off updates the draft."), !Pending.bDamageNumbers && !Pending.bEnemyMarkers);
+	TestFalse(TEXT("The draft differs from the stored values."), Pending == FPDSettingsValues::FromSettings(*Settings));
+
+	Pending.ApplyTo(*Settings);
+	TestTrue(TEXT("Applying stores both choices."), !Settings->IsDamageNumbersEnabled() && !Settings->IsEnemyMarkersEnabled());
+
+	FPDSettingsValues Defaults = FPDSettingsValues::MakeDefaults();
+	TestTrue(TEXT("Reset to defaults turns both back on."), Defaults.bDamageNumbers && Defaults.bEnemyMarkers);
+	return true;
+}
+
 #if WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDSettingsDesignerPreviewTest,
@@ -467,6 +501,7 @@ bool FPDSettingsDesignerPreviewTest::RunTest(const FString& Parameters)
 		!KeyBindingItems.IsEmpty() && KeyBindingItems[0]->IsA<UPDSettingKeyBindingViewModel>());
 	return true;
 }
+
 #endif
 
 #endif

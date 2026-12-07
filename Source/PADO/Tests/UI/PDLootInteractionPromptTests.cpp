@@ -22,6 +22,7 @@
 #include "Character/PDHealthComponent.h"
 #include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Settings/PDGameUserSettings.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
@@ -414,6 +415,17 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Refresh();
 	TestTrue(TEXT("A visible attacker is marked above its head"), HUD->AttackerMarkers.Num() == 1 && MarkerOf(Enemy) && MarkerOf(Enemy)->bVisible);
 	Capture(TEXT("AttackerMarker-720p.png"));
+	if (UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get())
+	{
+		const bool bPreviousEnemyMarkers = UserSettings->IsEnemyMarkersEnabled();
+		UserSettings->SetEnemyMarkersEnabled(false);
+		Refresh();
+		TestTrue(TEXT("Turning enemy markers off in options hides every marker"), HUD->EnemyMarkers.IsEmpty() && MarkerOf(Enemy) && !MarkerOf(Enemy)->bVisible);
+		UserSettings->SetEnemyMarkersEnabled(true);
+		Refresh();
+		TestTrue(TEXT("Turning enemy markers back on shows the remembered attacker again"), HUD->EnemyMarkers.Num() == 1 && MarkerOf(Enemy) && MarkerOf(Enemy)->bVisible);
+		UserSettings->SetEnemyMarkersEnabled(bPreviousEnemyMarkers);
+	}
 	auto* CoverWall = World->SpawnActor<AStaticMeshActor>(FVector(700, 0, 100), FRotator::ZeroRotator);
 	CoverWall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
 	CoverWall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
