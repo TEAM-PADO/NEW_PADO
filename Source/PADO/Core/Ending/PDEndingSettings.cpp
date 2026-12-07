@@ -6,6 +6,7 @@
 UPDEndingSettings::UPDEndingSettings()
 {
 	EndingMovie = TSoftObjectPtr<UMediaSource>(FSoftObjectPath(TEXT("/Game/Movies/FMS_Octo_Ending.FMS_Octo_Ending")));
+	CreditsMovie = TSoftObjectPtr<UMediaSource>(FSoftObjectPath(TEXT("/Game/Movies/FMS_Ending_Credits.FMS_Ending_Credits")));
 	CreditsTable = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/Data/Ending/DT_EndingCredits.DT_EndingCredits")));
 }
 

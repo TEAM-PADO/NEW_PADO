@@ -37,6 +37,8 @@ namespace PDEndingWidget
 	constexpr float MovieOpenTimeout = 8.f;
 	/** 끝 알림이 오지 않는 경우를 대비한 영상 단계 최대 시간입니다. */
 	constexpr float MovieHardLimit = 600.f;
+	/** 배속을 지원하지 않는 플레이어에서 탐색 방식 빨리감기를 하는 간격(초)입니다. */
+	constexpr float SeekFastForwardInterval = 0.25f;
 	const FVector2D MovieSize(1920.f, 1080.f);
 
 	FSlateFontInfo MakeFont(const UWidget* Widget, const int32 Size, const FName Typeface)
@@ -83,6 +85,11 @@ void UPDEndingWidget::BindAuthoredWidgets()
 	SkipGroup = GetWidgetFromName(TEXT("SkipGroup"));
 	SkipText = Cast<UTextBlock>(GetWidgetFromName(TEXT("SkipText")));
 	SkipBar = Cast<UPDProgressBar>(GetWidgetFromName(TEXT("SkipBar")));
+	FastForwardGroup = GetWidgetFromName(TEXT("FastForwardGroup"));
+	if (!FastForwardGroup)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Ending: %s has no FastForwardGroup; credits fast-forward hint hidden"), *GetClass()->GetName());
+	}
 	if (!MovieImage || !CreditsCanvas || !CreditsBox || !WaitingText || !SkipGroup || !SkipBar)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("PD.Ending: %s is missing named widgets (Movie=%d Credits=%d/%d Waiting=%d Skip=%d Bar=%d)"),
@@ -170,6 +177,19 @@ void UPDEndingWidget::BuildTree()
 		SkipSlot->SetVerticalAlignment(VAlign_Bottom);
 		SkipSlot->SetPadding(FMargin(0.f, 0.f, 60.f, 48.f));
 	}
+
+	/** 크레딧 빨리감기 안내(기본 화면): 같은 자리의 반투명 빨리감기 표시. 디자인은 WBP_Ending에서 합니다. */
+	UTextBlock* FastForwardIcon = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("FastForwardGroup"));
+	FastForwardIcon->SetText(FText::FromString(TEXT("\u25B6\u25B6")));
+	FastForwardIcon->SetFont(MakeFont(this, 22, TEXT("SemiBold")));
+	FastForwardIcon->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+	FastForwardGroup = FastForwardIcon;
+	if (UOverlaySlot* FastSlot = Layers->AddChildToOverlay(FastForwardIcon))
+	{
+		FastSlot->SetHorizontalAlignment(HAlign_Right);
+		FastSlot->SetVerticalAlignment(VAlign_Bottom);
+		FastSlot->SetPadding(FMargin(0.f, 0.f, 60.f, 48.f));
+	}
 	RefreshSkipHint();
 }
 
@@ -190,20 +210,49 @@ void UPDEndingWidget::EnterMovie()
 	SetStage(EStage::Movie);
 	bRequireRelease = !HeldKeys.IsEmpty();
 	HoldSeconds = 0.f;
+	const UPDEndingSettings* Settings = GetDefault<UPDEndingSettings>();
+	UMediaSource* Source = ResolveMediaSource(Settings->EndingMovie, Settings->FallbackMovieFile);
+	if (!Source || !OpenMedia(Source))
+	{
+		HandleMovieOpenFailed(Source ? Source->GetUrl() : Settings->FallbackMovieFile);
+		return;
+	}
+	RefreshSkipHint();
+}
+
+UMediaSource* UPDEndingWidget::ResolveMediaSource(const TSoftObjectPtr<UMediaSource>& Asset, const FString& FallbackFile)
+{
+	UMediaSource* Source = Asset.IsNull() ? nullptr : Asset.LoadSynchronous();
+	if (Source && Source->Validate())
+	{
+		return Source;
+	}
+	if (FallbackFile.IsEmpty())
+	{
+		return nullptr;
+	}
+	const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / FallbackFile);
+	if (!FPaths::FileExists(File))
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Ending: media asset %s and fallback file %s are both unavailable"), *Asset.ToString(), *File);
+		return nullptr;
+	}
+	UFileMediaSource* FileSource = NewObject<UFileMediaSource>(this);
+	FileSource->SetFilePath(File);
+	RuntimeSource = FileSource;
+	UE_LOG(LogPDUI, Display, TEXT("PD.Ending: media asset %s unavailable, using file %s"), *Asset.ToString(), *File);
+	return FileSource;
+}
+
+bool UPDEndingWidget::OpenMedia(UMediaSource* Source)
+{
+	StopMovie();
 	MovieWatchdog = 0.f;
 	bMovieStarted = false;
-
-	const UPDEndingSettings* Settings = GetDefault<UPDEndingSettings>();
-	UMediaSource* Source = Settings->EndingMovie.IsNull() ? nullptr : Settings->EndingMovie.LoadSynchronous();
-	if (!Source || !Source->Validate())
-	{
-		const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / Settings->FallbackMovieFile);
-		UFileMediaSource* FileSource = NewObject<UFileMediaSource>(this);
-		FileSource->SetFilePath(File);
-		RuntimeSource = FileSource;
-		Source = FileSource;
-		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: media asset unavailable, using file %s"), *File);
-	}
+	RequestedRate = 1.f;
+	AppliedRate = 1.f;
+	bSeekFastForward = false;
+	SeekFastForwardAccum = 0.f;
 
 	MediaPlayer = NewObject<UMediaPlayer>(this);
 	MediaPlayer->PlayOnOpen = true;
@@ -236,17 +285,15 @@ void UPDEndingWidget::EnterMovie()
 		MediaSound->Start();
 	}
 
-	if (!MediaPlayer->OpenSource(Source))
-	{
-		HandleMovieOpenFailed(Source->GetUrl());
-		return;
-	}
-	UE_LOG(LogPDUI, Display, TEXT("PD.Ending: movie opening %s"), *Source->GetUrl());
-	RefreshSkipHint();
+	bPlayingMedia = MediaPlayer->OpenSource(Source);
+	UE_LOG(LogPDUI, Display, TEXT("PD.Ending: %s opening %s (Ok=%d)"), Stage == EStage::Credits ? TEXT("credits movie") : TEXT("movie"),
+		*Source->GetUrl(), bPlayingMedia);
+	return bPlayingMedia;
 }
 
 void UPDEndingWidget::StopMovie()
 {
+	bPlayingMedia = false;
 	if (MediaPlayer)
 	{
 		MediaPlayer->OnEndReached.RemoveAll(this);
@@ -272,6 +319,11 @@ void UPDEndingWidget::HandleMovieEnded()
 		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: movie finished"));
 		EnterCredits();
 	}
+	else if (Stage == EStage::Credits && bCreditsMovie)
+	{
+		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: credits movie finished"));
+		EnterWaiting();
+	}
 }
 
 void UPDEndingWidget::HandleMovieOpenFailed(FString FailedUrl)
@@ -281,11 +333,38 @@ void UPDEndingWidget::HandleMovieOpenFailed(FString FailedUrl)
 		UE_LOG(LogPDUI, Error, TEXT("PD.Ending: movie failed to play (%s); continuing to credits"), *FailedUrl);
 		EnterCredits();
 	}
+	else if (Stage == EStage::Credits && bCreditsMovie)
+	{
+		UE_LOG(LogPDUI, Error, TEXT("PD.Ending: credits movie failed to play (%s); using credits table"), *FailedUrl);
+		EnterTextCredits();
+	}
 }
 
 void UPDEndingWidget::EnterCredits()
 {
 	StopMovie();
+	const UPDEndingSettings* Settings = GetDefault<UPDEndingSettings>();
+	if (UMediaSource* Source = ResolveMediaSource(Settings->CreditsMovie, Settings->FallbackCreditsMovieFile))
+	{
+		SetStage(EStage::Credits);
+		bCreditsMovie = true;
+		/** 엔딩 영상을 건너뛰느라 누르고 있던 키로 바로 빨리 감지 않게, 한 번 뗀 뒤부터 받습니다. */
+		bRequireRelease = !HeldKeys.IsEmpty();
+		HoldSeconds = 0.f;
+		if (OpenMedia(Source))
+		{
+			RefreshSkipHint();
+			return;
+		}
+		UE_LOG(LogPDUI, Error, TEXT("PD.Ending: credits movie could not open (%s); using credits table"), *Source->GetUrl());
+	}
+	EnterTextCredits();
+}
+
+void UPDEndingWidget::EnterTextCredits()
+{
+	StopMovie();
+	bCreditsMovie = false;
 	if (CreditLines.IsEmpty() || !CreditsBox || !CreditsCanvas)
 	{
 		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: credits empty, skipped"));
@@ -360,7 +439,7 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	StageSeconds += InDeltaTime;
-	if (Stage == EStage::Movie)
+	if (bPlayingMedia && (Stage == EStage::Movie || Stage == EStage::Credits))
 	{
 		MovieWatchdog += InDeltaTime;
 		bMovieStarted |= MediaPlayer && MediaPlayer->IsPlaying();
@@ -374,11 +453,16 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 			HandleMovieEnded();
 		}
 	}
-	else if (Stage == EStage::Credits && CreditsBox)
+
+	if (Stage == EStage::Credits)
+	{
+		UpdateCreditsRate(InDeltaTime);
+	}
+	if (Stage == EStage::Credits && !bCreditsMovie && CreditsBox)
 	{
 		const float Height = MyGeometry.GetLocalSize().Y;
 		const float BoxHeight = CreditsBox->GetDesiredSize().Y;
-		CreditsOffset += GetDefault<UPDEndingSettings>()->CreditsScrollSpeed * InDeltaTime;
+		CreditsOffset += GetDefault<UPDEndingSettings>()->CreditsScrollSpeed * AppliedRate * InDeltaTime;
 		CreditsBox->SetRenderTranslation(FVector2D(0.f, Height - CreditsOffset));
 		if (BoxHeight > 0.f && CreditsOffset > Height + BoxHeight)
 		{
@@ -386,7 +470,8 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 		}
 	}
 
-	if (Stage == EStage::Movie || Stage == EStage::Credits)
+	/** 길게 눌러 건너뛰기는 엔딩 영상에서만 합니다. 크레딧은 빨리 감기만 합니다. */
+	if (Stage == EStage::Movie)
 	{
 		HoldSeconds = IsSkipHeld() ? HoldSeconds + InDeltaTime : 0.f;
 		if (HoldSeconds >= GetDefault<UPDEndingSettings>()->SkipHoldSeconds)
@@ -394,6 +479,10 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 			HoldSeconds = 0.f;
 			SkipCurrentStage();
 		}
+	}
+	else
+	{
+		HoldSeconds = 0.f;
 	}
 	RefreshSkipHint();
 	PublishSkipProgress(false);
@@ -409,6 +498,91 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 	}
 }
 
+void UPDEndingWidget::UpdateCreditsRate(const float DeltaSeconds)
+{
+	const float Wanted = IsFastForwarding() ? FMath::Max(1.f, GetDefault<UPDEndingSettings>()->CreditsFastForwardRate) : 1.f;
+	if (!bCreditsMovie)
+	{
+		AppliedRate = Wanted;
+		return;
+	}
+	if (!MediaPlayer || !bMovieStarted)
+	{
+		return;
+	}
+	if (!FMath::IsNearlyEqual(Wanted, RequestedRate))
+	{
+		RequestedRate = Wanted;
+		AppliedRate = ApplyMediaRate(Wanted);
+		/** 플레이어가 1배속보다 빠르게 못 돌리면 일정 간격으로 앞으로 탐색해 같은 배속을 흉내 냅니다. */
+		bSeekFastForward = Wanted > 1.f && AppliedRate <= 1.01f;
+		SeekFastForwardAccum = 0.f;
+		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: credits rate wanted=%.2f applied=%.2f seek=%d"), Wanted, AppliedRate, bSeekFastForward);
+		if (bSeekFastForward) AppliedRate = Wanted;
+	}
+	if (bSeekFastForward)
+	{
+		SeekFastForwardAccum += DeltaSeconds;
+		if (SeekFastForwardAccum >= PDEndingWidget::SeekFastForwardInterval)
+		{
+			const FTimespan Step = FTimespan::FromSeconds(SeekFastForwardAccum * (RequestedRate - 1.f));
+			SeekFastForwardAccum = 0.f;
+			const FTimespan Target = MediaPlayer->GetTime() + Step;
+			const FTimespan Duration = MediaPlayer->GetDuration();
+			if (Duration > FTimespan::Zero() && Target >= Duration - FTimespan::FromMilliseconds(200))
+			{
+				HandleMovieEnded();
+				return;
+			}
+			MediaPlayer->Seek(Target);
+		}
+	}
+}
+
+float UPDEndingWidget::ApplyMediaRate(const float Wanted)
+{
+	if (!MediaPlayer)
+	{
+		return 1.f;
+	}
+	if (Wanted <= 1.f)
+	{
+		MediaPlayer->SetRate(1.f);
+		return 1.f;
+	}
+	/** 소리를 유지하는 배속을 먼저, 안 되면 프레임을 건너뛰는(소리 없을 수 있는) 배속을 씁니다. */
+	for (const bool bUnthinned : {true, false})
+	{
+		if (MediaPlayer->SupportsRate(Wanted, bUnthinned) && MediaPlayer->SetRate(Wanted))
+		{
+			return Wanted;
+		}
+	}
+	float Best = 1.f;
+	for (const bool bUnthinned : {true, false})
+	{
+		TArray<FFloatRange> Ranges;
+		MediaPlayer->GetSupportedRates(Ranges, bUnthinned);
+		for (const FFloatRange& Range : Ranges)
+		{
+			if (Range.HasUpperBound())
+			{
+				Best = FMath::Max(Best, FMath::Min(Wanted, Range.GetUpperBoundValue()));
+			}
+			else if (Range.HasLowerBound() && Range.GetLowerBoundValue() <= Wanted)
+			{
+				Best = FMath::Max(Best, Wanted);
+			}
+		}
+	}
+	if (Best > 1.01f && MediaPlayer->SetRate(Best))
+	{
+		return Best;
+	}
+	MediaPlayer->SetRate(1.f);
+	return 1.f;
+}
+
 float UPDEndingWidget::GetSkipProgress() const
 {
 	const float Required = GetDefault<UPDEndingSettings>()->SkipHoldSeconds;
@@ -417,8 +591,18 @@ float UPDEndingWidget::GetSkipProgress() const
 
 void UPDEndingWidget::PublishSkipProgress(const bool bForce)
 {
+	const bool bFastForward = IsFastForwarding();
+	if (bForce || bFastForward != bLastPublishedFastForward)
+	{
+		bLastPublishedFastForward = bFastForward;
+		if (bApplySkipOpacity && FastForwardGroup)
+		{
+			FastForwardGroup->SetRenderOpacity(bFastForward ? SkipHoldingOpacity : SkipIdleOpacity);
+		}
+		OnFastForwardChanged(bFastForward, bFastForward ? FMath::Max(AppliedRate, RequestedRate) : 1.f);
+	}
 	const float Progress = GetSkipProgress();
-	const bool bHolding = IsSkipHeld() && (Stage == EStage::Movie || Stage == EStage::Credits);
+	const bool bHolding = IsSkipHeld() && Stage == EStage::Movie;
 	if (!bForce && FMath::IsNearlyEqual(Progress, LastPublishedProgress, 0.001f) && bHolding == bLastPublishedHolding)
 	{
 		return;
@@ -439,17 +623,18 @@ void UPDEndingWidget::PublishSkipProgress(const bool bForce)
 
 void UPDEndingWidget::RefreshSkipHint()
 {
-	const bool bSkippable = Stage == EStage::Movie || Stage == EStage::Credits;
-	/** 단계 시작 직후에는 안내를 숨기되, 이미 누르고 있으면 바로 보여 줍니다. */
-	const bool bShow = bSkippable && (StageSeconds >= SkipRevealDelay || HoldSeconds > 0.f);
-	if (SkipGroup)
+	/** 엔딩 영상에는 SKIP, 크레딧에는 빨리감기 안내. 단계 시작 직후에는 숨기되, 이미 누르고 있으면 바로 보여 줍니다. */
+	const bool bReveal = StageSeconds >= SkipRevealDelay || IsSkipHeld();
+	const auto Apply = [](UWidget* Widget, const bool bShow)
 	{
 		const ESlateVisibility Wanted = bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
-		if (SkipGroup->GetVisibility() != Wanted)
+		if (Widget && Widget->GetVisibility() != Wanted)
 		{
-			SkipGroup->SetVisibility(Wanted);
+			Widget->SetVisibility(Wanted);
 		}
-	}
+	};
+	Apply(SkipGroup, Stage == EStage::Movie && bReveal);
+	Apply(FastForwardGroup, Stage == EStage::Credits && bReveal);
 }
 
 void UPDEndingWidget::StopWorldSounds()
@@ -539,6 +724,10 @@ void UPDEndingWidget::NativeOnDeactivated()
 	HoldSeconds = 0.f;
 	HeldKeys.Reset();
 	WorldSoundTimer = 0.f;
+	bCreditsMovie = false;
+	RequestedRate = 1.f;
+	AppliedRate = 1.f;
+	bSeekFastForward = false;
 	if (CreditsCanvas) CreditsCanvas->SetVisibility(ESlateVisibility::Collapsed);
 	if (WaitingText) WaitingText->SetVisibility(ESlateVisibility::Collapsed);
 	RefreshSkipHint();
