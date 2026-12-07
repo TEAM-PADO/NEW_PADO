@@ -34,8 +34,6 @@ public:
 	static constexpr float ZoomStep = 1.25f;
 	/** Uniform cover scale: the map extends behind both overlays without empty side gutters. */
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1",ClampMax="2")) float FitMargin=1.f;
-	/** Zoom relative to the window-cover scale when opening the map. */
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PlayerFocusZoom=1.25f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
 	/** Edit map markers in this shared asset; edit panels and templates in the widget designer. */
 	UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category="PADO|Map|Design") TObjectPtr<UPDMapStyle> MapStyle;
@@ -100,7 +98,8 @@ private:
 	UFUNCTION() void ShowEntireMap();
 	void RefreshPanelControls();
 	void ResetOpeningView();
-	bool bFocusPlayerOnNextTick = false;
+	/** The first opening in a raid shows the whole map; later openings continue from the last view. Applied on the next tick, once geometry is known. */
+	bool bApplyOpeningViewOnNextTick = false;
 	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
 	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
 	void UpdateOutsideBlur(const FGeometry& Geometry);

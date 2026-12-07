@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Map/Struct/PDMapReferencePoint.h"
+#include "Map/Struct/PDMapZone.h"
 #include "PDMapData.generated.h"
 
 class UTexture2D;
@@ -37,6 +38,10 @@ public:
 	/** 같은 곳의 월드 XY와 이미지 픽셀입니다. 한 줄에 놓이지 않은 3곳 이상이 필요합니다. 많으면 오차를 고르게 나눕니다. */
 	UPROPERTY(EditAnywhere, Category = "Map")
 	TArray<FPDMapReferencePoint> ReferencePoints;
+
+	/** 지도에 이름을 적는 구역과, 그 안에 있는 의뢰 대상입니다. */
+	UPROPERTY(EditAnywhere, Category = "Map", meta = (TitleProperty = "Name"))
+	TArray<FPDMapZone> Zones;
 
 	/** 기준점으로 변환을 만들 수 있는지입니다. */
 	bool IsValidMap() const;
