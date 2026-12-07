@@ -64,6 +64,7 @@ public:
 	int32 GetSlotIndex() const { return SlotIndex; }
 	/** 가방 아이템의 메뉴다. 장착칸·창고 메뉴면 false다. */
 	bool IsBagItemMenu() const { return Location == EPDInventoryLocation::Inventory; }
+	EPDInventoryLocation GetLocation() const { return Location; }
 	void RequestSale();
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Inventory")
