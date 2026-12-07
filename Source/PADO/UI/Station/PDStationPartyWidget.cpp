@@ -62,7 +62,20 @@ void UPDStationMemberWidget::SetMember(const FPDStationMemberView& Member)
 	MemberPlayer=Member.PlayerState;
 	Text_MemberName->SetText(Member.Name);
 	Text_MemberName->SetToolTipText(Member.Name);
-	Text_MemberReady->SetText(Member.bLeaving ? NSLOCTEXT("PADO.Party","Leaving","나가는 중")
+	if (Image_ReadyOn && Image_ReadyOff)
+	{
+		// 준비 여부는 오른쪽 체크·빈 동그라미가 보여 주고, 아래 줄에는 방장·나 같은 역할만 적는다.
+		const bool bReady=Member.bReady && !Member.bLeaving;
+		Image_ReadyOn->SetVisibility(bReady?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
+		Image_ReadyOff->SetVisibility(bReady?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+		TArray<FText> Tags;
+		if (Member.bLeaving) Tags.Add(NSLOCTEXT("PADO.Party","Leaving","나가는 중"));
+		if (Member.bHost) Tags.Add(NSLOCTEXT("PADO.Party","HostTag","방장"));
+		if (Member.bLocal) Tags.Add(NSLOCTEXT("PADO.Party","SelfTag","나"));
+		Text_MemberReady->SetText(FText::Join(NSLOCTEXT("PADO.Party","TagSeparator"," · "),Tags));
+		Text_MemberReady->SetVisibility(Tags.IsEmpty()?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+	}
+	else Text_MemberReady->SetText(Member.bLeaving ? NSLOCTEXT("PADO.Party","Leaving","나가는 중")
 		: FText::Format(NSLOCTEXT("PADO.Party","MemberState","{0}{1}{2}"),
 			Member.bHost ? NSLOCTEXT("PADO.Party","Host","방장 · ") : FText::GetEmpty(),
 			Member.bLocal ? NSLOCTEXT("PADO.Party","Self","나 · ") : FText::GetEmpty(),
