@@ -103,6 +103,8 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 			if (!Recipe.IsValid()) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid recipe or duplicate material definition"));
 			if (Request.Quantity > Recipe.MaterialBatchLimit) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material quantity overflow"));
 			GrantCount = static_cast<int64>(Row->CraftYield) * Request.Quantity;
+			// 의뢰 납품처럼 가방·창고 다음 안전주머니의 재료까지 쓴다.
+			Transaction.bConsumeQuestSafePocket = true;
 			for (const FPDServiceCraftRecipe::FMaterial& Material : Recipe.Materials)
 			{
 				if (const int64 Shortage = Material.Shortage(Request.Quantity); Shortage > 0)
