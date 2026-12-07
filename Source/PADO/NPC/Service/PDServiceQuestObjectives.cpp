@@ -246,8 +246,10 @@ void UPDServiceComponent::RecordQuestKill(const AActor& Enemy, const FGuid& Raid
 	for (FName Id : Targets->GetRowNames())
 	{
 		const auto* Target = Targets->FindRow<FPDQuestTargetData>(Id, TEXT("Quest kill target"), false);
-		if (!Target || Target->Type != EPDQuestObjectiveType::Kill || Target->ActorClass.IsNull()
-			|| !Enemy.IsA(Target->ActorClass.LoadSynchronous()) || (Target->bPlacedActorOnly && PlacedId != Id)) continue;
+		if (!Target || Target->Type != EPDQuestObjectiveType::Kill || Target->ActorClass.IsNull()) continue;
+		// 처치마다 대상 BP를 동기 로드하면 1.7~3.5초 멈춘다. 아직 메모리에 없는 클래스는 맵에 살아 있는 적일 수 없어 판정이 같다.
+		const UClass* TargetClass = Target->ActorClass.Get();
+		if (!TargetClass || !Enemy.IsA(TargetClass) || (Target->bPlacedActorOnly && PlacedId != Id)) continue;
 
 		const FGuid TargetEvent(EventId.A, EventId.B, EventId.C, EventId.D ^ GetTypeHash(Id));
 		RecordQuestEvent(EPDQuestObjectiveType::Kill, Id, RaidId, TargetEvent);
