@@ -73,10 +73,24 @@ private:
 	void StopTimers();
 	void Interrupt(const FString& Reason);
 
+	/**
+	 * Definition의 사용 동작 몽타주를 사용 시간에 맞춰 튼다. 서버 전용 행동이라 ASC 몽타주 복제로는
+	 * 소유 클라이언트에 보이지 않으므로, 캐릭터의 지속 애니메이션 상태로 모든 화면에 전한다.
+	 */
+	void BeginUseMontage(const UPDTimedActionDefinition& Definition, float Duration);
+	/** 중간에 끊겼으면 몽타주를 멈춘다. 끝까지 갔으면 제 길이로 끝나게 둔다. */
+	void EndUseMontage(bool bInterrupted);
+
 	FTimerHandle CheckTimerHandle;
 	FTimerHandle DurationTimerHandle;
 	FActiveGameplayEffectHandle TimedStateHandle;
 
 	/** 이벤트로 대상을 받고 시작했는가. 그 대상이 사라지면 자신으로 바꾸지 않고 끝낸다. */
 	bool bHasActivationTarget = false;
+
+	/** 사용 동작 몽타주의 캐릭터 애니메이션 토큰이다. 0이면 틀지 않았다. */
+	int32 UseMontageToken = 0;
+
+	/** 시작 소리를 냈는가. 중간에 끊기면 멈추는 데 쓴다. */
+	bool bStartSoundPlaying = false;
 };

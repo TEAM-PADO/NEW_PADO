@@ -823,25 +823,32 @@ float ATPSCharacterBase::GetPresentationTime() const
 int32 ATPSCharacterBase::PlayAnimationAction(FName Action)
 {
     if (!HasAuthority() || !AnimationProfile || bChangingPresentation) return 0;
-    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
     const FTPSMontageDefinition* Definition = AnimationProfile->Actions.Find(Action);
-    // This API does not claim to synchronize root-motion traversal; that needs a movement action.
-    if (!Definition || !IsSupportedPresentationMontage(Definition->Montage, Definition->PlayRate)) return 0;
+    if (!Definition) return 0;
     const FTPSMontageDefinition ChosenDefinition = *Definition;
+    return PlayAnimationMontage(Action, ChosenDefinition.Montage, ChosenDefinition.PlayRate, ChosenDefinition.bFullBody);
+}
+
+int32 ATPSCharacterBase::PlayAnimationMontage(FName Action, UAnimMontage* Montage, float PlayRate, bool bFullBody)
+{
+    if (!HasAuthority() || bChangingPresentation) return 0;
+    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
+    // This API does not claim to synchronize root-motion traversal; that needs a movement action.
+    if (!IsSupportedPresentationMontage(Montage, PlayRate)) return 0;
     if (AnimationAction.bActive) FinishAnimationAction(AnimationAction.Revision, true);
     AnimationAction.Revision = AnimationAction.Revision == MAX_int32 ? 1 : AnimationAction.Revision + 1;
     AnimationAction.Action = Action;
-    AnimationAction.Montage = ChosenDefinition.Montage;
-    AnimationAction.PlayRate = ChosenDefinition.PlayRate;
+    AnimationAction.Montage = Montage;
+    AnimationAction.PlayRate = PlayRate;
     AnimationAction.ServerStartTime = GetPresentationTime();
-    AnimationAction.bFullBody = ChosenDefinition.bFullBody;
+    AnimationAction.bFullBody = bFullBody;
     AnimationAction.bActive = true;
     OnRep_AnimationAction();
     const int32 Token = AnimationAction.Revision;
     GetWorldTimerManager().SetTimer(ActionTimer, FTimerDelegate::CreateWeakLambda(this, [this, Token]
     {
         FinishAnimationAction(Token, false);
-    }), ChosenDefinition.Montage->GetPlayLength() / (ChosenDefinition.PlayRate * ChosenDefinition.Montage->RateScale), false);
+    }), Montage->GetPlayLength() / (PlayRate * Montage->RateScale), false);
     ForceNetUpdate();
     return Token;
 }

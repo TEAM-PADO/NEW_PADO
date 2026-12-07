@@ -105,6 +105,13 @@ public:
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
     int32 PlayAnimationAction(FName Action);
 
+    /**
+     * Same durable action as PlayAnimationAction, for a montage chosen by the caller rather than the profile
+     * (e.g. a consumable's use motion from a server-only ability). Same token and cancellation rules.
+     */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
+    int32 PlayAnimationMontage(FName Action, UAnimMontage* Montage, float PlayRate = 1.f, bool bFullBody = false);
+
     /** An old callback cannot cancel a newer action: pass the token returned at start. */
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
     bool CancelAnimationAction(int32 Revision);
