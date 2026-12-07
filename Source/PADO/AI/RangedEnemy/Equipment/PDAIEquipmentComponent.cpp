@@ -185,3 +185,36 @@ EPDAIEquipmentApplyResult UPDAIEquipmentComponent::ApplyEquipment()
 	bStartingItemsGranted |= bGrantStartingItems;
 	return EPDAIEquipmentApplyResult::Applied;
 }
+
+int32 UPDAIEquipmentComponent::ApplyCorpseLoot(UPDLootContainerComponent& Corpse) const
+{
+	const UPDAIEquipmentPreset* Preset = AppliedPreset ? AppliedPreset.Get() : EquipmentPreset.Get();
+	if (!HasServerAuthority() || !Preset) return 0;
+	int32 Changed = 0;
+	// 적 전용 무기는 플레이어 손 자세·조준 데이터가 없어 주워도 들 수 없다. 플레이어용으로 바꾸거나 시체에서 뺀다.
+	for (const TPair<TObjectPtr<UPDItemDefinition>, TObjectPtr<UPDItemDefinition>>& Pair : Preset->CorpseWeaponReplacements)
+	{
+		if (!Pair.Key || !Pair.Key->ItemId.IsValid()) continue;
+		const int32 Count = Corpse.GetContainer().CountByItemId(Pair.Key->ItemId);
+		if (Count <= 0) continue;
+		FPDItemContainer Plan = Corpse.GetContainer();
+		if (Plan.TryConsumeByItemId(Pair.Key->ItemId, Count) != EPDItemContainerResult::Success) continue;
+		Corpse.ServerCommitContainer(MoveTemp(Plan));
+		Changed += Count;
+		if (!Pair.Value || !Pair.Value->ItemId.IsValid()) continue;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			if (Corpse.ServerCreateItem(Pair.Value->ItemId, 1) != EPDItemContainerResult::Success)
+				UE_LOG(LogPDAIEquipment, Warning, TEXT("%s: corpse has no room for %s"), *GetNameSafe(GetOwner()), *Pair.Value->ItemId.ToString());
+		}
+	}
+	for (const FPDAIStartingItem& Item : Preset->CorpseBonusItems)
+	{
+		if (Item.Definition && Item.Definition->ItemId.IsValid() &&
+			Corpse.ServerCreateItem(Item.Definition->ItemId, Item.Quantity) == EPDItemContainerResult::Success)
+		{
+			++Changed;
+		}
+	}
+	return Changed;
+}
