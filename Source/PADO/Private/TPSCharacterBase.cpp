@@ -25,6 +25,8 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Character/PDClothingMaterialComponent.h"
+#include "PADO/Character/PDCharacterVoiceComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -118,6 +120,19 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
     ClothingMaterialComponent = CreateDefaultSubobject<UPDClothingMaterialComponent>(TEXT("ClothingMaterials"));
+    // 여성 플레이어 목소리(2026-12-07 연결). 사망은 1순위 01만 쓴다. 기절 소리는 파일이 이미 -6dB라 음량을 따로 줄이지 않는다.
+    CharacterVoice = CreateDefaultSubobject<UPDCharacterVoiceComponent>(TEXT("CharacterVoice"));
+    const auto AddVoice = [](TArray<TObjectPtr<USoundBase>>& Sounds, const TCHAR* Name)
+    {
+        const FString Path = FString::Printf(TEXT("/Game/PADO/Audio/Voice/Player/%s.%s"), Name, Name);
+        ConstructorHelpers::FObjectFinder<USoundBase> Sound(*Path);
+        if (Sound.Succeeded()) Sounds.Add(Sound.Object);
+    };
+    AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_FemalePain_01"));
+    AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_FemalePain_02"));
+    AddVoice(CharacterVoice->DeathSounds, TEXT("SW_VO_Combat_FemaleDeath_01"));
+    AddVoice(CharacterVoice->DownedSounds, TEXT("SW_Player_Downed"));
+    AddVoice(CharacterVoice->RevivedSounds, TEXT("SW_Player_Revived"));
 }
 
 void ATPSCharacterBase::PostInitializeComponents()

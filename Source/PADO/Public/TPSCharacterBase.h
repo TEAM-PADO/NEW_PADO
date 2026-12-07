@@ -19,6 +19,7 @@ class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
 class UPDClothingMaterialComponent;
+class UPDCharacterVoiceComponent;
 class USoundBase;
 struct FMinimalViewInfo;
 
@@ -231,6 +232,8 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
     /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Ability", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDAbilitySourceComponent> CharacterAbilitySource;
+    /** 피격 신음·기절·부활·사망 소리. 기본값은 여성 플레이어 목소리다. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Audio", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDCharacterVoiceComponent> CharacterVoice;
     FGameplayAbilitySpecHandle CharacterAbilityPressedHandle;
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
     UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn) bool bFlashlightOn = false;

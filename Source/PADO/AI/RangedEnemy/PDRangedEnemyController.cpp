@@ -10,6 +10,7 @@
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Character/PDCharacterVoiceComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -181,6 +182,11 @@ void APDRangedEnemyController::HandleThreatEvent(AActor* Threat, const EPDAIThre
 	{
 	case EPDAIThreatEvent::Spotted:
 		QueueAllyShare(Threat, AllyAlertTimes, AllyAlertRepeatSeconds);
+		// 발견 외침. 자기 쿨다운과 근처 동료의 최근 외침은 목소리 컴포넌트가 본다.
+		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()); Enemy && Enemy->GetCharacterVoice())
+		{
+			Enemy->GetCharacterVoice()->PlaySpotted();
+		}
 		break;
 	case EPDAIThreatEvent::Damaged:
 		if (const FPDAIThreatRecord* Record = ThreatMemory->Find(Threat); Record && !Record->IsSpotted())
