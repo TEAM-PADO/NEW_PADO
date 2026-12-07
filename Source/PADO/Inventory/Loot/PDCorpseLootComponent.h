@@ -6,6 +6,8 @@
 #include "PDCorpseLootComponent.generated.h"
 
 class USceneComponent;
+class USoundAttenuation;
+class USoundBase;
 class USphereComponent;
 
 /**
@@ -78,6 +80,19 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse", meta = (ClampMin = "1.0", Units = "cm"))
 	float InteractionRadius = 40.0f;
 
+	/** 시체를 열어 뒤지기 시작할 때 시체 위치에서 낸다. 주변 사람도 듣는다. 비우면 소리가 없다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound")
+	TObjectPtr<USoundBase> SearchSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "0.0", Units = "s"))
+	float SearchSoundCooldown = 2.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "0.0", Units = "cm"))
+	float SearchSoundInnerRadius = 200.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "1.0", Units = "cm"))
+	float SearchSoundFalloffDistance = 1500.0f;
+
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_Corpse)
 	bool bCorpse = false;
@@ -88,6 +103,12 @@ private:
 
 	UFUNCTION()
 	void OnRep_Corpse();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlaySearchSound(FVector_NetQuantize Location);
+	float NextSearchSoundTime = 0.0f;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> SearchSoundAttenuation;
 
 	/** Health의 래그돌 몸을 우선한다. 그 밖에는 캐릭터 메시, 첫 스켈레탈 메시, 루트 순이다. */
 	USceneComponent* FindBodyMesh() const;
