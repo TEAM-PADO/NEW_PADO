@@ -43,6 +43,12 @@ UPDAIRangedAttackAbility::UPDAIRangedAttackAbility()
 	Floor->AddKey(3000.0f, 1.25f);
 	Floor->AddKey(6000.0f, 1.8f);
 
+	// 바짝 붙은 거리는 짧게 끊어 쏘고 길게 쉰다. 붙기만 하면 쉬지 않고 쏟아붓지 않게 반격할 틈을 남긴다.
+	FPDAIFireCadence PointBlank;
+	PointBlank.MaxDistance = 300.0f;
+	PointBlank.ShotsPerBurst = FIntPoint(2, 4);
+	PointBlank.PauseSeconds = FVector2D(0.5, 1.0);
+	PointBlank.SemiAutoGapSeconds = FVector2D(0.12, 0.25);
 	FPDAIFireCadence Close;
 	Close.MaxDistance = 1000.0f;
 	Close.ShotsPerBurst = FIntPoint(4, 9);
@@ -58,7 +64,7 @@ UPDAIRangedAttackAbility::UPDAIRangedAttackAbility()
 	Far.ShotsPerBurst = FIntPoint(1, 2);
 	Far.PauseSeconds = FVector2D(0.6, 1.4);
 	Far.SemiAutoGapSeconds = FVector2D(0.3, 0.6);
-	Cadences = {Close, Mid, Far};
+	Cadences = {PointBlank, Close, Mid, Far};
 	SuppressCadence.MaxDistance = 100000.0f;
 	SuppressCadence.ShotsPerBurst = FIntPoint(2, 4);
 	SuppressCadence.PauseSeconds = FVector2D(0.8, 1.6);
@@ -351,6 +357,8 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 			Release();
 			BurstShotsRemaining = 0;
 			NextBurstTime = Now + FMath::FRandRange(0.1f, 0.3f);
+			// 끊긴 점사도 한 묶음이다. 다음 묶음은 새 부위를 겨눈다.
+			Controller.ReleaseFireBone();
 		}
 		return;
 	}
@@ -477,7 +485,7 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	const UPDWeaponMagazineComponent* Magazine = WeaponControlComponent.IsValid() ? WeaponControlComponent->GetHeldMagazine() : nullptr;
 	// 발사 알림은 탄약 소비보다 먼저 온다. 이 발로 탄창이 비면 묶음을 끝낸다.
 	const bool bEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
-	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
+	APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
 	const float Distance = Controller ? Controller->GetSituation().ThreatDistance : 1000.0f;
 	const bool bSuppress = Controller && Controller->GetFireOrder().Mode == EPDRangedFireMode::Suppress && !Controller->GetSituation().bThreatSpotted;
 	const FPDAIFireCadence& Cadence = bSuppress ? SuppressCadence : GetCadence(Distance);
@@ -485,6 +493,8 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	{
 		BurstShotsRemaining = 0;
 		NextBurstTime = Now + RandomIn(Cadence.PauseSeconds);
+		// 묶음이 끝났다. 부위를 바꾸면 조준점이 옮겨 가 오차가 오르는데, 쉬는 동안 그만큼 다시 겨눈다.
+		if (Controller) Controller->ReleaseFireBone();
 		// Press 안에서 나간 첫 발이면 Press가 끝난 뒤 놓는다.
 		if (bPressingTrigger) bReleaseAfterPress = true;
 		else Release();

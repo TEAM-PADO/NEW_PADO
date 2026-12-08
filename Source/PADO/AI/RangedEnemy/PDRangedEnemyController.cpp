@@ -533,13 +533,14 @@ void APDRangedEnemyController::RefreshFireLine()
 		Situation.NearbyAllies = CachedNearbyAllies;
 	}
 	AActor* Target = Situation.bThreatSpotted ? Situation.Threat.Get() : nullptr;
-	FName Bone = NAME_None;
-	Situation.bHasFireLine = Target && FindFireLine(*Target, Bone);
+	// 같은 표적이면 지금 공격 묶음에서 겨누던 부위를 먼저 본다. 가려졌거나 묶음이 끝났으면(ReleaseFireBone) 새로 고른다.
+	FName Bone = Target && Target == HeldFireBoneTarget.Get() ? HeldFireBone : NAME_None;
+	Situation.bHasFireLine = Target && KeepOrFindFireLine(*Target, Bone, false);
 	// 눈에서는 보여도 총구 앞이 막혔으면 쏴도 맞지 않는다. 총구에서도 열린 부위를 먼저 고르고, 없는 채로 이어지면 사선이 없는 것으로 본다.
 	if (Situation.bHasFireLine && bShotCheckActive)
 	{
-		FName MuzzleBone = NAME_None;
-		if (FindFireLine(*Target, MuzzleBone, true))
+		FName MuzzleBone = Bone;
+		if (KeepOrFindFireLine(*Target, MuzzleBone, true))
 		{
 			Bone = MuzzleBone;
 			ShotBlockedSince = -1.0;
@@ -556,6 +557,8 @@ void APDRangedEnemyController::RefreshFireLine()
 		ShotBlockedSince = -1.0;
 	}
 	Situation.FireLineBone = Situation.bHasFireLine ? Bone : NAME_None;
+	HeldFireBone = Situation.FireLineBone;
+	HeldFireBoneTarget = Target;
 	RefreshCover();
 }
 
@@ -589,8 +592,18 @@ void APDRangedEnemyController::SetShotCheckActive(const bool bActive)
 
 bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone, const bool bFromMuzzle) const
 {
+	if (!GetPawn()) return false;
+	return PDAIAim::SelectReachableBone(Target, [&](const FVector& Point)
+	{
+		return IsFirePointReachable(Target, Point, bFromMuzzle);
+	}, &OutBone);
+}
+
+bool APDRangedEnemyController::IsFirePointReachable(const AActor& Target, const FVector& Point, const bool bFromMuzzle) const
+{
 	APawn* Body = GetPawn();
-	if (!Body) return false;
+	UWorld* World = GetWorld();
+	if (!Body || !World) return false;
 	FVector Eye;
 	FRotator Rotation;
 	Body->GetActorEyesViewPoint(Eye, Rotation);
@@ -598,15 +611,17 @@ bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone
 	TArray<AActor*> Attached;
 	Body->GetAttachedActors(Attached, true, true);
 	Params.AddIgnoredActors(Attached);
-	UWorld* World = GetWorld();
-	return PDAIAim::SelectReachableBone(Target, [&](const FVector& Point)
-	{
-		FHitResult Hit;
-		const bool bBlocked = World->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
-		const AActor* HitActor = Hit.GetActor();
-		if (bBlocked && HitActor != &Target && !(HitActor && HitActor->IsOwnedBy(&Target))) return false;
-		return !bFromMuzzle || PDAIShotReconstruction::CanShotReach(*Body, Target, Point);
-	}, &OutBone);
+	FHitResult Hit;
+	const bool bBlocked = World->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
+	const AActor* HitActor = Hit.GetActor();
+	if (bBlocked && HitActor != &Target && !(HitActor && HitActor->IsOwnedBy(&Target))) return false;
+	return !bFromMuzzle || PDAIShotReconstruction::CanShotReach(*Body, Target, Point);
+}
+
+bool APDRangedEnemyController::KeepOrFindFireLine(const AActor& Target, FName& InOutBone, const bool bFromMuzzle) const
+{
+	if (!InOutBone.IsNone() && IsFirePointReachable(Target, PDAIAim::GetPoint(Target, InOutBone), bFromMuzzle)) return true;
+	return FindFireLine(Target, InOutBone, bFromMuzzle);
 }
 
 // ---------------------------------------------------------------------------
