@@ -104,15 +104,23 @@ void APDOctoRock::Launch(const FVector& Goal, const TArray<AActor*>& IgnoredActo
 	SetState(EPDOctoRockPhase::Flying, Start, Direction);
 }
 
-FVector APDOctoRock::ComputeLaunchVelocity(const FVector& Start, const FVector& Goal, const float ArcHeight, const float Gravity)
+float APDOctoRock::ComputeFlightTime(const FVector& Start, const FVector& Goal, const float ArcHeight, const float Gravity)
 {
-	// 꼭대기까지 올라가는 시간 + 꼭대기에서 고정 지점 높이까지 내려오는 시간 동안 수평 거리를 간다.
+	// 꼭대기까지 올라가는 시간 + 꼭대기에서 고정 지점 높이까지 내려오는 시간.
 	const float G = FMath::Max(Gravity, 1.0f);
 	const float ApexZ = FMath::Max(Start.Z, Goal.Z) + FMath::Max(ArcHeight, 0.0f);
 	const float Rise = FMath::Max(ApexZ - Start.Z, 0.0f);
 	const float Fall = FMath::Max(ApexZ - Goal.Z, 0.0f);
-	const float VerticalSpeed = FMath::Sqrt(2.0f * G * Rise);
-	const float FlightTime = FMath::Max(VerticalSpeed / G + FMath::Sqrt(2.0f * Fall / G), 0.05f);
+	return FMath::Max(FMath::Sqrt(2.0f * Rise / G) + FMath::Sqrt(2.0f * Fall / G), 0.05f);
+}
+
+FVector APDOctoRock::ComputeLaunchVelocity(const FVector& Start, const FVector& Goal, const float ArcHeight, const float Gravity)
+{
+	// 비행 시간(ComputeFlightTime) 동안 수평 거리를 간다. 세로 출발 속도는 꼭대기까지 오르는 속도.
+	const float G = FMath::Max(Gravity, 1.0f);
+	const float ApexZ = FMath::Max(Start.Z, Goal.Z) + FMath::Max(ArcHeight, 0.0f);
+	const float VerticalSpeed = FMath::Sqrt(2.0f * G * FMath::Max(ApexZ - Start.Z, 0.0f));
+	const float FlightTime = ComputeFlightTime(Start, Goal, ArcHeight, Gravity);
 	const FVector Horizontal = FVector(Goal.X - Start.X, Goal.Y - Start.Y, 0.0f) / FlightTime;
 	return FVector(Horizontal.X, Horizontal.Y, VerticalSpeed);
 }

@@ -85,6 +85,8 @@ public:
 
 	/** Start에서 Goal에 닿는 출발 속도. 꼭대기는 둘 중 높은 쪽보다 ArcHeight 위다. */
 	static FVector ComputeLaunchVelocity(const FVector& Start, const FVector& Goal, float ArcHeight, float Gravity);
+	/** Start에서 Goal 높이까지 같은 포물선(ComputeLaunchVelocity)으로 나는 시간. */
+	static float ComputeFlightTime(const FVector& Start, const FVector& Goal, float ArcHeight, float Gravity);
 	/** 출발 뒤 Time초의 포물선 위치. */
 	static FVector GetArcPoint(const FVector& Start, const FVector& Velocity, float Gravity, float Time);
 

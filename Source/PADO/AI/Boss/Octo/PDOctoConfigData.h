@@ -481,6 +481,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float RockAimLockSeconds = 0.6f;
 	/**
+	 * 예측 조준 반영 비율. 조준 고정 때 표적 발밑에서 (수평 속도 × 고정부터 착지까지 시간 × 이 값)만큼 앞으로 당겨 던진다.
+	 * 고정부터 착지까지 = 고정 뒤 던지기까지 남은 조준 시간 + 비행 시간. 1이면 그대로 직진할 때 정확히 맞고, 낮을수록 피할 여지가 크다. 0이면 예측하지 않는다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0"))
+	float ThrowLeadRatio = 0.6f;
+	/** 예측 조준으로 앞당기는 최대 수평 거리. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float ThrowLeadMaxDistance = 400.0f;
+	/**
 	 * 돌 집기·조준 중 상체를 돌·표적 쪽으로 비트는 최대 각도. 이보다 벗어날 때만 몸 전체가 따라 돈다(그 각도 안으로 들어올 만큼만).
 	 * 비트는 각도는 APDOcto::GetUpperBodyAimYaw로 ABP_Octo가 척추에 나눠 적용한다. 0이면 몸 전체가 표적을 따라 돈다. 시험값.
 	 */

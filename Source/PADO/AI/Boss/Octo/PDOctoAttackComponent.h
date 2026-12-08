@@ -263,6 +263,11 @@ private:
 	FVector GetThrowReleasePoint() const;
 	/** 표적 발밑 바닥(없으면 표적 발 높이). */
 	bool FindThrowGoal(const AActor& Target, FVector& OutGoal) const;
+	/**
+	 * 예측 조준: 발밑 FootGoal에서 표적 수평 속도 × (남은 조준 시간 + 비행 시간) × ThrowLeadRatio만큼(최대 ThrowLeadMaxDistance) 앞당긴 지점.
+	 * 표적에서 그 지점까지 막히면 막힌 곳 앞까지만 당기고, 그 아래 걸을 수 있는 바닥이 없으면 발 높이를 그대로 쓴다.
+	 */
+	FVector PredictThrowGoal(const AActor& Target, const FVector& FootGoal) const;
 	bool IsThrowPathClear(const FVector& Start, const FVector& Goal, const AActor* Target) const;
 	bool IsThrowPathClearCached(const AActor& Target) const;
 	/** 내려찍는 순간: 옥토 둘레 고리에 돌을 솟게 한다. 놓을 수 없는 자리는 옆으로 옮기고, 끝내 없으면 건너뛴다. */
