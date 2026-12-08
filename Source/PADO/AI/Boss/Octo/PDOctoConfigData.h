@@ -12,6 +12,8 @@
 
 class UFXSystemAsset;
 class APDOctoRock;
+class APDZombie;
+class UAnimSequence;
 class USoundAttenuation;
 class USoundClass;
 
@@ -510,6 +512,37 @@ public:
 	/** 투척이 끝난 뒤 다음 투척까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float ThrowCooldownSeconds = 10.0f;
+
+	// ---- 천장 좀비 낙하(O3~O5): 돌 투척 내려찍는 순간 맵에 배치한 낙하 지점(APDOctoZombieDropPoint)에 예고 FX → 예고 시간 뒤 좀비가 래그돌로 떨어진다. ----
+	/** 떨어뜨릴 좀비 클래스. 비우면 낙하하지 않는다. 가장 가까운 플레이어를 쫓는다(방해 역할). */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TSubclassOf<APDZombie> ZombieDropClass;
+	/** 레이드 시작 인원(1~4인)별 한 번에 떨어뜨리는 좀비 수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TArray<int32> ZombieDropCountByStartingPlayerCount = {4, 6, 8, 10};
+	/** 살아 있는 낙하 좀비(예고 중 포함) 동시 상한. 넘는 만큼은 떨어뜨리지 않는다. 0이면 상한 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0"))
+	int32 ZombieDropAliveCap = 0;
+	/** 예고 FX(천장 먼지·돌 부스러기)를 띄운 뒤 좀비가 떨어지기까지. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.0", Units="s"))
+	float ZombieDropWarningSeconds = 0.7f;
+	/** 낙하 지점에서 띄우는 예고 FX. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	FPDOctoFX ZombieDropWarningFX;
+	/** 착지 뒤 일어서기 동작(엘리트 좀비가 던진 좀비와 같은 것). 비우면 정해진 시간 뒤 바로 선다. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TObjectPtr<UAnimSequence> ZombieDropGetUpAnimation;
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.1"))
+	float ZombieDropGetUpPlayRate = 1.2f;
+	/** 떨어지는 동안 동작(선택). 엘리트 좀비의 던져진 비행 동작과 같은 것을 쓸 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TObjectPtr<UAnimSequence> ZombieDropFlightAnimation;
+	/**
+	 * 낙하 지점 고르기: 지점마다 가장 가까운 플레이어까지 거리로 줄 세워 가까운 쪽 이 비율(최소 떨어뜨릴 수만큼) 안에서 무작위로 고른다.
+	 * 1이면 모든 지점에서 무작위. 떨어뜨릴 수가 지점 수보다 많으면 같은 지점에 둘레로 나눠 떨어뜨린다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float ZombieDropNearPointRatio = 0.5f;
 	/** 전조·집기·조준 중 몸 회전 속도. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="deg/s"))
 	float ThrowTurnRateDegrees = 240.0f;
