@@ -221,7 +221,7 @@ void APDZombie::HandleDamaged(const FPDDamageEvent& Event)
 	if (!IsValidAttackTarget(Attacker)) return;
 	if (APDZombieController* AI = GetController<APDZombieController>())
 	{
-		AI->NoticeDamageSource(*Attacker);
+		AI->NoticeDamageSource(*Attacker, true);
 	}
 }
 

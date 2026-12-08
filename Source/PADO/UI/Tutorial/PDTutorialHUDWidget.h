@@ -25,8 +25,28 @@ class PADO_API UPDTutorialHUDWidget : public UPDUserWidget
 	GENERATED_BODY()
 
 public:
-	/** 대사를 차례로 재생한다. 재생 중이면 뒤에 붙인다. */
+	/**
+	 * 대사를 차례로 재생한다. 재생 중이면 뒤에 붙인다.
+	 * 다만 아직 끝나지 않은 행동 단계(Timed가 아닌 줄, 예: 치료 T08~T08d)는 접고 새 대사를 바로 띄운다.
+	 * 플레이어가 그 행동을 하지 않고 다음 구역으로 가면 뒤 안내와 목표 마커가 단계 시간이 끝날 때까지 밀리지 않게 한다.
+	 */
 	void EnqueueLines(const TArray<FPDTutorialLine>& Lines);
+
+	/**
+	 * 지금 줄과 기다리는 줄에서 Timed가 아닌 행동 단계를 뺀다. 시간으로 넘어가는 줄은 그대로 둔다.
+	 * 지금 줄을 뺐으면 true다. EnqueueLines가 새 대사를 받기 전에 부른다(테스트에서 직접 확인한다).
+	 */
+	static bool DropUnfinishedSteps(TOptional<FPDTutorialLine>& InOutCurrent, TArray<FPDTutorialLine>& InOutQueue);
+
+	/**
+	 * 자막·키 안내를 가릴지다. 가방 같은 플레이 중 창은 가리지 않고, ESC·설정 같은 전체 메뉴(UPDUISubsystem::IsFullMenuOpen)만 가린다.
+	 * 지금 줄이 창 위에 띄우는 줄이면 전체 메뉴가 열려 있어도 보인다.
+	 */
+	static bool ShouldHideForWindows(bool bFullMenuOpen, bool bLineShowsOverWindows) { return bFullMenuOpen && !bLineShowsOverWindows; }
+
+	/** 아직 도착하지 않은 것으로 되돌린다. 다시 안내하는 트리거가 같은 목표(시체 등)를 다시 가리킬 때 쓴다. */
+	void ForgetReachedObjective(FName Tag) { ReachedObjectiveTags.Remove(Tag); }
+
 	/** 무전이 끊긴다: 재생 중인 음성을 멈추고, 지금 줄·기다리는 줄·자막·키 안내를 모두 내린다. 목표 마커는 그대로 둔다. */
 	void CutRadio();
 

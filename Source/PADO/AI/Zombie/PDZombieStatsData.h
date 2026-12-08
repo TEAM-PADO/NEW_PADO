@@ -167,6 +167,12 @@ public:
 	/** 이미 본 플레이어를 놓치는 거리. 시야 거리보다 작으면 시야 거리를 쓴다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="시야", meta=(DisplayName="놓치는 거리", ClampMin="0.0", Units="cm"))
 	float LoseSightRadius = 1800.0f;
+	/**
+	 * 플레이어에게 맞으면 이 시간 동안 그 플레이어를 시야 거리·가림과 관계없이 보고 있는 것처럼 쫓는다(맞을 때마다 다시 잰다).
+	 * 시야 밖 먼 거리에서 맞아도 쏜 자리로 수색하러 가는 대신 쏜 사람에게 곧장 온다. 0이면 끔(맞은 자리만 수색).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="시야", meta=(DisplayName="맞으면 쏜 사람을 아는 시간", ClampMin="0.0", Units="s"))
+	float HitAwarenessSeconds = 6.0f;
 	/** 정면 기준 좌우 각각 이 각도 안이 시야(70이면 전체 140°). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="시야", meta=(DisplayName="시야 반각", ClampMin="0.0", ClampMax="180.0", Units="deg"))
 	float PeripheralVisionAngleDegrees = 70.0f;

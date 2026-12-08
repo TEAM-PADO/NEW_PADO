@@ -75,9 +75,16 @@ APDHunterTrap::APDHunterTrap()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (Cube.Succeeded()) Mesh->SetStaticMesh(Cube.Object);
 	Mesh->SetRelativeScale3D(FVector(0.5f, 0.5f, 0.1f));
+	// 사냥꾼 BP 중 C++ 덫을 그대로 쓰는 쪽(BP_PDHunter)도 같은 소리를 내도록 기본값으로 둔다. BP_PDHunterTrap은 자체 값을 쓴다.
 	static ConstructorHelpers::FObjectFinder<USoundWave> CatchAudio(
-		TEXT("/Game/PADO/AI/BluePrints/SW_AI_Trap_Catch.SW_AI_Trap_Catch"));
+		TEXT("/Game/PADO/Audio/Hunter/SW_HunterTrap_Catch.SW_HunterTrap_Catch"));
 	CatchSound = CatchAudio.Object;
+	static ConstructorHelpers::FObjectFinder<USoundWave> LandAudio(
+		TEXT("/Game/PADO/Audio/Hunter/SW_HunterTrap_Land.SW_HunterTrap_Land"));
+	LandSound = LandAudio.Object;
+	static ConstructorHelpers::FObjectFinder<USoundWave> BreakAudio(
+		TEXT("/Game/PADO/Audio/Hunter/SW_HunterTrap_Break.SW_HunterTrap_Break"));
+	BreakSound = BreakAudio.Object;
 
 	Trigger = CreateDefaultSubobject<USphereComponent>(TEXT("Trigger"));
 	Trigger->SetupAttachment(Body);
@@ -155,12 +162,15 @@ void APDHunterTrap::SetState(const EPDHunterTrapState NewState)
 	StateServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
 	ForceNetUpdate();
 	BP_TrapStateChanged(State);
+	if (State == EPDHunterTrapState::Arming) PlayTrapSound(LandSound, GetActorLocation());
 }
 
 void APDHunterTrap::OnRep_State()
 {
 	// 처음 받은 비행 상태는 기본값과 같아 알림이 없다. 비행 연출은 BP의 BeginPlay에서 시작한다.
 	BP_TrapStateChanged(State);
+	// 착지 소리는 상태 복제로 각 클라이언트가 낸다. 늦게 들어와 이미 활성화된 덫을 받으면 Armed라 울리지 않는다.
+	if (State == EPDHunterTrapState::Arming) PlayTrapSound(LandSound, GetActorLocation());
 }
 
 void APDHunterTrap::GetThrowerIgnoredActors(const AActor* Thrower, TArray<AActor*>& OutActors)
@@ -366,13 +376,32 @@ void APDHunterTrap::Capture(APDCharacterBase& Player, UAbilitySystemComponent& P
 	SetState(EPDHunterTrapState::Triggered);
 	MulticastPlayCatchSound(GetActorLocation());
 	GetWorldTimerManager().SetTimer(StateTimer, this, &ThisClass::Expire, RootSeconds);
-	if (const APDHunter* Hunter = Cast<APDHunter>(GetOwner())) Hunter->GetCombatComponent()->QueueTrapShot(*this);
+	if (APDHunter* Hunter = Cast<APDHunter>(GetOwner()))
+	{
+		Hunter->GetCombatComponent()->QueueTrapShot(*this);
+		Hunter->PlayVoice(EPDHunterVoice::TrapCatch);
+	}
 }
 
 void APDHunterTrap::MulticastPlayCatchSound_Implementation(const FVector Location)
 {
-	if (GetNetMode() == NM_DedicatedServer || !CatchSound) return;
-	// 발동 이벤트에서만 만든다. 덫이 사라져도 끝까지 들리도록 부착하지 않는 위치 사운드를 사용한다.
+	PlayTrapSound(CatchSound, Location);
+}
+
+void APDHunterTrap::MulticastPlayBreakSound_Implementation(const FVector Location)
+{
+	PlayTrapSound(BreakSound, Location);
+}
+
+void APDHunterTrap::PlayTrapSound(USoundBase* Sound, const FVector& Location)
+{
+	if (GetNetMode() == NM_DedicatedServer || !Sound) return;
+	// 발동·파괴 이벤트에서만 만든다. 덫이 사라져도 끝까지 들리도록 부착하지 않는 위치 사운드를 사용한다.
+	if (CatchSoundAttenuation)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, Location, FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f, CatchSoundAttenuation);
+		return;
+	}
 	CatchSoundAttenuation = NewObject<USoundAttenuation>(this);
 	FSoundAttenuationSettings& Settings = CatchSoundAttenuation->Attenuation;
 	Settings.bAttenuate = true;
@@ -381,7 +410,7 @@ void APDHunterTrap::MulticastPlayCatchSound_Implementation(const FVector Locatio
 	Settings.AttenuationShape = EAttenuationShape::Sphere;
 	Settings.AttenuationShapeExtents = FVector(FMath::Max(0.0f, CatchSoundInnerRadius), 0.0f, 0.0f);
 	Settings.FalloffDistance = FMath::Max(1.0f, CatchSoundFalloffDistance);
-	UGameplayStatics::PlaySoundAtLocation(this, CatchSound, Location, FRotator::ZeroRotator,
+	UGameplayStatics::PlaySoundAtLocation(this, Sound, Location, FRotator::ZeroRotator,
 		1.0f, 1.0f, 0.0f, CatchSoundAttenuation);
 }
 
@@ -424,6 +453,7 @@ void APDHunterTrap::HandleDamaged(const FPDDamageEvent& Event)
 	// 총격으로 부서지면 즉시 풀어 준다. 피해 처리 도중이므로 액터 제거는 다음 틱에 한다.
 	Trigger->SetGenerateOverlapEvents(false);
 	ReleaseCapture(true);
+	MulticastPlayBreakSound(GetActorLocation());
 	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::Expire);
 }
 

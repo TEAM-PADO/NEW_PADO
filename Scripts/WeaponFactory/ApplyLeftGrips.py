@@ -1,7 +1,7 @@
 import unreal as u
 # 정조준 §21 B: 총별 왼손 손잡이 모양(HandIK.LeftHandGrip). 손가락 자세는 MakeLeftGripPoses.py, 그래프는 Scripts/AddLeftHandGripLayer.py.
 # 에디터 콘솔: py "C:/Unreal Project/NEW_PADO/Scripts/WeaponFactory/ApplyLeftGrips.py"
-GRIP = {"AssaultRifle": "HANDGUARD", "KS1Custom": "HANDGUARD", "WFRifle03": "VERTICAL", "WFRifle04": "HANDGUARD",
+GRIP = {"AssaultRifle": "HANDGUARD", "KS1Custom": "HANDGUARD", "WFRifle03": "VERTICAL",
         "WFRifle10": "HANDGUARD", "Shotgun": "PUMP", "Pistol": "PISTOL_SUPPORT", "SniperRifle": "FOREND"}
 for n, g in GRIP.items():
     d = u.load_asset("/Game/PADO/Item/Definition/DA_Item_" + n)

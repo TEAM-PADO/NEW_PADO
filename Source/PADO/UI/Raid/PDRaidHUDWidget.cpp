@@ -99,6 +99,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
 	}
 	BindCompassDownedMarkerAnchor();
+	BindFieldExitStatusAnchor();
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	TeammateName = Cast<UTextBlock>(GetWidgetFromName(TEXT("TeammateName")));
 	BindMemberRows();
@@ -146,6 +147,10 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	Super::NativeTick(Geometry, DeltaSeconds);
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	AdvanceDamageDirections(DeltaSeconds);
+	RefreshDamageDirectionWidgets(Geometry);
+	AdvanceAttackerMarkers(DeltaSeconds, GetDamageDirectionPawn());
+	RefreshFieldExitStatus(GetDamageDirectionPawn());
+	RefreshFieldExitStatusWidget();
 	RefreshWorldPrompts(Geometry, DeltaSeconds);
 	if (!ViewModel) return;
 	ViewModel->DamageNumberDuration=DamageNumberDuration;

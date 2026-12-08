@@ -62,6 +62,7 @@ public:
 	static float BrightnessToDisplayGamma(float InBrightness);
 
 	virtual void SetToDefaults() override;
+	virtual void LoadSettings(bool bForceReload = false) override;
 	virtual void ApplyNonResolutionSettings() override;
 	virtual void ValidateSettings() override;
 	EPDAntiAliasingMethod GetAntiAliasingMethod() const { return AntiAliasingMethod; }
@@ -150,11 +151,17 @@ public:
 
 	void SetSubtitleBackgroundEnabled(bool bInEnabled);
 
-	/** 레이드에서 내 명중 피해 숫자를 띄운다. 기본 꺼짐(기획 15번 5-4). */
+	/** 레이드에서 내 명중 피해 숫자를 띄운다. 기본 켜짐이고 옵션 일반 탭에서 끌 수 있다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Settings")
 	bool IsDamageNumbersEnabled() const { return bDamageNumbers; }
 
 	void SetDamageNumbersEnabled(bool bInEnabled) { bDamageNumbers = bInEnabled; }
+
+	/** 레이드 HUD에서 보이는 적과 나를 쏜 적 머리 위에 주황·빨강 표식을 띄운다. 기본 켜짐이다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Settings")
+	bool IsEnemyMarkersEnabled() const { return bEnemyMarkers; }
+
+	void SetEnemyMarkersEnabled(bool bInEnabled) { bEnemyMarkers = bInEnabled; }
 
 	/** 표시 언어 문화권 코드(ko, en)다. 비어 있으면 실행할 때의 언어를 그대로 쓴다. */
 	const FString& GetCulture() const { return Culture; }
@@ -257,7 +264,17 @@ private:
 	bool bSubtitleBackground = true;
 
 	UPROPERTY(Config)
-	bool bDamageNumbers = false;
+	bool bDamageNumbers = true;
+
+	UPROPERTY(Config)
+	bool bEnemyMarkers = true;
+
+	/**
+	 * 저장된 표시 옵션을 몇 번째 기본값 기준으로 옮겼는지다. 1부터 피해 숫자가 기본 켜짐이다.
+	 * 예전 기본값(꺼짐)으로 저장된 ini를 한 번만 새 기본값으로 옮기고, 그 뒤 사용자가 끈 값은 그대로 둔다.
+	 */
+	UPROPERTY(Config)
+	int32 DisplayOptionsRevision = 0;
 
 	UPROPERTY(Config)
 	FString Culture;

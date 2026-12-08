@@ -1,8 +1,8 @@
 ﻿Name,ItemId,DisplayName,Category,MaxStackSize,Weight,Buyable,BuyPrice,SellPrice,SupplySellPrice,Unlock,CraftRecipe,CraftYield,ServiceNPC,Source,Notes
 Weapon_Pistol,Item.Id.Weapon.Pistol,보급 권총,Weapon,1,1,False,0,0,0,기본 보급,,0,None,출격 시 공용 보급,판매 가치 0. 구매·제작 없음
 Weapon_Shotgun,Item.Id.Weapon.Shotgun,샷건,Weapon,1,3,True,600,60,-1,처음부터,Material_ScrapMetal:4;Material_FrameParts:2;Material_FiringParts:2,1,Blacksmith,"샷건 의뢰 보상, 제작, 구매",
-Weapon_Rifle,Item.Id.Weapon.AssaultRifle,라이플,Weapon,1,3.5,True,1200,80,-1,거리를 두는 법 의뢰,Material_ScrapMetal:4;Material_FrameParts:3;Material_FiringParts:3;Material_EquipmentParts:2,1,Blacksmith,"라이플 의뢰 보상, 제작, 구매",
-Weapon_WFRifle03,Item.Id.Weapon.WFRifle03,WF-03,Weapon,1,3.5,True,2000,100,-1,등 뒤의 총성 의뢰,Material_ScrapMetal:4;Material_FrameParts:5;Material_FiringParts:5;Material_EquipmentParts:3,1,Blacksmith,"바스타티아 크레인 작업장 전술 자경단, 카르카스 약탈자",2026-12-03 추가. 라이플탄 사용. 반동이 안정적인 자동 소총
+Weapon_Rifle,Item.Id.Weapon.AssaultRifle,라이플,Weapon,1,3.5,True,1200,80,-1,처음부터,Material_ScrapMetal:4;Material_FrameParts:3;Material_FiringParts:3;Material_EquipmentParts:2,1,Blacksmith,"라이플 의뢰 보상, 제작, 구매",
+Weapon_WFRifle03,Item.Id.Weapon.WFRifle03,WF-03,Weapon,1,3.5,True,2000,100,-1,거리를 두는 법 의뢰,Material_ScrapMetal:4;Material_FrameParts:5;Material_FiringParts:5;Material_EquipmentParts:3,1,Blacksmith,"바스타티아 크레인 작업장 전술 자경단, 카르카스 약탈자",2026-12-03 추가. 라이플탄 사용. 반동이 안정적인 자동 소총
 Weapon_WFRifle10,Item.Id.Weapon.WFRifle10,WF-10,Weapon,1,4,True,3000,150,-1,붕괴지의 사냥꾼 의뢰,Material_FrameParts:4;Material_FiringParts:4;Material_OpticsParts:3;Material_EquipmentParts:2;Material_PrecisionParts:1,1,Blacksmith,바스타티아 크레인 작업장 전술 자경단,2026-12-03 추가. 라이플탄 사용. 2.5배 조준경 반자동
 Weapon_KS1Custom,Item.Id.Weapon.KS1Custom,KS1 개조형,Weapon,1,3.5,True,3600,180,-1,손본 총 의뢰,Material_FrameParts:4;Material_FiringParts:5;Material_PrecisionParts:5;Material_DuctTape:2,1,Blacksmith,카르카스 장갑 약탈자,2026-12-03 추가. 라이플탄 사용. 연사가 가장 빠른 자동 소총
 Weapon_Sniper,Item.Id.Weapon.SniperRifle,스나이퍼,Weapon,1,5,True,4000,180,-1,스나이퍼 의뢰,Material_FrameParts:4;Material_FiringParts:4;Material_OpticsParts:4;Material_PrecisionParts:3,1,Blacksmith,"스나이퍼 의뢰 보상, 제작, 구매",
@@ -12,7 +12,7 @@ Ammo_Pistol_ArmorPiercing,Item.Id.Ammo.Pistol.ArmorPiercing,권총 철갑탄,Amm
 Ammo_Shotgun_Basic,Item.Id.Ammo.Shotgun.Basic,샷건 일반탄,Ammo,20,0.04,True,6,3,-1,처음부터,Material_Gunpowder:1;Material_ScrapMetal:1,8,Blacksmith,"샷건 의뢰 보상 8발, 제작, 구매",1발 = 발사 1회(산탄 8개)
 Ammo_Shotgun_Advanced,Item.Id.Ammo.Shotgun.Advanced,샷건 고급탄,Ammo,20,0.04,True,14,6,-1,화약부터 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1,8,Blacksmith,"제작, 구매",1발 = 발사 1회(산탄 8개)
 Ammo_Shotgun_ArmorPiercing,Item.Id.Ammo.Shotgun.ArmorPiercing,샷건 철갑탄,Ammo,20,0.04,True,24,10,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1;Material_ArmorPiercingCore:1,8,Blacksmith,"제작, 구매",리비아의 장갑 약탈자 의뢰로 구매·제작 해금. 산탄별 관통 등급 3. 기본 피해 100%
-Ammo_Rifle_Basic,Item.Id.Ammo.Rifle.Basic,라이플 일반탄,Ammo,60,0.015,True,2,1,-1,거리를 두는 법 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,24,Blacksmith,"라이플 의뢰 보상 24발, 제작, 구매",
+Ammo_Rifle_Basic,Item.Id.Ammo.Rifle.Basic,라이플 일반탄,Ammo,60,0.015,True,2,1,-1,처음부터,Material_Gunpowder:1;Material_ScrapMetal:1,24,Blacksmith,"라이플 의뢰 보상 24발, 제작, 구매",
 Ammo_Rifle_Advanced,Item.Id.Ammo.Rifle.Advanced,라이플 고급탄,Ammo,60,0.015,True,4,1,-1,화약부터 의뢰 + 라이플,Material_Gunpowder:2;Material_AdvancedWarhead:1,24,Blacksmith,"제작, 구매, 보스 랜덤 묶음",
 Ammo_Rifle_ArmorPiercing,Item.Id.Ammo.Rifle.ArmorPiercing,라이플 철갑탄,Ammo,60,0.015,True,8,4,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1;Material_ArmorPiercingCore:1,24,Blacksmith,"보급상인 구매, 카르카스 남쪽 전리품",리비아의 장갑 약탈자 의뢰로 해금. 방어 등급 3까지 관통. 기본 피해 100%
 Ammo_Sniper_Basic,Item.Id.Ammo.Sniper.Basic,스나이퍼 일반탄,Ammo,20,0.05,True,8,4,-1,스나이퍼 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,6,Blacksmith,"스나이퍼 의뢰 보상 6발, 제작, 구매",

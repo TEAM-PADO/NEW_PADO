@@ -35,6 +35,7 @@
 #include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 
 namespace PDRaidHUDViewModel
@@ -216,8 +217,12 @@ void UPDRaidHUDViewModel::Refresh()
 	{
 		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 		KeyHints.Reset();
-		KeyHints.Emplace(Settings->MapKey, Text(TEXT("Hint.Map")));
-		KeyHints.Emplace(FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/Player/Input/IA_Flashlight.IA_Flashlight"), EKeys::F), Text(TEXT("Hint.Flashlight")));
+		// 튜토리얼에서는 지도·손전등 키 안내를 숨긴다. 다른 레벨에서는 그대로 보인다.
+		if (!UPDTutorialSubsystem::IsTutorialWorld(PC))
+		{
+			KeyHints.Emplace(Settings->MapKey, Text(TEXT("Hint.Map")));
+			KeyHints.Emplace(FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/Player/Input/IA_Flashlight.IA_Flashlight"), EKeys::F), Text(TEXT("Hint.Flashlight")));
+		}
 		BreathKey = FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/GASP/Input/IA_Sprint.IA_Sprint"), EKeys::LeftShift);
 	}
 	RefreshTimedAction();
@@ -495,7 +500,7 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const 
 	bLastConfirmedHitKilled = bKilled;
 	bLastConfirmedHitExplosion = bExplosion;
 	HitFeedbackRemaining = 0.f;
-	// 피해 숫자는 기본 꺼짐. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
+	// 피해 숫자는 옵션(기본 켜짐)을 따른다. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
 	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
 	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)
 	{

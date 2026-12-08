@@ -17,7 +17,7 @@ PISTOL_SRC = "/Game/PADO/Player/Anims/MHC/Weapons/Pistol/MHC_MM_Pistol_Reload_Mo
 PISTOL_SWAP = ANIM + "/AM_PD_Pistol_Reload"
 # 권총 구간: 왼손이 손잡이 밑 탄창을 잡아 빼는 0.22초 ~ 다시 꽂고 떠나기 직전 1.37초(Docs/session_tools/wf/calib_hand_mag.py 거리 기록)
 PISTOL_OUT = 0.22; PISTOL_IN = 1.37
-LONG = ["AssaultRifle", "KS1Custom", "WFRifle03", "WFRifle04", "WFRifle10", "Shotgun", "SniperRifle"]
+LONG = ["AssaultRifle", "KS1Custom", "WFRifle03", "WFRifle10", "Shotgun", "SniperRifle"]
 VISUAL = {   # 총: (장전 몽타주, 손 탄창 메시, 총의 탄창 뼈)
     "AssaultRifle": (RIFLE_SWAP, "/Game/KS1_Assault_Rifle/Meshes/SM_Mag_V1", "Magazine"),
     "SniperRifle": (RIFLE_SWAP, "/Game/AW/Meshes/SM_Magazine_Aw", "Magazine"),
@@ -53,7 +53,7 @@ for n, (src, dst) in EMPTY.items():
     abl.finalize_bone_animation(a) if hasattr(abl, "finalize_bone_animation") else None
     eal.save_loaded_asset(a, False); made[dst] = a
 # D. 1인칭 정조준 사격 반동 동작(뒤로 cm, 총구 듦 도): 화면 속 총만 움직이고 조준 방향·탄착은 그대로.
-KICK = {"KS1Custom": (1.2, 0.8), "WFRifle03": (1.2, 0.8), "WFRifle04": (1.5, 1.0), "WFRifle10": (2.0, 1.5),
+KICK = {"KS1Custom": (1.2, 0.8), "WFRifle03": (1.2, 0.8), "WFRifle10": (2.0, 1.5),
         "Pistol": (2.0, 3.0), "Shotgun": (4.0, 4.0), "SniperRifle": (3.0, 2.0)}
 for n, (back, pitch) in KICK.items():
     d = u.load_asset(DEFS % n)

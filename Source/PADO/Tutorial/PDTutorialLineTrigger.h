@@ -46,6 +46,24 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial")
 	bool bHideActorsOnBeginPlay = false;
 
+	/**
+	 * 비어 있지 않으면 다시 안내하는 트리거가 된다. 들어온 플레이어가 이 아이템을 가방·장비칸 어디에도 갖고 있지 않을 때만 띄운다.
+	 * 예: 시체(T05)에서 총을 챙기지 않고 지나가면 되돌아가라고 안내하고 대사의 목표 마커로 시체를 가리킨다.
+	 * 이미 갖고 들어오면 다시는 띄우지 않는다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Reminder", meta = (Categories = "Item.Id"))
+	FGameplayTag OnlyIfMissingItem;
+
+	/** OnlyIfMissingItem으로 띄운 뒤에도 아직 없이 다시 들어오면 또 띄운다(RepeatCooldown초가 지난 뒤). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Reminder")
+	bool bRepeatWhileMissing = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Reminder", meta = (ClampMin = "0", Units = "s"))
+	float RepeatCooldown = 12.f;
+
+	/** 폰이 아이템을 가방·안전 주머니·장비칸 중 한 곳에라도 갖고 있는지다. */
+	static bool PawnHasItem(const APawn* Pawn, FGameplayTag ItemId);
+
 	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial")
 	bool HasTriggered() const { return bTriggered; }
 
@@ -71,4 +89,6 @@ private:
 	bool bStartCountdown = false;
 
 	bool bTriggered = false;
+	/** 다시 안내를 마지막으로 띄운 시각이다(월드 시간). */
+	double LastReminderTime = -1.0;
 };

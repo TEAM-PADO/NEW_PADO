@@ -234,6 +234,13 @@ void APDZombieController::RefreshTarget()
 		[this](AActor* Candidate) { return IsHostile(Candidate); }, SeenActors);
 	// 이미 쫓던 표적이 바로 곁에 있으면 시야각 밖(등 뒤)이어도 놓치지 않는다. 새 표적 발견에는 쓰지 않는다.
 	if (Current && !SeenActors.Contains(Current) && Body->CanSenseCloseTarget(Current)) SeenActors.Add(Current);
+	// 방금 직접 때린 플레이어는 시야 거리 밖·가림 뒤여도 잠시 보이는 것으로 친다. 멀리서 맞아도 쏜 자리를 수색하지 않고 쏜 사람에게 곧장 온다.
+	// 흥미를 잃은(못 닿는) 표적 무시는 아래에서 그대로 적용한다.
+	if (AActor* Revealed = RevealedAttacker.Get(); Revealed && !SeenActors.Contains(Revealed) &&
+		GetWorld()->GetTimeSeconds() < RevealedUntil && IsHostile(Revealed))
+	{
+		SeenActors.Add(Revealed);
+	}
 	if (Siege != ESiege::None)
 	{
 		// 포위 중에는 숨어서 표적이 안 보여도 유지한다. 뛰쳐나간 뒤에는 표적이 다시 보이거나 시간이 지나면 평소 시야 규칙으로 돌아간다.
@@ -457,12 +464,21 @@ void APDZombieController::FinishInvestigation()
 	RefreshDecision();
 }
 
-void APDZombieController::NoticeDamageSource(const AActor& Attacker)
+void APDZombieController::NoticeDamageSource(const AActor& Attacker, const bool bDirectHit)
 {
 	if (!HasAuthority() || bBehaviorStopped || !Zombie.IsValid()) return;
+	const float HitAwarenessSeconds = bDirectHit ? Zombie->GetStats().HitAwarenessSeconds : 0.0f;
+	const bool bNewlyRevealed = HitAwarenessSeconds > 0.0f && CurrentTarget.Get() != &Attacker &&
+		(RevealedAttacker.Get() != &Attacker || GetWorld()->GetTimeSeconds() >= RevealedUntil);
 	// 다른 플레이어를 포위하던 중에 맞았으면 바로 판단해 그 공격자로 바꿀 수 있게 한다(FindLockBreaker).
+	// 시야 밖에서 처음 맞았으면 바로 판단해 쏜 사람을 쫓기 시작한다.
 	const bool bReactImmediately = (!DamageClue.IsSet() && !Decision.bTargetVisible) ||
-		(Siege != ESiege::None && SiegeTarget.Get() != &Attacker);
+		(Siege != ESiege::None && SiegeTarget.Get() != &Attacker) || bNewlyRevealed;
+	if (HitAwarenessSeconds > 0.0f)
+	{
+		RevealedAttacker = const_cast<AActor*>(&Attacker);
+		RevealedUntil = GetWorld()->GetTimeSeconds() + HitAwarenessSeconds;
+	}
 	DamageClue = Attacker.GetActorLocation();
 	DamageTime = GetWorld()->GetTimeSeconds();
 	LastAttacker = const_cast<AActor*>(&Attacker);
@@ -738,6 +754,7 @@ void APDZombieController::StopBehavior()
 	BlockedTarget.Reset();
 	DamageClue.Reset();
 	LastAttacker.Reset();
+	RevealedAttacker.Reset();
 	TargetSensing->ClearLastSeen();
 	TargetSensing->ClearNoise();
 	StopMovement();

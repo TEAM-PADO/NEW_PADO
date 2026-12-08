@@ -12,6 +12,7 @@
 #include "PDHealthComponent.generated.h"
 
 class APDCharacterBase;
+class APawn;
 class UAbilitySystemComponent;
 class UCameraShakeBase;
 class UPDHealthAttributeSet;
@@ -163,9 +164,12 @@ private:
     void StartDownedDrain();
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
-    /** 방향을 알 수 없는 피해의 WorldDirection은 0이다. 카메라 반응은 같은 프레임의 더 강한 피해에 갱신한다. */
+    /**
+     * 방향을 알 수 없는 피해의 WorldDirection은 0이다. 카메라 반응은 같은 프레임의 더 강한 피해에 갱신한다.
+     * Attacker는 나를 맞힌 AI의 몸이다(플레이어·알 수 없으면 null). HUD가 보이는 동안 머리 위에 잠깐 표시한다.
+     */
     UFUNCTION(Client, Unreliable)
-    void ClientNotifyDamageTaken(float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback);
+    void ClientNotifyDamageTaken(float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback, APawn* Attacker);
     void HandleDownedExpired();
     void RestartCampRecovery();
     void TickCampRecovery();
@@ -200,6 +204,7 @@ private:
     uint64 LastDamageNoticeFrame = MAX_uint64;
     float LastNoticeShakeScale = 0.0f;
     uint8 LastNoticeDirectionMask = 0;
+    TWeakObjectPtr<const APawn> LastNoticeAttacker;
     bool bRagdollStarted = false;
     bool bEndingPlay = false;
 };

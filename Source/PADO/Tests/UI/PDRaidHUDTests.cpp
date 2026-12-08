@@ -780,7 +780,7 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		const bool bPreviousDamageNumbers = UserSettings && UserSettings->IsDamageNumbersEnabled();
 		if (UserSettings) UserSettings->SetDamageNumbersEnabled(false);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 12.5f, FVector::ZeroVector);
-		TestTrue(TEXT("Damage numbers stay off by default"), VM->DamageNumbers.IsEmpty());
+		TestTrue(TEXT("Damage numbers stay hidden when the option is off"), VM->DamageNumbers.IsEmpty());
 		SavePNG(TEXT("HUD_Hit.png"));
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 30.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Headshot.png"));

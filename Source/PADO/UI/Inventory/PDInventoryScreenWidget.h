@@ -146,6 +146,8 @@ public:
 	void ShowStashItemMenu(const FPDItemInstance& Item, int32 StashSlot, const FVector2D& ScreenPosition);
 	void ShowItemMenuAtLocation(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location, const FVector2D& ScreenPosition);
 	void HideItemMenu();
+	/** 열린 우클릭 메뉴의 아이템이 새 목록에도 같은 자리·같은 상태로 남아 있는지 본다. */
+	bool IsItemMenuItemStillShown() const;
 
 	void ShowTooltip(const FPDItemInstance& Item, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
 	void HideTooltip();

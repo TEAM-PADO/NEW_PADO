@@ -27,6 +27,8 @@ struct FPDMapQuestEntry
 	TArray<FText> Objectives;
 	TArray<FPDMapQuestObjective> Details;
 	FPDQuestEvaluation Evaluation;
+	/** DT_QuestTargets rows of objectives still in progress. The map circles the zones that hold them. */
+	TArray<FName> ActiveTargets;
 };
 
 /** Read-only quest/bag presentation. Expansion is local UI state. */
@@ -41,6 +43,7 @@ public:
 	void ResetScroll();
 	void Scroll(float WheelDelta);
 	void RefreshSources();
+	const TArray<FPDMapQuestEntry>& GetQuestEntries() const { return QuestEntries; }
 
 private:
 	friend class FPDMapQuestTabsTest;

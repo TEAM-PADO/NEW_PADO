@@ -74,8 +74,11 @@ public:
 
 	/** 표적·단서를 다시 읽어 판단 정보를 갱신한다. 바뀌면 OnDecisionChanged를 보낸다. */
 	void RefreshDecision();
-	/** 피격 순간 공격자 위치를 수색 단서로 기억한다. 공격자도 기억해 못 닿는 표적에게 붙잡혀 있을 때 그 공격자로 바꿀 수 있게 한다. */
-	void NoticeDamageSource(const AActor& Attacker);
+	/**
+	 * 피격 순간 공격자 위치를 수색 단서로 기억한다. 공격자도 기억해 못 닿는 표적에게 붙잡혀 있을 때 그 공격자로 바꿀 수 있게 한다.
+	 * bDirectHit(실제로 맞음)이면 맞으면 쏜 사람을 아는 시간 동안 그 공격자를 시야와 관계없이 표적 후보로 본다.
+	 */
+	void NoticeDamageSource(const AActor& Attacker, bool bDirectHit = false);
 	/** 소리 위치를 조사 단서로 기억하고 바로 판단한다(소음으로 생성된 좀비가 먼저 소음 위치를 조사할 때). */
 	void InvestigateNoise(const FVector& Location, FName NoiseTag = NAME_None);
 	/** 발소리를 다시 들을 수 있다(마지막으로 들은 뒤 좀비 BP의 다시 듣기 대기가 지났다). */
@@ -266,6 +269,9 @@ private:
 	/** 마지막으로 때린(또는 근처로 쏜) 플레이어와 그 시각. 표적을 골라도 지우지 않는다(수색 단서 DamageClue와 별개). 그 플레이어로 바꾸면 지운다. */
 	TWeakObjectPtr<AActor> LastAttacker;
 	float LastAttackTime = -1.0f;
+	/** 직접 때린 플레이어와 그를 시야와 관계없이 아는 마지막 시각(근처를 지난 탄은 해당 없음). */
+	TWeakObjectPtr<AActor> RevealedAttacker;
+	float RevealedUntil = -1.0f;
 	bool bReturnPending = false;
 	bool bBehaviorStopped = false;
 	ESearchMovement SearchMovement = ESearchMovement::None;

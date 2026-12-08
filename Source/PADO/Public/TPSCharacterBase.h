@@ -19,6 +19,7 @@ class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
 class UPDClothingMaterialComponent;
+class UPDCharacterVoiceComponent;
 class USoundBase;
 struct FMinimalViewInfo;
 
@@ -103,6 +104,13 @@ public:
     /** Server-approved, non-root-motion action. Returns a token, or zero when rejected. */
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
     int32 PlayAnimationAction(FName Action);
+
+    /**
+     * Same durable action as PlayAnimationAction, for a montage chosen by the caller rather than the profile
+     * (e.g. a consumable's use motion from a server-only ability). Same token and cancellation rules.
+     */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
+    int32 PlayAnimationMontage(FName Action, UAnimMontage* Montage, float PlayRate = 1.f, bool bFullBody = false);
 
     /** An old callback cannot cancel a newer action: pass the token returned at start. */
     UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="TPS|Animation")
@@ -231,6 +239,8 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
     /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Ability", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDAbilitySourceComponent> CharacterAbilitySource;
+    /** 피격 신음·기절·부활·사망 소리. 기본값은 여성 플레이어 목소리다. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Audio", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDCharacterVoiceComponent> CharacterVoice;
     FGameplayAbilitySpecHandle CharacterAbilityPressedHandle;
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
     UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn) bool bFlashlightOn = false;

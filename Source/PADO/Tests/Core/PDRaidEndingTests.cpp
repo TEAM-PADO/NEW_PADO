@@ -42,6 +42,9 @@ bool FPDRaidEndingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("최종 보스 클리어 뒤 엔딩 기본 사용"), Defaults->bPlayEndingOnFinalBossClear);
 	TestFalse(TEXT("엔딩 영상 미디어 소스 기본 경로"), Defaults->EndingMovie.IsNull());
 	TestEqual(TEXT("예비 영상 파일 경로"), Defaults->FallbackMovieFile, FString(TEXT("Movies/LS_Octo_v2.mp4")));
+	TestFalse(TEXT("크레딧 영상 미디어 소스 기본 경로"), Defaults->CreditsMovie.IsNull());
+	TestEqual(TEXT("예비 크레딧 영상 파일 경로"), Defaults->FallbackCreditsMovieFile, FString(TEXT("Movies/PADO_Ending_Credits_Music_2.mp4")));
+	TestEqual(TEXT("크레딧 빨리감기 기본 4배속"), Defaults->CreditsFastForwardRate, 4.0f);
 
 	UPDEndingSettings* Settings = NewObject<UPDEndingSettings>(GetTransientPackage());
 	TArray<FPDCreditLine> Lines;

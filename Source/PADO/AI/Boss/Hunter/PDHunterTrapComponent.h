@@ -5,6 +5,7 @@
 //   비행·활성화 대기·속박 중인 덫은 교체하지 않는다(교체할 덫이 없으면 투척 보류)
 // - 후보: 사냥꾼 중심 Donut EQS. 투척 가능 시에만 비동기 조회한다
 // - 보스 사망·귀환 완료·레이드 종료 시 남은 덫과 속박 전체 정리
+// - 투척 시작 소리: 서버는 시작할 때, 클라이언트는 시작 시각 복제(OnRep)로 각자 재생한다
 #pragma once
 
 #include "CoreMinimal.h"
@@ -13,6 +14,8 @@
 
 class APDHunterTrap;
 class UEnvQuery;
+class USoundAttenuation;
+class USoundBase;
 struct FEnvQueryResult;
 
 UCLASS()
@@ -95,6 +98,16 @@ protected:
 	/** 0에 가까울수록 높은 포물선이다(SuggestProjectileVelocity_CustomArc). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.05", ClampMax="0.95"))
 	float ThrowArc = 0.5f;
+	/** 투척 동작을 시작할 때(놓기 ReleaseSeconds 전) 사냥꾼 위치에서 낸다. 서버·클라이언트가 각자 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Sound")
+	TObjectPtr<USoundBase> ThrowSound;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Sound")
+	TObjectPtr<USoundAttenuation> ThrowSoundAttenuation;
+	/** ThrowSoundAttenuation이 없을 때 쓰는 기본 거리 감쇠(선형 구). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Sound", meta=(ClampMin="0.0", Units="cm"))
+	float ThrowSoundInnerRadius = 200.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Sound", meta=(ClampMin="1.0", Units="cm"))
+	float ThrowSoundFalloffDistance = 2000.0f;
 
 private:
 #if WITH_DEV_AUTOMATION_TESTS
@@ -131,6 +144,11 @@ private:
 	/** 무기 자세 복귀가 끝나는 월드 시각(서버). 투척 종료 때만 정한다. */
 	float WeaponReturnEndTime = 0.0f;
 	/** 서버에서는 월드 시각이 GameState 서버 시각과 같다. */
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing=OnRep_ThrowStartServerTime)
 	float ThrowStartServerTime = 0.0f;
+	UFUNCTION()
+	void OnRep_ThrowStartServerTime(float PreviousThrowStartServerTime);
+	void PlayThrowSound();
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> DefaultThrowSoundAttenuation;
 };

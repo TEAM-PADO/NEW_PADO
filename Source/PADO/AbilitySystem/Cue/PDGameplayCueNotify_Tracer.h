@@ -2,9 +2,22 @@
 
 #include "CoreMinimal.h"
 #include "GameplayCueNotify_Static.h"
+#include "Engine/EngineTypes.h"
 #include "PDGameplayCueNotify_Tracer.generated.h"
 
 class UNiagaraSystem;
+class USoundAttenuation;
+class USoundBase;
+
+/** 한 표면에서 무작위로 고를 탄착 소리들. */
+USTRUCT(BlueprintType)
+struct FPDTracerImpactSounds
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact")
+	TArray<TObjectPtr<USoundBase>> Sounds;
+};
 
 /**
  * 총구에서 이번 발이 멈춘 곳까지 날아가는 탄을 재생하고, 대상이 아닌 것에 막힌
@@ -25,6 +38,9 @@ class PADO_API UPDGameplayCueNotify_Tracer : public UGameplayCueNotify_Static
 	GENERATED_BODY()
 
 public:
+	/** 탄착(재질별)·스침 기본 소리를 넣는다. 무기별 Tracer BP에서 바꾸면 그 값을 쓴다. */
+	UPDGameplayCueNotify_Tracer();
+
 	virtual bool OnExecute_Implementation(
 		AActor* MyTarget,
 		const FGameplayCueParameters& Parameters) const override;
@@ -63,8 +79,50 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact")
 	TObjectPtr<UNiagaraSystem> ImpactSystem;
 
+	/**
+	 * 대상이 아닌 것에 막힌 탄이 도착할 때 끝점의 물리 표면(SurfaceType)으로 고르는 탄착 소리.
+	 * 표에 없는 표면은 DefaultImpactSounds를 쓴다. 둘 다 비면 소리가 없다. 피치는 ±ImpactPitchRange로 흔든다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact|Audio")
+	TMap<TEnumAsByte<EPhysicalSurface>, FPDTracerImpactSounds> ImpactSoundsBySurface;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact|Audio")
+	FPDTracerImpactSounds DefaultImpactSounds;
+
+	/** 비우면 소리 에셋의 감쇠 설정을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact|Audio")
+	TObjectPtr<USoundAttenuation> ImpactAttenuation;
+
+	/** 무작위 피치 폭(반음). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact|Audio", meta = (ClampMin = "0.0", ClampMax = "12.0"))
+	float ImpactPitchRangeSemitones = 1.0f;
+
+	/**
+	 * 다른 사람이 쏜 탄이 이 화면의 카메라 가까이 지나갈 때 가장 가까운 지점에서 재생한다(이 화면에서만).
+	 * 자기 탄, 자기에게 맞은 탄은 내지 않는다. 비우면 스침 소리가 없다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flyby")
+	TArray<TObjectPtr<USoundBase>> FlybySounds;
+
+	/** 탄도와 카메라 사이 거리가 이 안이면 스침으로 본다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flyby", meta = (ClampMin = "0.0", Units = "cm"))
+	float FlybyRadius = 300.0f;
+
+	/** 반경 끝에서의 음량 배율. 가장 가까이 지나가면 1이다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flyby", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float FlybyEdgeVolume = 0.4f;
+
+	/** 비우면 소리 에셋의 감쇠 설정을 쓴다. 방향감이 나도록 공간화되는 감쇠를 권장한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Flyby")
+	TObjectPtr<USoundAttenuation> FlybyAttenuation;
+
 	/** 출발점이다. 아이템 소켓을 찾지 못하면 판정 시작점으로 물러선다. */
 	FVector ResolveMuzzleLocation(
 		const FGameplayCueParameters& Parameters,
 		const FHitResult& ShotHit) const;
+
+private:
+	USoundBase* PickImpactSound(const FHitResult& ShotHit) const;
+	void TryPlayFlyby(UWorld* World, const FGameplayCueParameters& Parameters, const FHitResult& ShotHit,
+		const FVector& Start, const FVector& End) const;
 };

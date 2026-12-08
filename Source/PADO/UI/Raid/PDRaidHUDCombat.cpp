@@ -1,4 +1,5 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "Blueprint/WidgetTree.h"
 #include "Character/PDCharacterBase.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/GameViewportClient.h"
@@ -6,9 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
-#include "Rendering/DrawElements.h"
 #include "SceneView.h"
-#include "UI/Raid/PDAllyMarkerDrawing.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -61,65 +60,179 @@ void UPDRaidHUDWidget::AdvanceDamageDirections(float DeltaSeconds)
 	DamageDirections.RemoveAll([](const FDamageDirection& Entry) { return Entry.Remaining <= 0.f; });
 }
 
-int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
-	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const
+bool UPDRaidHUDWidget::ShowAttackerMarker(const AActor* Attacker)
 {
-	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
-	Layer = PaintCompassDownedMarkers(Elements, Layer, WidgetStyle);
-	if (!AllyMarkers.IsEmpty())
-	{
-		for (const FAllyMarker& Marker : AllyMarkers)
-			PDAllyMarkerDrawing::Paint(Geometry, Elements, Layer + 1, Marker.Position, Marker.LifeState,
-				WidgetStyle.GetColorAndOpacityTint(), 1.f, false);
-		Layer += 2;
-	}
-	if (DamageDirections.IsEmpty() || !DamageDirectionPawn.IsValid() || DamageDirectionPawn.Get() != GetDamageDirectionPawn()) return Layer;
+	const APDCharacterBase* Pawn = GetDamageDirectionPawn();
+	return Pawn && AddAttackerMarker(*Pawn, Attacker);
+}
 
+bool UPDRaidHUDWidget::AddAttackerMarker(const APDCharacterBase& Viewer, const AActor* Attacker)
+{
+	if (!IsValid(Attacker) || Attacker == &Viewer || AttackerMarkerDuration <= 0.f) return false;
+	if (AttackerMarkerPawn.Get() != &Viewer)
+	{
+		AttackerMarkers.Reset();
+		AttackerMarkerPawn = &Viewer;
+	}
+	if (FAttackerMarker* Existing = AttackerMarkers.FindByPredicate([Attacker](const FAttackerMarker& Marker) { return Marker.Attacker.Get() == Attacker; }))
+	{
+		// 다시 맞으면 대기 시간을 처음부터 센다. 이미 본 적은 계속 본 것으로 둔다.
+		Existing->Age = 0.f;
+		Existing->OutOfSight = 0.f;
+		return true;
+	}
+	// 자리가 없으면 시야에서 가장 오래 벗어나 있던 적을 뺀다. 모두 보이면 가장 오래전에 나를 맞힌 적을 뺀다.
+	if (AttackerMarkers.Num() >= MaxAttackerMarkers)
+	{
+		int32 Drop = 0;
+		for (int32 Index = 1; Index < AttackerMarkers.Num(); ++Index)
+		{
+			const FAttackerMarker& Candidate = AttackerMarkers[Index];
+			const FAttackerMarker& Current = AttackerMarkers[Drop];
+			if (Candidate.OutOfSight > Current.OutOfSight || (Candidate.OutOfSight == Current.OutOfSight && Candidate.Age > Current.Age)) Drop = Index;
+		}
+		AttackerMarkers.RemoveAt(Drop);
+	}
+	FAttackerMarker& Marker = AttackerMarkers.AddDefaulted_GetRef();
+	Marker.Attacker = Attacker;
+	return true;
+}
+
+void UPDRaidHUDWidget::AdvanceAttackerMarkers(float DeltaSeconds, const APDCharacterBase* Viewer)
+{
+	if (AttackerMarkers.IsEmpty()) return;
+	if (!Viewer || AttackerMarkerPawn.Get() != Viewer)
+	{
+		AttackerMarkers.Reset();
+		AttackerMarkerPawn.Reset();
+		return;
+	}
+	for (FAttackerMarker& Marker : AttackerMarkers)
+	{
+		Marker.Age += DeltaSeconds;
+		if (Marker.bInSight)
+		{
+			Marker.bSeen = true;
+			Marker.OutOfSight = 0.f;
+		}
+		else Marker.OutOfSight += DeltaSeconds;
+	}
+	// 아직 못 본 적은 맞은 뒤 AttackerMarkerDuration까지 기다리고, 본 적은 시야 밖에 유예 시간보다 오래 있으면 지운다.
+	AttackerMarkers.RemoveAll([this](const FAttackerMarker& Marker)
+	{
+		const float Limit = Marker.bSeen ? AttackerMarkerLostSightGrace : AttackerMarkerDuration;
+		return Marker.bExpired || !Marker.Attacker.IsValid() || (!Marker.bInSight && Marker.OutOfSight >= Limit);
+	});
+}
+
+void UPDRaidHUDWidget::RefreshAttackerMarkerWidgets()
+{
+	// 표식 모양은 AttackerMarkerClass WBP가 정한다. 여기서는 루트 캔버스에 필요한 만큼 만들어 두고 위치·튀어나오는 크기·색만 바꾼다.
+	// 색은 WBP_RaidHUD의 EnemyMarkerUnawareColor(나를 모르는 적)와 EnemyMarkerCombatColor(나와 싸우는 적)를 쓴다.
+	auto* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	// 아래 가운데(삼각형 꼭짓점)가 적 머리 위 점에 오게 한다.
+	FillPartPool(AttackerMarkerWidgets, AttackerMarkerClass, Canvas, EnemyMarkers.Num(), FAnchors(0.f), FVector2D(.5f, 1.f), 19);
+	for (int32 Index = 0; Index < AttackerMarkerWidgets.Num(); ++Index)
+	{
+		UUserWidget* Widget = AttackerMarkerWidgets[Index].Get();
+		if (!Widget) continue;
+		const FEnemyMarker* Marker = Index < EnemyMarkers.Num() ? &EnemyMarkers[Index] : nullptr;
+		PDRaidHUDUMG::Show(Widget, Marker != nullptr);
+		if (!Marker) continue;
+		if (auto* MarkerSlot = Cast<UCanvasPanelSlot>(Widget->Slot); MarkerSlot && !MarkerSlot->GetPosition().Equals(Marker->Position))
+			MarkerSlot->SetPosition(Marker->Position);
+		const FVector2D Authored = AuthoredScales.FindOrAdd(Widget, Widget->GetRenderTransform().Scale);
+		Widget->SetRenderScale(Authored * Marker->Pop);
+		Widget->SetColorAndOpacity(Marker->bCombat ? EnemyMarkerCombatColor : EnemyMarkerUnawareColor);
+	}
+}
+
+void UPDRaidHUDWidget::RefreshDamageDirectionWidgets(const FGeometry& Geometry)
+{
+	// 꺾쇠 모양·굵기·테두리는 DamageDirectionClass WBP가 정한다. 여기서는 조준점 둘레 자리·회전·크기·투명도만 바꾼다.
+	auto* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	const bool bCurrent = DamageDirectionPawn.IsValid() && DamageDirectionPawn.Get() == GetDamageDirectionPawn();
 	const FVector2D Size = Geometry.GetLocalSize();
 	const double ShortSide = FMath::Min(Size.X, Size.Y);
-	if (ShortSide <= 1.0) return Layer;
+	const int32 Wanted = bCurrent && ShortSide > 1.0 ? DamageDirections.Num() : 0;
+	FillPartPool(DamageDirectionWidgets, DamageDirectionClass, Canvas, Wanted, FAnchors(0.f), FVector2D(.5f, .5f), 18);
+	if (DamageDirectionWidgets.IsEmpty()) return;
 
-	TRACE_CPUPROFILER_EVENT_SCOPE(PD_RaidHUD_DamageDirectionPaint);
-	FVector ViewLocation;
-	FRotator ViewRotation;
-	GetOwningPlayer()->GetPlayerViewPoint(ViewLocation, ViewRotation);
-	const double Yaw = FMath::DegreesToRadians(ViewRotation.Yaw);
-	FVector2D Forward;
-	FMath::SinCos(&Forward.Y, &Forward.X, Yaw);
+	FVector2D Forward(1.0, 0.0);
+	if (Wanted > 0)
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		GetOwningPlayer()->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		FMath::SinCos(&Forward.Y, &Forward.X, FMath::DegreesToRadians(ViewRotation.Yaw));
+	}
 	const FVector2D Right(-Forward.Y, Forward.X);
 	const FVector2D Center = Size * .5;
-	const double Radius = ShortSide * .09;
-	const FPaintGeometry Paint = Geometry.ToPaintGeometry();
-	const float StrokeWidth = FMath::Max(2.f, static_cast<float>(ShortSide * .0033));
-	const double HalfWidth = ShortSide * .027;
-	const double TipHeight = ShortSide * .007;
-	const double WingDepth = ShortSide * .0038;
-	constexpr double Samples[] = {-1.0, -.73, -.43, -.15, 0.0, .15, .43, .73, 1.0};
-	const FLinearColor BaseColor = DamageDirectionColor * WidgetStyle.GetColorAndOpacityTint();
-	const float FadeDuration = DamageDirectionDuration * .75f;
-	for (const FDamageDirection& Entry : DamageDirections)
+	// 시선 밖에서도 읽히도록 조준점에서 화면 짧은 변의 13%만큼 떨어뜨린다. WBP는 1080 높이 기준 크기다.
+	const double BaseRadius = ShortSide * .13;
+	const float ScreenScale = static_cast<float>(ShortSide / 1080.0);
+	const float FadeDuration = DamageDirectionDuration * .6f;
+	// 처음 맞은 순간 바깥으로 살짝 튀었다가 제자리로 돌아오는 시간(초).
+	constexpr float PopSeconds = .14f;
+	for (int32 Index = 0; Index < DamageDirectionWidgets.Num(); ++Index)
 	{
+		UUserWidget* Widget = DamageDirectionWidgets[Index].Get();
+		if (!Widget) continue;
+		const bool bShow = Index < Wanted;
+		PDRaidHUDUMG::Show(Widget, bShow);
+		if (!bShow) continue;
+		const FDamageDirection& Entry = DamageDirections[Index];
 		const double Side = FVector2D::DotProduct(Entry.WorldDirection, Right);
 		const double Ahead = FVector2D::DotProduct(Entry.WorldDirection, Forward);
 		const FVector2D Outward(Side, -Ahead);
-		const FVector2D Across(-Outward.Y, Outward.X);
-		const FVector2D Anchor = Center + Outward * Radius;
-		// Give Slate its point buffer directly, avoiding the extra double-precision array and conversion pass.
-		TArray<FVector2f> Points;
-		Points.SetNumUninitialized(UE_ARRAY_COUNT(Samples));
-		// The wings bend inward. The center rises toward the source as part of the same stroke.
-		for (int32 Index = 0; Index < Points.Num(); ++Index)
-		{
-			const double Along = Samples[Index];
-			const double Offset = Index == Points.Num() / 2 ? TipHeight : -WingDepth * FMath::Square(Along);
-			Points[Index] = FVector2f(Anchor + Across * (HalfWidth * Along) + Outward * Offset);
-		}
-		const float Alpha = FMath::Clamp(Entry.Remaining / FadeDuration, 0.f, 1.f);
-		FLinearColor Color = BaseColor;
-		Color.A *= Alpha;
-		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, MoveTemp(Points), ESlateDrawEffect::None, Color, true, StrokeWidth);
+		const float Age = DamageDirectionDuration - Entry.Remaining;
+		const float Pop = 1.f + .18f * (1.f - FMath::Clamp(Age / PopSeconds, 0.f, 1.f));
+		if (auto* PartSlot = Cast<UCanvasPanelSlot>(Widget->Slot)) PartSlot->SetPosition(Center + Outward * (BaseRadius * Pop));
+		// 위를 향한 꺾쇠를 맞은 쪽으로 돌린다. 화면 아래가 +Y라 시계 방향 각도다.
+		Widget->SetRenderTransformAngle(static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(Outward.X, -Outward.Y))));
+		const FVector2D Authored = AuthoredScales.FindOrAdd(Widget, Widget->GetRenderTransform().Scale);
+		Widget->SetRenderScale(Authored * (ScreenScale * Pop));
+		FLinearColor Color = DamageDirectionColor;
+		Color.A *= FMath::Clamp(Entry.Remaining / FadeDuration, 0.f, 1.f);
+		Widget->SetColorAndOpacity(Color);
 	}
-	return Layer + 1;
+}
+
+void UPDRaidHUDWidget::RefreshAllyMarkerWidgets()
+{
+	// 기절·사망 그림은 AllyMarkerClass WBP의 Image_Downed, Image_Dead가 정한다. 여기서는 자리와 어느 쪽을 보일지만 정한다.
+	auto* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	FillPartPool(AllyMarkerWidgets, AllyMarkerClass, Canvas, AllyMarkers.Num(), FAnchors(0.f), FVector2D(.5f, .5f), 18);
+	for (int32 Index = 0; Index < AllyMarkerWidgets.Num(); ++Index)
+	{
+		UUserWidget* Widget = AllyMarkerWidgets[Index].Get();
+		if (!Widget) continue;
+		const FAllyMarker* Marker = AllyMarkers.IsValidIndex(Index) ? &AllyMarkers[Index] : nullptr;
+		PDRaidHUDUMG::Show(Widget, Marker != nullptr);
+		if (!Marker) continue;
+		if (auto* PartSlot = Cast<UCanvasPanelSlot>(Widget->Slot)) PartSlot->SetPosition(Marker->Position);
+		const bool bDead = Marker->LifeState == EPDLifeState::Dead;
+		PDRaidHUDUMG::Show(PDRaidHUDUMG::Find<UWidget>(Widget, TEXT("Image_Downed")), !bDead);
+		PDRaidHUDUMG::Show(PDRaidHUDUMG::Find<UWidget>(Widget, TEXT("Image_Dead")), bDead);
+	}
+}
+
+void UPDRaidHUDWidget::FillPartPool(TArray<TObjectPtr<UUserWidget>>& Pool, TSubclassOf<UUserWidget> Class, UCanvasPanel* Canvas, int32 Count,
+	const FAnchors& Anchors, const FVector2D& Alignment, int32 ZOrder)
+{
+	if (!Class || !Canvas) return;
+	while (Pool.Num() < Count)
+	{
+		auto* Part = CreateWidget<UUserWidget>(this, Class);
+		if (!Part) return;
+		auto* PartSlot = Canvas->AddChildToCanvas(Part);
+		PartSlot->SetAnchors(Anchors);
+		PartSlot->SetAutoSize(true);
+		PartSlot->SetAlignment(Alignment);
+		PartSlot->SetZOrder(ZOrder);
+		Part->SetVisibility(ESlateVisibility::Collapsed);
+		Pool.Add(Part);
+	}
 }
 
 using namespace PDRaidHUDUMG;

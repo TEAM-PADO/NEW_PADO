@@ -11,6 +11,7 @@
 #include "UI/Loading/PDLoadingScreenSubsystem.h"
 #include "TimerManager.h"
 #include "UI/Tutorial/PDTutorialHUDWidget.h"
+#include "Inventory/PDInventoryComponent.h"
 
 APDTutorialLineTrigger::APDTutorialLineTrigger()
 {
@@ -68,20 +69,58 @@ bool APDTutorialLineTrigger::TriggerFor(APawn* Pawn)
 	if (bTriggered || !Pawn || !Pawn->IsLocallyControlled()) return false;
 	APlayerController* Controller = Cast<APlayerController>(Pawn->GetController());
 	if (!Controller) return false;
-	bTriggered = true;
+
+	const bool bReminder = OnlyIfMissingItem.IsValid();
+	if (bReminder)
+	{
+		// 이미 챙겼으면 안내할 일이 없다. 이후로도 띄우지 않는다.
+		if (PawnHasItem(Pawn, OnlyIfMissingItem))
+		{
+			bTriggered = true;
+			return false;
+		}
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (LastReminderTime >= 0.0 && Now - LastReminderTime < RepeatCooldown) return false;
+		LastReminderTime = Now;
+		bTriggered = !bRepeatWhileMissing;
+	}
+	else
+	{
+		bTriggered = true;
+	}
 	HideActors();
 
 	UGameInstance* Instance = GetGameInstance();
 	auto* Tutorial = Instance ? Instance->GetSubsystem<UPDTutorialSubsystem>() : nullptr;
 	if (UPDTutorialHUDWidget* HUD = Tutorial ? Tutorial->FindOrCreateHUD(Controller) : nullptr)
 	{
-		HUD->EnqueueLines(UPDTutorialSubsystem::ResolveLines(LineIds, LineTableOverride.LoadSynchronous()));
+		const TArray<FPDTutorialLine> Lines = UPDTutorialSubsystem::ResolveLines(LineIds, LineTableOverride.LoadSynchronous());
+		if (bReminder)
+		{
+			// 한 번 도착했던 목표(시체)라도 다시 가리키게 한다.
+			for (const FPDTutorialLine& Line : Lines)
+			{
+				if (!Line.ObjectiveTag.IsNone()) HUD->ForgetReachedObjective(Line.ObjectiveTag);
+			}
+		}
+		HUD->EnqueueLines(Lines);
 	}
 	else
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("PD.Tutorial: %s triggered without a tutorial HUD."), *GetName());
 	}
 	return true;
+}
+
+bool APDTutorialLineTrigger::PawnHasItem(const APawn* Pawn, const FGameplayTag ItemId)
+{
+	const UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Pawn);
+	if (!Inventory || !ItemId.IsValid()) return false;
+	const auto Contains = [&ItemId](const TArray<FPDItemContainerEntry>& Entries)
+	{
+		return Entries.ContainsByPredicate([&ItemId](const FPDItemContainerEntry& Entry) { return Entry.Item.ItemId == ItemId && Entry.Item.Quantity > 0; });
+	};
+	return Contains(Inventory->GetEntries()) || Contains(Inventory->GetEquipmentEntries()) || Contains(Inventory->GetSafePocketEntries());
 }
 
 void APDTutorialLineTrigger::HideActors()

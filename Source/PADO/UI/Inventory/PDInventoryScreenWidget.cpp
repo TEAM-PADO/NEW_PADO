@@ -395,6 +395,20 @@ void UPDInventoryScreenWidget::HideItemMenu()
 	}
 }
 
+bool UPDInventoryScreenWidget::IsItemMenuItemStillShown() const
+{
+	if (!ItemMenu || !ItemMenu->IsInViewport() || !ViewModel) return false;
+	const auto& Data = ViewModel->ViewData;
+	const auto Matches = [this](const FPDInventoryItemViewData& Row)
+	{
+		return !Row.bUnrevealed && Row.Location == ItemMenu->GetLocation() && Row.SlotIndex == ItemMenu->GetSlotIndex()
+			&& Row.SourceItem == ItemMenu->GetItem();
+	};
+	for (const FPDInventoryGridViewData* Grid : {&Data.Bag, &Data.Backpack, &Data.BodyArmor, &Data.SafePocket, &Data.External})
+		if (Grid->Items.ContainsByPredicate(Matches)) return true;
+	return Data.Equipment.ContainsByPredicate(Matches);
+}
+
 void UPDInventoryScreenWidget::HandleItemMenuDismissed()
 {
 	HideItemMenu();
@@ -812,7 +826,8 @@ bool UPDInventoryScreenWidget::HasExternal() const
 void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 {
 	if (!HasCurrentView()) return;
-	HideItemMenu();
+	// 다른 아이템 수색이 끝나는 등 목록만 바뀌었으면 열어 둔 우클릭 메뉴를 그대로 둔다. 그 아이템이 옮겨지거나 바뀌었을 때만 닫는다.
+	if (!IsItemMenuItemStillShown()) HideItemMenu();
 	RefreshTooltip();
 	RefreshStationStorageButton();
 	const auto& Data = ViewModel->ViewData;

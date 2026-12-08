@@ -117,7 +117,7 @@ bool FPDCarcassBalanceTest::RunTest(const FString& Parameters)
 		const TArray<float>* Health = ReadProperty<TArray<float>>(*Octo, TEXT("MaxHealthByStartingPlayerCount"));
 		const int32* Body = ReadProperty<int32>(*Octo, TEXT("BodyArmorGrade"));
 		const int32* Head = ReadProperty<int32>(*Octo, TEXT("HeadArmorGrade"));
-		TestTrue(TEXT("Octo health by party size"), Health && *Health == TArray<float>({1000.0f, 1700.0f, 2400.0f, 3000.0f}));
+		TestTrue(TEXT("Octo health by party size"), Health && *Health == TArray<float>({2000.0f, 3400.0f, 4800.0f, 6000.0f}));
 		TestTrue(TEXT("Octo body armor 2, head 0"), Body && Head && *Body == 2 && *Head == 0);
 	}
 	const TArray<FName>* OctoHead = ReadProperty<TArray<FName>>(*OctoClass->GetDefaultObject(), TEXT("HeadHitBones"));

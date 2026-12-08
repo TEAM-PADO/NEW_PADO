@@ -90,6 +90,12 @@ public:
 	 * 총을 내린 자세의 총구는 사선 판정에 쓸 수 없다.
 	 */
 	void SetShotCheckActive(bool bActive);
+	/**
+	 * 사격 능력이 점사 하나를 마쳤다(다 쐈거나 끊었다). 다음 사선 갱신에서 겨눌 부위를 새로 고른다.
+	 * 그 전까지는 고른 부위가 가려지지 않는 한 계속 겨눈다. 갱신마다 부위를 바꾸면 조준점이 튀어, 가까운 표적일수록
+	 * 조준 오차가 크게 올라 쏘지 못한다. 사냥꾼처럼 공격 한 묶음(점사와 그 뒤 쉬는 동안) 동안 한 부위를 겨눈다.
+	 */
+	void ReleaseFireBone() { HeldFireBone = NAME_None; }
 	virtual void GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
 	virtual FVector GetFocalPointOnActor(const AActor* Actor) const override;
 
@@ -205,6 +211,13 @@ protected:
 	bool bShotCheckActive = false;
 	/** 눈에서는 보이지만 총구에서는 막힌 것이 이어지기 시작한 시각. 아니면 -1. */
 	double ShotBlockedSince = -1.0;
+	/** 지금 공격 묶음에서 겨누는 부위와 그 표적. 표적이 바뀌거나, ReleaseFireBone이 불리거나, 가려지면 새로 고른다. */
+	FName HeldFireBone = NAME_None;
+	TWeakObjectPtr<const AActor> HeldFireBoneTarget;
+	/** 이 점을 지금 눈에서(bFromMuzzle이면 총구에서도) 맞힐 수 있는가. FindFireLine이 부위마다 하는 검사다. */
+	bool IsFirePointReachable(const AActor& Target, const FVector& Point, bool bFromMuzzle) const;
+	/** InOutBone을 그대로 맞힐 수 있으면 유지하고, 비었거나 가려졌으면 FindFireLine으로 새로 고른다. 맞힐 부위가 없으면 false. */
+	bool KeepOrFindFireLine(const AActor& Target, FName& InOutBone, bool bFromMuzzle) const;
 	int32 CachedNearbyAllies = 0;
 	bool bCachedInCover = false;
 	bool bCachedCoverNeedsCrouch = false;

@@ -4,7 +4,10 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "Animation/AnimMontage.h"
 #include "Engine/World.h"
+#include "TPSCharacterBase.h"
+#include "UObject/ConstructorHelpers.h"
 #include "TimerManager.h"
 
 UPDGA_Revive::UPDGA_Revive()
@@ -17,6 +20,10 @@ UPDGA_Revive::UPDGA_Revive()
     SetAssetTags(Tags);
     ActivationBlockedTags.AddTag(TAG_PD_State_HandsBlocked);
     ActivationBlockedTags.AddTag(TAG_PD_State_TimedAction);
+
+    static ConstructorHelpers::FObjectFinder<UAnimMontage> KneelReach(
+        TEXT("/Game/PADO/Player/Anims/MHC/Revive/AM_Revive_Kneel_Reach.AM_Revive_Kneel_Reach"));
+    ReviveMontage = KneelReach.Object;
 }
 
 bool UPDGA_Revive::CanBeCanceled() const
@@ -47,11 +54,18 @@ void UPDGA_Revive::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
     }
     SourceHealth->ReviveTarget = Target;
     Source->ForceNetUpdate();
-    TimedStateHandle = ASC->BeginTimedActionState(SourceHealth->ReviveDuration);
+    // 무릎 꿇는 전신 동작 중에는 미끄러지지 않게 멈춘다(2026-12-07).
+    TimedStateHandle = ASC->BeginTimedActionState(SourceHealth->ReviveDuration, 0.0f);
     if (!TimedStateHandle.IsValid())
     {
         EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
         return;
+    }
+    ATPSCharacterBase* Character = Cast<ATPSCharacterBase>(Source);
+    if (Character && IsValid(ReviveMontage) && ReviveMontage->RateScale > 0.0f && SourceHealth->ReviveDuration > 0.0f)
+    {
+        const float PlayRate = ReviveMontage->GetPlayLength() / (ReviveMontage->RateScale * SourceHealth->ReviveDuration);
+        ReviveMontageToken = Character->PlayAnimationMontage(TEXT("Revive"), ReviveMontage, PlayRate, true);
     }
     GetWorld()->GetTimerManager().SetTimer(CheckTimer, this,
         &UPDGA_Revive::CheckConditions, 0.05f, true);
@@ -101,6 +115,15 @@ void UPDGA_Revive::EndAbility(const FGameplayAbilitySpecHandle Handle,
     {
         World->GetTimerManager().ClearTimer(CheckTimer);
         World->GetTimerManager().ClearTimer(CompleteTimer);
+    }
+    const int32 MontageToken = ReviveMontageToken;
+    ReviveMontageToken = 0;
+    if (MontageToken != 0 && bWasCancelled)
+    {
+        if (ATPSCharacterBase* Character = Cast<ATPSCharacterBase>(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr))
+        {
+            Character->CancelAnimationAction(MontageToken);
+        }
     }
     if (TargetHealth.IsValid())
     {

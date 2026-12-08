@@ -10,6 +10,7 @@
 #include "PADO/AbilitySystem/Component/PDKnockbackComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_FallDamage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDResearchComponent.h"
@@ -155,6 +156,18 @@ bool APDCharacterBase::CancelTimedActions()
 	return bCancelled;
 }
 
+bool APDCharacterBase::CancelTimedActionAbilities()
+{
+	UPDAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	if (!HasAuthority() || !CurrentAbilitySystem || !CurrentAbilitySystem->IsTimedActionActive())
+	{
+		return false;
+	}
+	const FGameplayTagContainer TimedActionTags(TAG_PD_Ability_Action_Timed);
+	CurrentAbilitySystem->CancelAbilities(&TimedActionTags);
+	return true;
+}
+
 void APDCharacterBase::ReleaseBelongingsOnDeath()
 {
 	if (!HasAuthority())
@@ -178,6 +191,11 @@ void APDCharacterBase::ReleaseBelongingsOnDeath()
 				Raid->RememberInventoryBeforeCorpseLoot(*Inventory);
 			}
 			Inventory->ServerMoveAllIntoContainer(*CorpseLootComponent);
+			// AI 프리셋이 정한 대로 적 전용 무기를 플레이어용으로 바꾸거나 빼고, 보상 물품을 더한다.
+			if (const auto* AIEquipment = FindComponentByClass<UPDAIEquipmentComponent>())
+			{
+				AIEquipment->ApplyCorpseLoot(*CorpseLootComponent);
+			}
 		}
 		// 시체에 다 담지 못해 인벤토리에 남은 장비는 시체에서 보이지 않는다.
 		if (EquipmentVisualComponent)

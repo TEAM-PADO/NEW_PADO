@@ -27,6 +27,7 @@
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
+#include "Slate/SGameLayerManager.h"
 #include "Layout/WidgetPath.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
@@ -59,6 +60,36 @@
 
 namespace
 {
+	/**
+	 * 촬영용으로 게임 뷰포트 위의 UI 전체(모든 UMG 레이어·툴팁·디버그 캔버스)를 숨기거나 되살린다.
+	 * 3D 장면은 SViewport가 직접 그리므로 그대로 남고, 숨긴 동안 새로 뜨는 위젯도 이 레이어 안에 있어 같이 숨는다.
+	 * 월드 공간 위젯 컴포넌트는 3D로 그려지므로 대상이 아니다. 숨긴 뒤의 상태(true=숨김)를 돌려준다.
+	 */
+	bool ToggleCaptureUIHidden(UGameViewportClient* ViewportClient)
+	{
+		if (!ViewportClient)
+		{
+			return false;
+		}
+		const TSharedPtr<SGameLayerManager> Layers = StaticCastSharedPtr<SGameLayerManager>(ViewportClient->GetGameLayerManager());
+		if (!Layers.IsValid())
+		{
+			return false;
+		}
+		const bool bHide = Layers->GetVisibility() != EVisibility::Hidden;
+		Layers->SetVisibility(bHide ? EVisibility::Hidden : EVisibility::Visible);
+		UE_LOG(LogPDUI, Log, TEXT("Capture UI %s."), bHide ? TEXT("hidden") : TEXT("shown"));
+		return bHide;
+	}
+
+	FAutoConsoleCommandWithWorld GPDToggleCaptureUICommand(
+		TEXT("PD.UI.ToggleHide"),
+		TEXT("촬영용: 화면의 UI 전체를 숨기거나 다시 보인다. 게임 안에서는 F10과 같다."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			ToggleCaptureUIHidden(World ? World->GetGameViewport() : nullptr);
+		}));
+
 	class FPDGameMenuInputProcessor : public IInputProcessor
 	{
 	public:
@@ -115,6 +146,12 @@ namespace
 				!Player->ViewportClient->Viewport->HasFocus())
 			{
 				return false;
+			}
+			// 촬영용 UI 숨김 토글. 콘솔이 없는 Shipping 패키지에서도 쓸 수 있게 키로 받는다.
+			if (Event.GetKey() == EKeys::F10)
+			{
+				ToggleCaptureUIHidden(Player->ViewportClient);
+				return true;
 			}
 			if (Owner->IsRaidCinematicActive()) return true;
 			if (Owner->HandleJournalShortcut(Event.GetKey())) return true;
@@ -685,6 +722,16 @@ bool UPDUISubsystem::NotifyDamageDirection(const FVector2D& WorldDirection)
 	return false;
 }
 
+bool UPDUISubsystem::NotifyAttacker(const AActor* Attacker)
+{
+	const auto* HUDStack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
+	if (auto* HUD = HUDStack ? Cast<UPDRaidHUDWidget>(HUDStack->GetActiveWidget()) : nullptr)
+	{
+		return HUD->ShowAttackerMarker(Attacker);
+	}
+	return false;
+}
+
 bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 {
 	if (!PrimaryLayout || IsWindowOpen()) return false;
@@ -759,6 +806,23 @@ void UPDUISubsystem::UnbindStationPrepInput()
 	}
 	StationPrepInputComponent.Reset();
 	StationPrepBindingHandle = 0;
+}
+
+bool UPDUISubsystem::IsFullMenuOpen() const
+{
+	if (!PrimaryLayout)
+	{
+		return false;
+	}
+	for (const EPDUILayer Layer : { EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
+	{
+		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
+		if (Stack && Stack->GetActiveWidget())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool UPDUISubsystem::IsWindowOpen() const

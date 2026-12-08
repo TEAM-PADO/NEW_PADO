@@ -83,6 +83,7 @@ bool FPDFrontEndAuthoredViewTest::RunTest(const FString& Case)
 		TestEqual(TEXT("One saved WBP owns all six pages"), Screen->Switcher_Pages->GetChildrenCount(), 6);
 		const TPair<const TCHAR*, EPDUIChromeButton> Buttons[] = {
 			{TEXT("Button_MainStart"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_MainTutorial"), EPDUIChromeButton::FrontEndSecondary},
 			{TEXT("Button_MainOptions"), EPDUIChromeButton::FrontEndSecondary},
 			{TEXT("Button_MainQuit"), EPDUIChromeButton::FrontEndSecondary},
 			{TEXT("Button_SlotLoad"), EPDUIChromeButton::FrontEndPrimary},

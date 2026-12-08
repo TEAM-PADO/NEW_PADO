@@ -64,6 +64,7 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
  };
  if (TestNotNull(TEXT("Settings tabs"), Tabs))
  {
+  Tabs->SelectTabByID(TEXT("General"), true); Switcher->SetActiveWidgetIndex(0); Capture(Slate, TEXT("General.png"));
   Tabs->SelectTabByID(TEXT("Display"), true); Switcher->SetActiveWidgetIndex(1); Capture(Slate, TEXT("Display.png"));
   if (auto* Panel = Cast<UPDSettingsPanelWidget>(Switcher->GetActiveWidget()))
    if (auto* Scroll = Cast<UScrollBox>(Panel->WidgetTree->FindWidget(TEXT("Panel_Rows"))))

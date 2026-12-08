@@ -130,7 +130,7 @@ void UPDMapScreenWidget::ResetOpeningView()
 	if (QuestPanel) QuestPanel->SetVisibility(ESlateVisibility::Collapsed);
 	if (LegendPanel) LegendPanel->SetVisibility(ESlateVisibility::Collapsed);
 	RefreshPanelControls();
-	bFocusPlayerOnNextTick = true;
+	bApplyOpeningViewOnNextTick = true;
 }
 
 void UPDMapScreenWidget::RefreshPanelControls()
@@ -158,18 +158,20 @@ void UPDMapScreenWidget::ToggleLegend()
 
 void UPDMapScreenWidget::CenterOnPlayer()
 {
-	bFocusPlayerOnNextTick = false;
+	bApplyOpeningViewOnNextTick = false;
 	Viewport->FocusOnPlayer();
+	Viewport->StartPlayerHighlight();
 }
 
 void UPDMapScreenWidget::ShowEntireMap()
 {
-	bFocusPlayerOnNextTick = false;
+	bApplyOpeningViewOnNextTick = false;
 	Viewport->ShowEntireMap();
 }
 
 void UPDMapScreenWidget::NativeOnDeactivated()
 {
+	if (!bApplyOpeningViewOnNextTick) Viewport->SaveView();
 	QuestPage->Close();
 	Viewport->CancelDrag();
 	Super::NativeOnDeactivated();
@@ -186,10 +188,12 @@ void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InD
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	Viewport->UpdateMapGeometry(MyGeometry);
-	if (bFocusPlayerOnNextTick)
+	if (bApplyOpeningViewOnNextTick)
 	{
-		Viewport->FocusOnPlayer(PlayerFocusZoom);
-		bFocusPlayerOnNextTick = false;
+		// 처음 열면 출구가 다 보이는 전체 지도, 그다음부터는 마지막으로 보던 화면이다. 내 위치는 잠깐 원으로 강조한다.
+		if (!Viewport->RestoreView()) Viewport->ShowEntireMap();
+		Viewport->StartPlayerHighlight();
+		bApplyOpeningViewOnNextTick = false;
 	}
 	Viewport->ClampView();
 	UpdateOutsideBlur(MyGeometry);

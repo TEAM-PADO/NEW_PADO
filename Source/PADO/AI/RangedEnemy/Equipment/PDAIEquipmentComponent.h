@@ -54,6 +54,12 @@ public:
 	 */
 	EPDAIEquipmentApplyResult RefreshEquipment();
 
+	/**
+	 * 서버에서, 소지품을 시체로 옮긴 뒤 부른다. 프리셋의 CorpseWeaponReplacements로 적 전용 무기를 플레이어용으로 바꾸거나 빼고,
+	 * CorpseBonusItems를 더 넣는다. 바뀐 물품 수를 돌려준다.
+	 */
+	int32 ApplyCorpseLoot(class UPDLootContainerComponent& Corpse) const;
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 

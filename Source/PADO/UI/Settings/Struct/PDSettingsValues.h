@@ -22,8 +22,10 @@ struct PADO_API FPDSettingsValues
 	float UIScale = UPDGameUserSettings::DefaultUIScale;
 	EPDPerformanceInfo PerformanceInfo = EPDPerformanceInfo::Off;
 	bool bSubtitlesEnabled = true;
-	/** 레이드의 내 명중 피해 숫자다. 기본 꺼짐. */
-	bool bDamageNumbers = false;
+	/** 레이드의 내 명중 피해 숫자다. 기본 켜짐. */
+	bool bDamageNumbers = true;
+	/** 레이드 HUD의 적 머리 위 표식이다. 기본 켜짐. */
+	bool bEnemyMarkers = true;
 
 	// 화면 (그래픽 포함)
 	EWindowMode::Type WindowMode = EWindowMode::WindowedFullscreen;

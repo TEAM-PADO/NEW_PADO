@@ -13,6 +13,8 @@
 #include "Components/Border.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
@@ -54,6 +56,9 @@ TSharedRef<SWidget> UPDStationHUDWidget::RebuildWidget()
 	PD_STATION_BIND(MemberTemplate,UCommonTextBlock);
 	PD_STATION_BIND(Banner,UBorder);
 	PD_STATION_BIND(BannerText,UCommonTextBlock);
+	PD_STATION_BIND(ReadySegmentList,UHorizontalBox);
+	PD_STATION_BIND(ReadySegmentTemplate,UWidget);
+	ReadySegments.Reset();
 #undef PD_STATION_BIND
 	// Keep the existing configurable common HUD class; its layout slot belongs to this WBP.
 	auto* Common=GetWidgetFromName(TEXT("CommonHUD"));
@@ -168,9 +173,8 @@ void UPDStationHUDWidget::Refresh()
 	// 평상시에는 인원만 간결하게 표시하고 조작은 아래 역할별 안내에서 설명한다.
 	const bool bShowReadyCount=ViewModel->IsInStation() && ViewModel->GetPhase()==EPDStationPhase::StationOpen
 		&& !ViewModel->IsExitVoteActive() && !ViewModel->IsDepartureWaiting();
-	StatusText->SetText(bShowReadyCount
-		? FText::Format(UPDStationViewModel::Text(TEXT("Station.Team.Count")),FText::AsNumber(ViewModel->GetMembers().Num()),FText::AsNumber(ViewModel->GetReadyCount()))
-		: ViewModel->GetStatusText());
+	StatusText->SetText(bShowReadyCount ? MakeReadyWaitingText() : ViewModel->GetStatusText());
+	RefreshReadySegments();
 	if (ReadyHintText) ReadyHintText->SetText(UPDStationViewModel::Text(ViewModel->IsLocalHost()?TEXT("Station.Hint.HostDoor"):ViewModel->IsLocalReady()?TEXT("Station.Hint.Unready"):TEXT("Station.Hint.Ready")));
 	if (NoticeText)
 	{
@@ -190,6 +194,51 @@ void UPDStationHUDWidget::Refresh()
 	RefreshVoteAudio();
 	RefreshBanner();
 	RefreshMenuHub();
+}
+
+FText UPDStationHUDWidget::MakeReadyWaitingText() const
+{
+	// 누가 준비했는지는 멤버 줄의 체크가 보여 주므로, 여기서는 아직 남은 사람만 이름으로 알려 준다.
+	TArray<FText> Pending;
+	for (const FPDStationMemberView& Member : ViewModel->GetMembers())
+		if (!Member.bReady && !Member.bLeaving) Pending.Add(Member.Name);
+	if (Pending.IsEmpty())
+		return UPDStationViewModel::Text(ViewModel->IsLocalHost() ? TEXT("Station.Status.AllReadyHost") : TEXT("Station.Status.AllReady"));
+	return FText::Format(NSLOCTEXT("PDStation", "ReadyWaitingNames", "{0} 님이 준비하면 출격할 수 있어요"),
+		FText::Join(NSLOCTEXT("PDStation", "ReadyWaitingSeparator", ", "), Pending));
+}
+
+void UPDStationHUDWidget::RefreshReadySegments()
+{
+	if (!ReadySegmentList || !ReadySegmentTemplate) return;
+	const auto& Members = ViewModel->GetMembers();
+	if (!ViewModel->IsInStation() || Members.IsEmpty())
+	{
+		ReadySegmentList->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	ReadySegmentList->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	// 칸 모양은 WBP의 ReadySegmentTemplate이 정하고, 코드는 멤버 수만큼 복제해 켜고 끄기만 한다.
+	while (ReadySegments.Num() > Members.Num()) ReadySegments.Pop()->RemoveFromParent();
+	while (ReadySegments.Num() < Members.Num())
+	{
+		UWidget* Segment = PDUIAuthored::CloneBranch(*this, *ReadySegmentTemplate);
+		if (!Segment) return;
+		auto* SegmentSlot = ReadySegmentList->AddChildToHorizontalBox(Segment);
+		SegmentSlot->SetVerticalAlignment(VAlign_Center);
+		SegmentSlot->SetPadding(FMargin(ReadySegments.IsEmpty() ? 0.f : 5.f, 0.f, 0.f, 0.f));
+		Segment->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		ReadySegments.Add(Segment);
+	}
+	// 칸은 준비한 수만큼 왼쪽부터 찬다. 순서를 멤버에 묶지 않아 누가 나가도 칸이 튀지 않는다.
+	int32 Ready = 0;
+	for (const FPDStationMemberView& Member : Members) Ready += Member.bReady && !Member.bLeaving;
+	for (int32 Index = 0; Index < ReadySegments.Num(); ++Index)
+	{
+		const bool bOn = Index < Ready;
+		if (auto* On = PDUIAuthored::FindDescendant(*ReadySegments[Index], TEXT("Image_On"))) On->SetVisibility(bOn ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* Off = PDUIAuthored::FindDescendant(*ReadySegments[Index], TEXT("Image_Off"))) Off->SetVisibility(bOn ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDStationHUDWidget::RefreshBanner()

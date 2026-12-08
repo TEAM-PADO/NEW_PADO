@@ -137,6 +137,14 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", ClampMax="90", Units="deg"))
 	float FireFacingToleranceDegrees = 15.0f;
+	/**
+	 * 보이는 표적이 이 거리 안이면 막쏘기를 한다: 조준 오차가 기준보다 커도 쏘고(흔들림은 그대로 탄에 실려 많이 빗나간다),
+	 * 몸이 PointBlankFacingToleranceDegrees까지만 향해도 쏜다. 바짝 붙어 돌면 정조준을 따라가지 못해 총만 든 채 서 있게 되는 것을 막는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="cm"))
+	float PointBlankSnapDistance = 300.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", ClampMax="90", Units="deg"))
+	float PointBlankFacingToleranceDegrees = 40.0f;
 	/** 총을 든 자세로 바꾼 뒤 이 시간이 지나야 쏜다(총을 올리는 동작 시간). 쏘려는데 총을 내리고 있으면 스스로 든다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="s"))
 	float RaiseWeaponSeconds = 0.35f;
@@ -192,5 +200,7 @@ protected:
 	double NextBurstTime = 0.0;
 	double NextSemiShotTime = 0.0;
 	bool bSemiAuto = false;
+	/** 이번 판단에서 IsFacingAim이 쓰는 허용 각(평소 FireFacingToleranceDegrees, 막쏘기 거리면 PointBlankFacingToleranceDegrees). */
+	float ActiveFacingToleranceDegrees = 15.0f;
 	double NextReloadTryTime = 0.0;
 };
