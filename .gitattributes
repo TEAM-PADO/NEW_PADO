@@ -3,3 +3,4 @@ Content/MAEOakForest/Maps/Map_Oak_Forest_A.umap filter=lfs diff=lfs merge=lfs -t
 Content/Rain_material/Cafeteria_content/Sounds/Rain.uasset filter=lfs diff=lfs merge=lfs -text
 Content/Megascans/3D/Wooden_Table_uc1kebzfa/Raw/uc1kebzfa_tier_0/StaticMeshes/uc1kebzfa_tier_0.uasset filter=lfs diff=lfs merge=lfs -text
 Content/Human_Skeleton/Meshes/Merged/SK_Human_Skeleton.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Movies/PADO_Ending_Credits_Music_2.mp4 filter=lfs diff=lfs merge=lfs -text
