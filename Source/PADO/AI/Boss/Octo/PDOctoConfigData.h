@@ -63,7 +63,7 @@ public:
 	// ---- 패턴 선택(D10): 근접 가능하면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치 무작위(직전 패턴 제외, 그것뿐이면 허용). ----
 	/** 공격이 끝난 뒤 다음 공격을 고르기 전 쉬는 시간(추격만 한다). 돌진 뒤 연계 근접에는 적용하지 않는다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0", Units="s"))
-	float AttackRestSeconds = 0.5f;
+	float AttackRestSeconds = 0.2f;
 	/** 돌진 선택 가중치. 0이면 고르지 않는다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
 	float ChargeWeight = 1.0f;
@@ -141,7 +141,7 @@ public:
 	float MeleeFinisherSeconds = 0.9f;
 	/** 마무리 판정 뒤 회복(후딜). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
-	float MeleeRecoverySeconds = 1.2f;
+	float MeleeRecoverySeconds = 0.8f;
 	/** 근접이 끝난 뒤 다음 근접까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
 	float MeleeCooldownSeconds = 3.0f;
@@ -263,7 +263,7 @@ public:
 	float ChargeHaltedRecoverySeconds = 1.0f;
 	/** 돌진이 끝난 뒤 다음 돌진까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
-	float ChargeCooldownSeconds = 8.0f;
+	float ChargeCooldownSeconds = 5.0f;
 	/** 고정 직선에서 옆으로 이만큼 밀리면 벽을 타고 미끄러진 것으로 보고 벽 충돌로 끝낸다. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm"))
 	float ChargeMaxLateralDeviation = 50.0f;
@@ -382,13 +382,13 @@ public:
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
 	/** 착지 성공 뒤 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
-	float LeapRecoverySeconds = 1.5f;
+	float LeapRecoverySeconds = 1.0f;
 	/** 공중에서 막히거나 착지에 실패해 떨어진 뒤, 바닥에 닿고 나서의 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
 	float LeapFailedRecoverySeconds = 1.0f;
 	/** 도약이 끝난 뒤 다음 도약까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
-	float LeapCooldownSeconds = 10.0f;
+	float LeapCooldownSeconds = 7.0f;
 
 	/** 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
