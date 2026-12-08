@@ -38,6 +38,12 @@ public:
 	 */
 	static bool DropUnfinishedSteps(TOptional<FPDTutorialLine>& InOutCurrent, TArray<FPDTutorialLine>& InOutQueue);
 
+	/**
+	 * 자막·키 안내를 가릴지다. 가방 같은 플레이 중 창은 가리지 않고, ESC·설정 같은 전체 메뉴(UPDUISubsystem::IsFullMenuOpen)만 가린다.
+	 * 지금 줄이 창 위에 띄우는 줄이면 전체 메뉴가 열려 있어도 보인다.
+	 */
+	static bool ShouldHideForWindows(bool bFullMenuOpen, bool bLineShowsOverWindows) { return bFullMenuOpen && !bLineShowsOverWindows; }
+
 	/** 아직 도착하지 않은 것으로 되돌린다. 다시 안내하는 트리거가 같은 목표(시체 등)를 다시 가리킬 때 쓴다. */
 	void ForgetReachedObjective(FName Tag) { ReachedObjectiveTags.Remove(Tag); }
 

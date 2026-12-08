@@ -328,14 +328,14 @@ void UPDTutorialHUDWidget::NativeTick(const FGeometry& Geometry, const float Del
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
 
-	// 설정·지도·인벤토리 같은 창이 열려 있으면 안내를 가린다. 시간은 계속 흐른다.
+	// 가방(시체 뒤지기 포함)처럼 플레이 중 여는 창이 열려 있어도 자막과 키 안내를 그대로 보여 준다. 창을 보는 사이에 대사를 놓치지 않게 한다.
+	// ESC·설정 같은 전체 메뉴가 열려 있을 때만 가린다(시간은 계속 흐른다). 창 위에 띄우는 줄(가방 단계)은 그때도 보인다.
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	const UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	const bool bWindow = UI && UI->IsWindowOpen();
 	const bool bWindowOpened = bWindow && !bLastWindowOpen;
 	bLastWindowOpen = bWindow;
-	// 가방 단계처럼 창 위에 띄우는 줄이면 가리지 않는다.
-	const bool bHide = bWindow && !(Current.IsSet() && Current->bShowOverWindows);
+	const bool bHide = ShouldHideForWindows(UI && UI->IsFullMenuOpen(), Current.IsSet() && Current->bShowOverWindows);
 	if (bHide != bHiddenForWindow)
 	{
 		bHiddenForWindow = bHide;

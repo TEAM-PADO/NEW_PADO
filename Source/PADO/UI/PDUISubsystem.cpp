@@ -808,6 +808,23 @@ void UPDUISubsystem::UnbindStationPrepInput()
 	StationPrepBindingHandle = 0;
 }
 
+bool UPDUISubsystem::IsFullMenuOpen() const
+{
+	if (!PrimaryLayout)
+	{
+		return false;
+	}
+	for (const EPDUILayer Layer : { EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
+	{
+		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
+		if (Stack && Stack->GetActiveWidget())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool UPDUISubsystem::IsWindowOpen() const
 {
 	if (!PrimaryLayout)

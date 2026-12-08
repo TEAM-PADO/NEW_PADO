@@ -99,6 +99,11 @@ bool FPDTutorialLineRulesTest::RunTest(const FString&)
 	TestTrue(TEXT("Timed current line stays"), TimedCurrent.IsSet());
 	TestEqual(TEXT("Queued steps behind a timed line are dropped"), PendingSteps.Num(), 0);
 
+	// 가방이 열려 있어도 자막을 가리지 않는다. ESC·설정 같은 전체 메뉴만 가리고, 창 위에 띄우는 줄은 그때도 보인다.
+	TestFalse(TEXT("Bag open (no full menu) keeps subtitles"), UPDTutorialHUDWidget::ShouldHideForWindows(false, false));
+	TestTrue(TEXT("Full menu hides subtitles"), UPDTutorialHUDWidget::ShouldHideForWindows(true, false));
+	TestFalse(TEXT("Lines shown over windows stay visible"), UPDTutorialHUDWidget::ShouldHideForWindows(true, true));
+
 	// 다시 안내 트리거는 폰이 없으면 아이템이 없는 것으로 본다.
 	TestFalse(TEXT("No pawn has no item"), APDTutorialLineTrigger::PawnHasItem(nullptr, FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.AssaultRifle"), false)));
 	return true;

@@ -71,6 +71,8 @@ public:
 	bool IsGameplayWorld() const;
 	/** HUD 이외 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. */
 	bool IsWindowOpen() const;
+	/** 전체 메뉴(Menu·Overlay·Modal 레이어: ESC·설정·지도·확인창 등)가 열려 있는지다. 가방 같은 플레이 중 창(GameMenu)은 세지 않는다. */
+	bool IsFullMenuOpen() const;
 	/** HUD 목록은 게임 입력을 유지한다. Esc는 목록 하나를 닫고 같은 입력으로 메뉴를 열지 않는다. */
 	bool HandleRaidHUDKey(FKey Key);
 	bool HandleRaidHUDWheel(float Delta);
