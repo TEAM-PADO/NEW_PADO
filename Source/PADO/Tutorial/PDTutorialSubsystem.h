@@ -56,6 +56,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Tutorial", meta = (WorldContext = "WorldContextObject"))
 	static void CutTutorialRadio(const UObject* WorldContextObject);
 
+	/** 메인 메뉴의 튜토리얼 버튼: 완료 여부와 상관없이 로딩창을 띄우고 튜토리얼 맵을 처음부터 연다. 맵을 열지 못하면 false다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Tutorial", meta = (WorldContext = "WorldContextObject"))
+	static bool StartTutorialFromMenu(const UObject* WorldContextObject);
+
 	/** 튜토리얼에서 플레이어가 쓰러지면 부른다. RestartDelaySeconds 뒤 로딩창을 띄우고 튜토리얼 맵을 처음부터 다시 연다. 대사·목표 상태는 새 맵에서 처음부터 시작한다. */
 	static void RestartTutorialAfterDeath(const UObject* WorldContextObject, float RestartDelaySeconds = 2.5f);
 

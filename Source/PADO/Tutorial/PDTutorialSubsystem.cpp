@@ -125,6 +125,23 @@ void UPDTutorialSubsystem::CutTutorialRadio(const UObject* WorldContextObject)
 	}
 }
 
+bool UPDTutorialSubsystem::StartTutorialFromMenu(const UObject* WorldContextObject)
+{
+	const FName TutorialMap = GetDefault<UPDUISettings>()->TutorialMap;
+	if (!OpenConfiguredMap(WorldContextObject, TutorialMap))
+	{
+		UE_LOG(LogPDUI, Error, TEXT("PD.Tutorial: cannot open the tutorial map from the main menu."));
+		return false;
+	}
+	UE_LOG(LogPDUI, Log, TEXT("PD.Tutorial: starting the tutorial from the main menu."));
+	const UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (UPDLoadingScreenSubsystem* Loading = World && World->GetGameInstance() ? World->GetGameInstance()->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
+	{
+		Loading->ShowForTravel(TutorialMap.ToString());
+	}
+	return true;
+}
+
 void UPDTutorialSubsystem::RestartTutorialAfterDeath(const UObject* WorldContextObject, const float RestartDelaySeconds)
 {
 	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;

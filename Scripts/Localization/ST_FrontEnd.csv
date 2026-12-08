@@ -2,6 +2,10 @@ Key,SourceString
 Title.Brand,PATHFINDER: DEAD SECTOR
 Menu.Start,게임 시작
 Menu.Options,설정
+Menu.Tutorial,튜토리얼
+Tutorial.ConfirmTitle,튜토리얼
+Tutorial.ConfirmBody,튜토리얼을 처음부터 시작할까요?
+Tutorial.ConfirmStart,시작
 Menu.Quit,게임 종료
 Slots.Title,데이터 선택
 Slots.Format,데이터 {0} · {1}
