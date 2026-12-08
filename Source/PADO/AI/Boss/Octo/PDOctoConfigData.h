@@ -449,13 +449,13 @@ public:
 	float ThrowPathCheckIntervalSeconds = 0.5f;
 	/** 레이드 시작 인원(1~4인)별 솟는 돌 개수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw")
-	TArray<int32> RockCountByStartingPlayerCount = {2, 3, 4, 5};
+	TArray<int32> RockCountByStartingPlayerCount = {2, 2, 2, 2};
 	/** 내려찍기 전조(시작 → 내려찍는 순간). 이 순간 돌이 솟기 시작한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
 	float ThrowSlamSeconds = 1.0f;
 	/** 돌이 다 솟을 때까지(내려찍은 뒤 첫 집기 전). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
-	float RockRiseSeconds = 0.5f;
+	float RockRiseSeconds = 1.0f;
 	/** 솟기 시작할 때 바닥 아래 깊이. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
 	float RockRiseDepth = 150.0f;
@@ -494,10 +494,10 @@ public:
 	 * 마지막 돌 뒤에는 하지 않는다. 0이면 도발 없이 바로 다음 돌을 집는다. 시험값.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
-	float RockTauntSeconds = 0.0f;
+	float RockTauntSeconds = 0.6f;
 	/** 마지막 돌을 던진 뒤 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
-	float ThrowRecoverySeconds = 1.0f;
+	float ThrowRecoverySeconds = 0.5f;
 	/** 투척이 끝난 뒤 다음 투척까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float ThrowCooldownSeconds = 10.0f;
