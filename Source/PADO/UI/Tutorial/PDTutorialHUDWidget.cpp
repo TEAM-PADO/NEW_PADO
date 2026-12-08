@@ -166,8 +166,35 @@ void UPDTutorialHUDWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+bool UPDTutorialHUDWidget::DropUnfinishedSteps(TOptional<FPDTutorialLine>& InOutCurrent, TArray<FPDTutorialLine>& InOutQueue)
+{
+	InOutQueue.RemoveAll([](const FPDTutorialLine& Line) { return Line.Advance != EPDTutorialLineAdvance::Timed; });
+	if (!InOutCurrent.IsSet() || InOutCurrent->Advance == EPDTutorialLineAdvance::Timed) return false;
+	InOutCurrent.Reset();
+	return true;
+}
+
 void UPDTutorialHUDWidget::EnqueueLines(const TArray<FPDTutorialLine>& Lines)
 {
+	if (!Lines.IsEmpty())
+	{
+		// 다음 구역에 들어섰는데 앞 행동 단계(치료 등)가 남아 있으면 접는다. 남은 키 안내와 자막도 내린다.
+		const FName DroppedId = Current.IsSet() ? Current->Id : NAME_None;
+		const int32 QueuedBefore = Queue.Num();
+		if (DropUnfinishedSteps(Current, Queue))
+		{
+			ClearPrompts();
+			SetSubtitleVisible(false);
+			GapRemaining = 0.f;
+			UE_LOG(LogPDUI, Log, TEXT("PD.Tutorial: step %s dropped for new lines (%d queued steps dropped)."),
+				*DroppedId.ToString(), QueuedBefore - Queue.Num());
+		}
+		else if (Queue.Num() != QueuedBefore)
+		{
+			UE_LOG(LogPDUI, Log, TEXT("PD.Tutorial: %d queued steps dropped for new lines."), QueuedBefore - Queue.Num());
+		}
+	}
+
 	const bool bWasIdle = IsIdle();
 	if (!Lines.IsEmpty()) SetVisibility(ESlateVisibility::HitTestInvisible);
 	Queue.Append(Lines);

@@ -113,7 +113,10 @@ struct PADO_API FPDTutorialLine : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Step", meta = (Categories = "Item.Id"))
 	FGameplayTag AdvanceItem;
 
-	/** 일이 끝내 일어나지 않아도 이 시간(초)이 지나면 넘어간다. 뒤 대사가 막히지 않게 한다. */
+	/**
+	 * 일이 끝내 일어나지 않아도 이 시간(초)이 지나면 넘어간다. 뒤 대사가 막히지 않게 한다.
+	 * 그 전에 플레이어가 다음 트리거 구역에 들어가 새 대사가 오면, 남은 단계는 기다리지 않고 바로 접힌다.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tutorial|Step", meta = (ClampMin = "1"))
 	float AdvanceTimeout = 90.f;
 

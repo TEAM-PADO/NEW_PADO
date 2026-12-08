@@ -71,6 +71,32 @@ bool FPDTutorialLineRulesTest::RunTest(const FString&)
 		TestEqual(TEXT("Row data copied"), Lines[0].Delay, 2.f);
 		TestEqual(TEXT("Second id"), Lines[1].Id, FName(TEXT("T10a")));
 	}
+
+	// 다음 구역 대사가 오면 끝나지 않은 행동 단계(치료 T08~T08d)는 접고, 시간으로 넘어가는 줄은 남긴다.
+	const auto MakeLine = [](const TCHAR* Id, const EPDTutorialLineAdvance Advance)
+	{
+		FPDTutorialLine Made;
+		Made.Id = Id;
+		Made.Advance = Advance;
+		return Made;
+	};
+	TOptional<FPDTutorialLine> StepCurrent = MakeLine(TEXT("T08b"), EPDTutorialLineAdvance::QuickslotAssigned);
+	TArray<FPDTutorialLine> StepQueue = {
+		MakeLine(TEXT("T08c"), EPDTutorialLineAdvance::WindowClosed),
+		MakeLine(TEXT("T08d"), EPDTutorialLineAdvance::ItemUsed),
+		MakeLine(TEXT("T07"), EPDTutorialLineAdvance::Timed) };
+	TestTrue(TEXT("Unfinished current step is dropped"), UPDTutorialHUDWidget::DropUnfinishedSteps(StepCurrent, StepQueue));
+	TestFalse(TEXT("No current line after the drop"), StepCurrent.IsSet());
+	if (TestEqual(TEXT("Only timed lines stay queued"), StepQueue.Num(), 1))
+	{
+		TestEqual(TEXT("Timed line kept"), StepQueue[0].Id, FName(TEXT("T07")));
+	}
+
+	TOptional<FPDTutorialLine> TimedCurrent = MakeLine(TEXT("T06"), EPDTutorialLineAdvance::Timed);
+	TArray<FPDTutorialLine> PendingSteps = { MakeLine(TEXT("T08"), EPDTutorialLineAdvance::WindowOpened) };
+	TestFalse(TEXT("A timed current line keeps playing"), UPDTutorialHUDWidget::DropUnfinishedSteps(TimedCurrent, PendingSteps));
+	TestTrue(TEXT("Timed current line stays"), TimedCurrent.IsSet());
+	TestEqual(TEXT("Queued steps behind a timed line are dropped"), PendingSteps.Num(), 0);
 	return true;
 }
 
