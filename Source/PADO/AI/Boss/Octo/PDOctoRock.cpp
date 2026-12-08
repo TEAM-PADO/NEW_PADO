@@ -4,10 +4,12 @@
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
 #include "PDOctoFX.h"
+#include "AI/Zombie/PDZombie.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
 #include "Particles/ParticleSystemComponent.h"
@@ -145,6 +147,19 @@ void APDOctoRock::UpdateFlightServer(const float DeltaSeconds)
 	const float Elapsed = GetPhaseElapsed();
 	const FVector Current = GetActorLocation();
 	const FVector Next = GetArcPoint(State.Location, State.Velocity, Config.RockGravity, Elapsed);
+	FHitResult Hit;
+	if (SweepFlight(Current, Next, Hit))
+	{
+		SetActorLocation(Hit.Location);
+		Embed(Hit.Location);
+		return;
+	}
+	SetActorLocation(Next);
+	if (Elapsed >= Config.RockMaxFlightSeconds) Embed(Next);
+}
+
+bool APDOctoRock::SweepFlight(const FVector& From, const FVector& To, FHitResult& OutHit) const
+{
 	// 돌 반경 구로 채널 검사(돌의 오브젝트 유형 기준 응답): 월드·Pawn·꽂힌 돌은 막고, 겹침 전용 Trigger는 막지 않는다.
 	// 출발 순간 이미 겹친 것(손 높이가 낮아 바닥에 닿아 있는 경우 등)은 막힘으로 보지 않는다.
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoRockFlight), false, this);
@@ -154,16 +169,10 @@ void APDOctoRock::UpdateFlightServer(const float DeltaSeconds)
 	{
 		if (AActor* Actor = Ignored.Get()) Params.AddIgnoredActor(Actor);
 	}
-	FHitResult Hit;
-	if (GetWorld()->SweepSingleByChannel(Hit, Current, Next, FQuat::Identity, ECC_WorldDynamic,
-		FCollisionShape::MakeSphere(Config.RockRadius), Params))
-	{
-		SetActorLocation(Hit.Location);
-		Embed(Hit.Location);
-		return;
-	}
-	SetActorLocation(Next);
-	if (Elapsed >= Config.RockMaxFlightSeconds) Embed(Next);
+	// 좀비(천장 낙하 등)는 통과한다. 좀비에 꽂혀 공중에 멈추지 않게. 래그돌 중인 몸도 같은 액터라 함께 무시된다.
+	for (TActorIterator<APDZombie> It(GetWorld()); It; ++It) Params.AddIgnoredActor(*It);
+	return GetWorld()->SweepSingleByChannel(OutHit, From, To, FQuat::Identity, ECC_WorldDynamic,
+		FCollisionShape::MakeSphere(GetConfig().RockRadius), Params);
 }
 
 void APDOctoRock::Embed(const FVector& Impact)

@@ -7,10 +7,12 @@
 #include "AI/Boss/Octo/PDOctoAIController.h"
 #include "AI/Boss/Octo/PDOctoAttackComponent.h"
 #include "AI/Boss/Octo/PDOctoConfigData.h"
+#include "AI/Boss/Octo/PDOctoRock.h"
 #include "AI/Boss/Octo/PDOctoZombieDropPoint.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AI/Zombie/PDZombie.h"
 #include "Character/PDHealthComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "TimerManager.h"
 #include "TPSCharacterBase.h"
 
@@ -20,7 +22,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDOctoZombieDropTest, "PADO.AI.Octo.ZombieDrop
 /**
  * 옥토 천장 좀비 낙하: 인원별 수, 구역 안 지점만·플레이어 가까운 쪽 우선 고르기, 지점보다 많으면 지점 재사용,
  * 좀비 종류 미설정·지점 없음이면 낙하 없음, 예고(대기 목록·타이머), 동시 상한,
- * 보스 정지(예고 취소·떨어진 좀비 유지), 옥토 사망(예고 취소·떨어진 좀비 사망 처리).
+ * 보스 정지(예고 취소·떨어진 좀비 유지), 옥토 사망(예고 취소·떨어진 좀비 사망 처리),
+ * 돌진 장애물 검사와 돌 비행 검사가 좀비를 통과(벽으로 보지 않음, 좀비에 꽂히지 않음).
  * 대역: 예고 뒤 실제 좀비 생성(래그돌 낙하)은 만들지 않고 대기 목록까지만 본다.
  * 범위 밖: 좀비 생성·낙하·착지·추격, 예고 FX 재생과 복제(PIE에서 확인).
  */
@@ -134,6 +137,40 @@ bool FPDOctoZombieDropTest::RunTest(const FString& Parameters)
 		PDTestWorldUtils::DestroyTestWorld(World);
 		return false;
 	}
+	// 돌진·돌은 좀비를 통과한다: 플레이어(1500,0)와 떨어진 줄 위에 좀비 하나를 세우고 그 줄을 검사한다.
+	APDZombie* Blocker = SpawnDroppedZombie(FVector(0, -2000, 100));
+	if (TestNotNull(TEXT("Blocker zombie"), Blocker))
+	{
+		const FVector LineStart(-600, -2000, 100);
+		const FVector LineEnd(600, -2000, 100);
+		ECollisionChannel Channel;
+		FCollisionQueryParams Params;
+		FCollisionResponseParams Responses;
+		Attack->GetObstacleQuery(Channel, Params, Responses);
+		FHitResult ChargeHit;
+		TestFalse(TEXT("Charge path ignores the zombie"), World->SweepSingleByChannel(ChargeHit, LineStart, LineEnd, FQuat::Identity,
+			Channel, Octo->GetCapsuleComponent()->GetCollisionShape(), Params, Responses));
+		FHitResult ZombieImpact;
+		ZombieImpact.bBlockingHit = true;
+		ZombieImpact.HitObjectHandle = FActorInstanceHandle(Blocker);
+		ZombieImpact.Location = FVector(-100, -2000, 100);
+		ZombieImpact.ImpactPoint = FVector(-40, -2000, 100);
+		ZombieImpact.Normal = ZombieImpact.ImpactNormal = FVector(-1, 0, 0);
+		TestFalse(TEXT("A zombie is not a charge wall"), Attack->IsChargeWallHit(ZombieImpact));
+
+		FActorSpawnParameters RockSpawn;
+		RockSpawn.Owner = Octo;
+		RockSpawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		APDOctoRock* Rock = World->SpawnActor<APDOctoRock>(APDOctoRock::StaticClass(), LineStart, FRotator::ZeroRotator, RockSpawn);
+		FHitResult RockHit;
+		if (TestNotNull(TEXT("Rock"), Rock))
+		{
+			TestFalse(TEXT("Rock flight passes the zombie"), Rock->SweepFlight(LineStart, LineEnd, RockHit));
+			Rock->Destroy();
+		}
+		Blocker->Destroy();
+	}
+
 	Attack->DroppedZombies = {DroppedA, DroppedB};
 	// 상한을 풀고 한 번 더 예고(앞선 타이머는 꺼져 있어 바로 떨어뜨리지 않는다).
 	Config->ZombieDropAliveCap = 0;

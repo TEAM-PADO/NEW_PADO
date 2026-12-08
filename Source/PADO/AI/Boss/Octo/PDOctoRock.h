@@ -93,6 +93,7 @@ public:
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoThrowTest;
+	friend class FPDOctoZombieDropTest;
 #endif
 	virtual void PostInitializeComponents() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -116,6 +117,8 @@ private:
 	/** 상태에 맞춰 위치·부착·충돌·보이기·FX를 맞춘다(모든 기기). */
 	void ApplyState(const FPDOctoRockState& PreviousState);
 	void UpdateFlightServer(float DeltaSeconds);
+	/** 비행 한 구간을 돌 반경으로 검사한다. 옥토·놓을 때 무시한 액터·좀비는 통과한다. 막히면 참. */
+	bool SweepFlight(const FVector& From, const FVector& To, FHitResult& OutHit) const;
 	/** 서버: 꽂힌다. Impact는 막힌 순간 돌 중심, 꽂힌 돌은 그 아래 바닥에 놓는다. */
 	void Embed(const FVector& Impact);
 	void StopAttachedFX();
