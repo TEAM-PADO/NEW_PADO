@@ -106,6 +106,7 @@ protected:
 	friend class FPDOctoThrowTest;
 	friend class FPDOctoSelectionTest;
 	friend class FPDOctoPhaseTest;
+	friend class FPDOctoZombieDropTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

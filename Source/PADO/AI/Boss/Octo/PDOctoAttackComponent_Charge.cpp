@@ -8,6 +8,7 @@
 #include "PDOctoFX.h"
 #include "PDOctoPhaseComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "AI/Zombie/PDZombie.h"
 #include "AI/NavigationSystemBase.h"
 #include "AI/Navigation/NavigationDataInterface.h"
 #include "AI/Navigation/NavigationTypes.h"
@@ -16,6 +17,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
+#include "EngineUtils.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -126,13 +128,15 @@ void UPDOctoAttackComponent::GetObstacleQuery(ECollisionChannel& OutChannel, FCo
 	OutChannel = Capsule->GetCollisionObjectType();
 	OutParams = FCollisionQueryParams(SCENE_QUERY_STAT(PDOctoCharge), false, Octo);
 	OutResponses = FCollisionResponseParams(Capsule->GetCollisionResponseToChannels());
-	// 차단 해제 중이어도 원래 Pawn 응답으로 검사한다. 플레이어가 아닌 Pawn은 장애물이다.
+	// 차단 해제 중이어도 원래 Pawn 응답으로 검사한다. 플레이어·좀비가 아닌 Pawn은 장애물이다.
 	OutResponses.CollisionResponse.SetResponse(ECC_Pawn, DefaultPawnResponse.GetValue());
-	// 플레이어만 경로의 장애물로 보지 않는다(돌진은 플레이어를 통과한다).
+	// 플레이어는 경로의 장애물로 보지 않는다(돌진은 플레이어를 통과한다).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		if (const APawn* PlayerPawn = It->IsValid() ? It->Get()->GetPawn() : nullptr) OutParams.AddIgnoredActor(PlayerPawn);
 	}
+	// 좀비(천장 낙하 등)도 통과한다. 래그돌 중인 몸(메시)도 같은 액터라 함께 무시된다.
+	for (TActorIterator<APDZombie> It(GetWorld()); It; ++It) OutParams.AddIgnoredActor(*It);
 }
 
 bool UPDOctoAttackComponent::IsChargePathClear(const FVector& StartCenter, const FVector& Goal) const
@@ -223,11 +227,11 @@ bool UPDOctoAttackComponent::IsChargePathClear(const FVector& StartCenter, const
 
 bool UPDOctoAttackComponent::IsChargeWallHit(const FHitResult& Hit) const
 {
-	// 걸을 수 있는 바닥·경사는 벽이 아니다. 플레이어는 장애물이 아니다.
+	// 걸을 수 있는 바닥·경사는 벽이 아니다. 플레이어와 좀비는 장애물이 아니다.
 	const APDOcto* Octo = GetOcto();
 	if (!Octo || !Hit.bBlockingHit || Octo->GetCharacterMovement()->IsWalkable(Hit)) return false;
 	const APawn* HitPawn = Cast<APawn>(Hit.GetActor());
-	return !(HitPawn && HitPawn->IsPlayerControlled());
+	return !(HitPawn && (HitPawn->IsPlayerControlled() || HitPawn->IsA<APDZombie>()));
 }
 
 bool UPDOctoAttackComponent::IsChargeBlockedAhead(const float StepDistance) const

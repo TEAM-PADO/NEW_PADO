@@ -898,6 +898,7 @@ void UPDOctoAttackComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(PhaseTimer);
 		World->GetTimerManager().ClearTimer(LockTimer);
 		World->GetTimerManager().ClearTimer(OverlapGraceTimer);
+		World->GetTimerManager().ClearTimer(ZombieDropTimer);
 	}
 	ClearPresentationTimers();
 	// 옥토가 사라지면 남은 돌도 없앤다(서버).

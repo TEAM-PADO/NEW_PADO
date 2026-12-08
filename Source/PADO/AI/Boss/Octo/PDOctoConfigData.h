@@ -12,6 +12,8 @@
 
 class UFXSystemAsset;
 class APDOctoRock;
+class APDZombie;
+class UAnimSequence;
 class USoundAttenuation;
 class USoundClass;
 
@@ -63,7 +65,7 @@ public:
 	// ---- 패턴 선택(D10): 근접 가능하면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치 무작위(직전 패턴 제외, 그것뿐이면 허용). ----
 	/** 공격이 끝난 뒤 다음 공격을 고르기 전 쉬는 시간(추격만 한다). 돌진 뒤 연계 근접에는 적용하지 않는다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0", Units="s"))
-	float AttackRestSeconds = 0.5f;
+	float AttackRestSeconds = 0.2f;
 	/** 돌진 선택 가중치. 0이면 고르지 않는다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
 	float ChargeWeight = 1.0f;
@@ -119,7 +121,7 @@ public:
 
 	/** 표적과 캡슐 표면 사이 수평 거리가 이 안이면 근접을 시작한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="cm"))
-	float MeleeStartRange = 200.0f;
+	float MeleeStartRange = 250.0f;
 	/** 시작·판정에서 옥토와 대상 캡슐의 세로 범위가 겹쳐야 하는 여유. 0이면 실제로 겹쳐야 한다(다른 층 제외). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="cm"))
 	float MeleeHeightTolerance = 0.0f;
@@ -141,7 +143,7 @@ public:
 	float MeleeFinisherSeconds = 0.9f;
 	/** 마무리 판정 뒤 회복(후딜). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
-	float MeleeRecoverySeconds = 1.2f;
+	float MeleeRecoverySeconds = 0.8f;
 	/** 근접이 끝난 뒤 다음 근접까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
 	float MeleeCooldownSeconds = 3.0f;
@@ -263,7 +265,7 @@ public:
 	float ChargeHaltedRecoverySeconds = 1.0f;
 	/** 돌진이 끝난 뒤 다음 돌진까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
-	float ChargeCooldownSeconds = 8.0f;
+	float ChargeCooldownSeconds = 5.0f;
 	/** 고정 직선에서 옆으로 이만큼 밀리면 벽을 타고 미끄러진 것으로 보고 벽 충돌로 끝낸다. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm"))
 	float ChargeMaxLateralDeviation = 50.0f;
@@ -382,13 +384,13 @@ public:
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
 	/** 착지 성공 뒤 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
-	float LeapRecoverySeconds = 1.5f;
+	float LeapRecoverySeconds = 1.0f;
 	/** 공중에서 막히거나 착지에 실패해 떨어진 뒤, 바닥에 닿고 나서의 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
 	float LeapFailedRecoverySeconds = 1.0f;
 	/** 도약이 끝난 뒤 다음 도약까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
-	float LeapCooldownSeconds = 10.0f;
+	float LeapCooldownSeconds = 7.0f;
 
 	/** 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
@@ -449,13 +451,13 @@ public:
 	float ThrowPathCheckIntervalSeconds = 0.5f;
 	/** 레이드 시작 인원(1~4인)별 솟는 돌 개수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw")
-	TArray<int32> RockCountByStartingPlayerCount = {2, 3, 4, 5};
+	TArray<int32> RockCountByStartingPlayerCount = {2, 2, 2, 2};
 	/** 내려찍기 전조(시작 → 내려찍는 순간). 이 순간 돌이 솟기 시작한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
 	float ThrowSlamSeconds = 1.0f;
 	/** 돌이 다 솟을 때까지(내려찍은 뒤 첫 집기 전). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
-	float RockRiseSeconds = 0.5f;
+	float RockRiseSeconds = 1.0f;
 	/** 솟기 시작할 때 바닥 아래 깊이. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
 	float RockRiseDepth = 150.0f;
@@ -481,6 +483,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float RockAimLockSeconds = 0.6f;
 	/**
+	 * 예측 조준 반영 비율. 조준 고정 때 표적 발밑에서 (수평 속도 × 고정부터 착지까지 시간 × 이 값)만큼 앞으로 당겨 던진다.
+	 * 고정부터 착지까지 = 고정 뒤 던지기까지 남은 조준 시간 + 비행 시간. 1이면 그대로 직진할 때 정확히 맞고, 낮을수록 피할 여지가 크다. 0이면 예측하지 않는다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0"))
+	float ThrowLeadRatio = 0.6f;
+	/** 예측 조준으로 앞당기는 최대 수평 거리. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float ThrowLeadMaxDistance = 400.0f;
+	/**
 	 * 돌 집기·조준 중 상체를 돌·표적 쪽으로 비트는 최대 각도. 이보다 벗어날 때만 몸 전체가 따라 돈다(그 각도 안으로 들어올 만큼만).
 	 * 비트는 각도는 APDOcto::GetUpperBodyAimYaw로 ABP_Octo가 척추에 나눠 적용한다. 0이면 몸 전체가 표적을 따라 돈다. 시험값.
 	 */
@@ -494,13 +505,44 @@ public:
 	 * 마지막 돌 뒤에는 하지 않는다. 0이면 도발 없이 바로 다음 돌을 집는다. 시험값.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
-	float RockTauntSeconds = 0.0f;
+	float RockTauntSeconds = 0.6f;
 	/** 마지막 돌을 던진 뒤 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
-	float ThrowRecoverySeconds = 1.0f;
+	float ThrowRecoverySeconds = 0.5f;
 	/** 투척이 끝난 뒤 다음 투척까지의 대기. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float ThrowCooldownSeconds = 10.0f;
+
+	// ---- 천장 좀비 낙하(O3~O5): 돌 투척 내려찍는 순간 맵에 배치한 낙하 지점(APDOctoZombieDropPoint)에 예고 FX → 예고 시간 뒤 좀비가 래그돌로 떨어진다. ----
+	/** 떨어뜨릴 좀비 클래스. 비우면 낙하하지 않는다. 가장 가까운 플레이어를 쫓는다(방해 역할). */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TSubclassOf<APDZombie> ZombieDropClass;
+	/** 레이드 시작 인원(1~4인)별 한 번에 떨어뜨리는 좀비 수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TArray<int32> ZombieDropCountByStartingPlayerCount = {4, 6, 8, 10};
+	/** 살아 있는 낙하 좀비(예고 중 포함) 동시 상한. 넘는 만큼은 떨어뜨리지 않는다. 0이면 상한 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0"))
+	int32 ZombieDropAliveCap = 0;
+	/** 예고 FX(천장 먼지·돌 부스러기)를 띄운 뒤 좀비가 떨어지기까지. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.0", Units="s"))
+	float ZombieDropWarningSeconds = 0.7f;
+	/** 낙하 지점에서 띄우는 예고 FX. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	FPDOctoFX ZombieDropWarningFX;
+	/** 착지 뒤 일어서기 동작(엘리트 좀비가 던진 좀비와 같은 것). 비우면 정해진 시간 뒤 바로 선다. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TObjectPtr<UAnimSequence> ZombieDropGetUpAnimation;
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.1"))
+	float ZombieDropGetUpPlayRate = 1.2f;
+	/** 떨어지는 동안 동작(선택). 엘리트 좀비의 던져진 비행 동작과 같은 것을 쓸 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
+	TObjectPtr<UAnimSequence> ZombieDropFlightAnimation;
+	/**
+	 * 낙하 지점 고르기: 지점마다 가장 가까운 플레이어까지 거리로 줄 세워 가까운 쪽 이 비율(최소 떨어뜨릴 수만큼) 안에서 무작위로 고른다.
+	 * 1이면 모든 지점에서 무작위. 떨어뜨릴 수가 지점 수보다 많으면 같은 지점에 둘레로 나눠 떨어뜨린다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float ZombieDropNearPointRatio = 0.5f;
 	/** 전조·집기·조준 중 몸 회전 속도. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="deg/s"))
 	float ThrowTurnRateDegrees = 240.0f;
