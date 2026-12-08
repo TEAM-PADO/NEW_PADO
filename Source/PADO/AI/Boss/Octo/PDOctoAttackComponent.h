@@ -111,6 +111,11 @@ public:
 	/** 살아 있는 낙하 좀비 수 + 예고 중인 수. 동시 상한에 쓴다. */
 	int32 GetActiveDroppedZombieCount() const;
 	/**
+	 * 천장 좀비 낙하 정리(서버, 보스 정지). 예고 중인 낙하는 언제나 취소한다(정지 뒤 좀비가 생기지 않게).
+	 * bKillDropped면 이미 떨어진 좀비도 살아 있는 것은 즉시 사망 처리한다(옥토 사망, O6). 처치 기록은 남기지 않는다.
+	 */
+	void ClearZombieDrop(bool bKillDropped);
+	/**
 	 * 공중에 좀비 하나를 만들어 낙하를 시작한다(서버). 캡슐 위쪽이 TopLocation에 온다. 방해 역할로 Target을 쫓는다.
 	 * 일어서기·비행 동작은 UPDZombieThrownComponent::StartFall로 넘긴다. 만들지 못하면 nullptr. 시험 명령도 쓴다.
 	 */

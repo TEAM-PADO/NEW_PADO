@@ -11,6 +11,7 @@
 #include "AI/Zombie/PDZombieController.h"
 #include "AI/Zombie/Elite/PDZombieElite.h"
 #include "AI/Zombie/Elite/PDZombieThrownComponent.h"
+#include "Character/PDHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -83,6 +84,22 @@ int32 UPDOctoAttackComponent::BeginZombieDrop()
 	}
 	Timers.SetTimer(ZombieDropTimer, this, &ThisClass::SpawnPendingDroppedZombies, FMath::Max(Config.ZombieDropWarningSeconds, 0.01f), false);
 	return Points.Num();
+}
+
+void UPDOctoAttackComponent::ClearZombieDrop(const bool bKillDropped)
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(ZombieDropTimer);
+	PendingZombieDrops.Reset();
+	if (!bKillDropped) return;
+	TArray<TWeakObjectPtr<APDZombie>> Zombies = MoveTemp(DroppedZombies);
+	DroppedZombies.Reset();
+	for (const TWeakObjectPtr<APDZombie>& Weak : Zombies)
+	{
+		APDZombie* Zombie = Weak.Get();
+		if (!Zombie || !Zombie->HasAuthority() || !Zombie->IsAlive()) continue;
+		// 가해자 없는 사망: 마지막으로 때린 플레이어에게 처치가 올라가지 않는다.
+		if (UPDHealthComponent* Health = Zombie->GetHealthComponent()) Health->Kill(nullptr, nullptr);
+	}
 }
 
 void UPDOctoAttackComponent::ChooseZombieDropPoints(const int32 Count, TArray<APDOctoZombieDropPoint*>& OutPoints) const

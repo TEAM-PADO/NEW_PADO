@@ -10,6 +10,7 @@
 #include "AI/Boss/Octo/PDOctoZombieDropPoint.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AI/Zombie/PDZombie.h"
+#include "Character/PDHealthComponent.h"
 #include "TimerManager.h"
 #include "TPSCharacterBase.h"
 
@@ -18,7 +19,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDOctoZombieDropTest, "PADO.AI.Octo.ZombieDrop
 
 /**
  * 옥토 천장 좀비 낙하: 인원별 수, 구역 안 지점만·플레이어 가까운 쪽 우선 고르기, 지점보다 많으면 지점 재사용,
- * 좀비 종류 미설정·지점 없음이면 낙하 없음, 예고(대기 목록·타이머), 동시 상한.
+ * 좀비 종류 미설정·지점 없음이면 낙하 없음, 예고(대기 목록·타이머), 동시 상한,
+ * 보스 정지(예고 취소·떨어진 좀비 유지), 옥토 사망(예고 취소·떨어진 좀비 사망 처리).
  * 대역: 예고 뒤 실제 좀비 생성(래그돌 낙하)은 만들지 않고 대기 목록까지만 본다.
  * 범위 밖: 좀비 생성·낙하·착지·추격, 예고 FX 재생과 복제(PIE에서 확인).
  */
@@ -112,8 +114,48 @@ bool FPDOctoZombieDropTest::RunTest(const FString& Parameters)
 	Timers.ClearTimer(Attack->ZombieDropTimer);
 	TestEqual(TEXT("Cap reached, no drop"), Attack->BeginZombieDrop(), 0);
 
-	Attack->PendingZombieDrops.Reset();
-	Timers.ClearTimer(Attack->ZombieDropTimer);
+	// 보스 정지(귀환 초기화·레이드 종료): 예고 중인 낙하만 취소하고, 떨어진 좀비는 그대로 둔다.
+	auto SpawnDroppedZombie = [&](const FVector& Location)
+	{
+		const FTransform Transform(FRotator::ZeroRotator, Location);
+		APDZombie* Zombie = World->SpawnActorDeferred<APDZombie>(APDZombie::StaticClass(), Transform, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Zombie) return Zombie;
+		Zombie->AutoPossessAI = EAutoPossessAI::Disabled;
+		Zombie->FinishSpawning(Transform);
+		Zombie->DispatchBeginPlay();
+		return Zombie;
+	};
+	APDZombie* DroppedA = SpawnDroppedZombie(FVector(1600, 0, 100));
+	APDZombie* DroppedB = SpawnDroppedZombie(FVector(1400, 300, 100));
+	if (!DroppedA || !DroppedB || !DroppedA->IsAlive() || !DroppedB->IsAlive())
+	{
+		AddError(TEXT("Dropped zombies could not be spawned alive"));
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Attack->DroppedZombies = {DroppedA, DroppedB};
+	// 상한을 풀고 한 번 더 예고(앞선 타이머는 꺼져 있어 바로 떨어뜨리지 않는다).
+	Config->ZombieDropAliveCap = 0;
+	TestEqual(TEXT("Another warning before the stop"), Attack->BeginZombieDrop(), 6);
+	TestTrue(TEXT("Drop timer running before the stop"), Timers.IsTimerActive(Attack->ZombieDropTimer));
+	Octo->StopBossActions();
+	TestEqual(TEXT("Stop cancels the pending drops"), Attack->PendingZombieDrops.Num(), 0);
+	TestFalse(TEXT("Stop clears the drop timer"), Timers.IsTimerActive(Attack->ZombieDropTimer));
+	TestTrue(TEXT("Stop keeps the dropped zombies alive"), DroppedA->IsAlive() && DroppedB->IsAlive());
+	TestEqual(TEXT("Dropped zombies still counted"), Attack->GetActiveDroppedZombieCount(), 2);
+
+	// 옥토 사망: 살아 있는 낙하 좀비를 모두 사망 처리하고 목록을 비운다(이미 죽은 좀비는 건드리지 않음).
+	DroppedB->GetHealthComponent()->Kill(nullptr, nullptr);
+	TestEqual(TEXT("Warning before death"), Attack->BeginZombieDrop(), 6);
+	TestTrue(TEXT("Octo dies"), Octo->GetHealthComponent()->Kill(nullptr, nullptr));
+	Octo->StopBossActions();
+	TestTrue(TEXT("Death kills the dropped zombie"), DroppedA->IsDead());
+	TestEqual(TEXT("Death cancels the pending drops"), Attack->PendingZombieDrops.Num(), 0);
+	TestFalse(TEXT("Death clears the drop timer"), Timers.IsTimerActive(Attack->ZombieDropTimer));
+	TestEqual(TEXT("Death empties the dropped list"), Attack->DroppedZombies.Num(), 0);
+	TestEqual(TEXT("No zombie drop after death"), Attack->BeginZombieDrop(), 0);
+
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

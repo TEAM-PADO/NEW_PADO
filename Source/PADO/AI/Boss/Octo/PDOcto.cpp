@@ -55,6 +55,8 @@ void APDOcto::StopBossActions_Implementation()
 	if (Attack) Attack->CancelAttack();
 	// 바닥·손·비행·꽂힌 돌을 모두 없앤다(끝난 투척의 꽂힌 돌 포함).
 	if (Attack) Attack->ClearRocks();
+	// 천장 좀비 낙하: 예고 중인 것은 취소하고, 죽었을 때는 떨어진 좀비도 모두 사망 처리한다(사망 영상에 남지 않게).
+	if (Attack) Attack->ClearZombieDrop(IsDead());
 	// 변신 중이면 2페이즈 크기로 바로 끝내고 무적을 푼다(사망은 변신 중에 일어나지 않는다: 무적).
 	if (Phase) Phase->StopTransform();
 	StopIdleMotion();
