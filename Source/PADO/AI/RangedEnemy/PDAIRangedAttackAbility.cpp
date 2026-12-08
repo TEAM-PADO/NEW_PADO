@@ -341,6 +341,9 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	else if (AimingSince < 0.0) AimingSince = Now;
 	// 보이는 위협을 맞히려고 쏠 때는 총알이 실제로 닿는지(총구 앞 엄폐물 포함) 본다. 제압 사격(보이지 않는 곳)은 보지 않는다.
 	const bool bAimedShot = Target && Order.Mode != EPDRangedFireMode::HoldFire;
+	// 바짝 붙은 보이는 표적은 막쏘기: 몸이 덜 돌아도, 덜 겨눠도 쏜다. 사선·총구 막힘 검사는 그대로다.
+	const bool bPointBlank = bAimedShot && S.ThreatDistance <= PointBlankSnapDistance;
+	ActiveFacingToleranceDegrees = bPointBlank ? FMath::Max(PointBlankFacingToleranceDegrees, FireFacingToleranceDegrees) : FireFacingToleranceDegrees;
 	const bool bCheckShot = bAimedShot && IsSettledToFire(Enemy, Now);
 	Controller.SetShotCheckActive(bCheckShot);
 	if (bWantFire && bCheckShot && !PDAIShotReconstruction::CanShotReach(Enemy, *Target, LastAimPoint)) bWantFire = false;
@@ -348,7 +351,7 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	if (bWantFire && !IsReadyToFire(Enemy, Now)) bWantFire = false;
 	// 아직 덜 겨눴으면 기다린다. 가까우면 덜 겨눠도 쏜다.
 	const float Threshold = FMath::Lerp(FireErrorThresholdNear, FireErrorThresholdFar, FMath::Clamp((Distance - 300.0f) / 3700.0f, 0.0f, 1.0f));
-	if (bWantFire && AimError > Threshold) bWantFire = false;
+	if (bWantFire && !bPointBlank && AimError > Threshold) bWantFire = false;
 
 	if (!bWantFire)
 	{
@@ -418,7 +421,7 @@ bool UPDAIRangedAttackAbility::IsFacingAim(const APDRangedEnemy& Enemy) const
 	const FVector AimDirection = LastAimDirection.GetSafeNormal2D();
 	if (Forward.IsNearlyZero() || AimDirection.IsNearlyZero()) return true;
 	const float FacingDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Forward, AimDirection), -1.0f, 1.0f)));
-	return FacingDegrees <= FireFacingToleranceDegrees;
+	return FacingDegrees <= ActiveFacingToleranceDegrees;
 }
 
 void UPDAIRangedAttackAbility::StartBurst(const float Distance, const bool bSuppress)
