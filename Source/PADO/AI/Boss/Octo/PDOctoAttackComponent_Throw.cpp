@@ -9,7 +9,12 @@
 #include "PDOctoConfigData.h"
 #include "PDOctoFX.h"
 #include "PDOctoRock.h"
+#include "AI/Zombie/PDZombie.h"
+#include "AI/Zombie/PDZombieController.h"
+#include "AI/Zombie/Elite/PDZombieElite.h"
+#include "AI/Zombie/Elite/PDZombieThrownComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -635,3 +640,67 @@ void UPDOctoAttackComponent::PlayThrowRoarSound(const uint8 AttackId)
 	if (!Octo) return;
 	PlayOctoSounds(GetConfig().ThrowRoarSounds, Octo->GetActorLocation(), Octo->GetRootComponent());
 }
+
+#if !UE_BUILD_SHIPPING
+namespace PDOctoDebug
+{
+	/**
+	 * 호스트 머리 위 Height(cm)에서 낙하 좀비 Count마리를 떨어뜨린다(개발용, 좀비 낙하 기반 시험): PD.Octo.DropZombie [Height=1000] [Count=1].
+	 * 좀비는 BP_PDZombie_Disruptor(호스트를 쫓음). 비행·일어서기 동작과 재생 속도는 BP_PDZombie_Elite 설정을 빌린다.
+	 */
+	void DropZombie(const TArray<FString>& Args, UWorld* World)
+	{
+		const float Height = Args.IsValidIndex(0) ? FMath::Max(100.0f, FCString::Atof(*Args[0])) : 1000.0f;
+		const int32 Count = Args.IsValidIndex(1) ? FMath::Clamp(FCString::Atoi(*Args[1]), 1, 10) : 1;
+		const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+		APawn* Body = Controller ? Controller->GetPawn() : nullptr;
+		if (!Body || World->GetNetMode() == NM_Client)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("PD.Octo.DropZombie: needs the host's own body in a game world."));
+			return;
+		}
+		UClass* ZombieClass = LoadClass<APDZombie>(nullptr, TEXT("/Game/PADO/AI/BluePrints/Zombie/BP_PDZombie_Disruptor.BP_PDZombie_Disruptor_C"));
+		UClass* EliteClass = LoadClass<APDZombieElite>(nullptr, TEXT("/Game/PADO/AI/BluePrints/Zombie/Elite/BP_PDZombie_Elite.BP_PDZombie_Elite_C"));
+		const APDZombieElite* Elite = EliteClass ? EliteClass->GetDefaultObject<APDZombieElite>() : nullptr;
+		if (!ZombieClass || !Elite)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("PD.Octo.DropZombie: BP_PDZombie_Disruptor or BP_PDZombie_Elite not found."));
+			return;
+		}
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			// 여러 마리면 머리 위 원 둘레에 나눠 놓는다.
+			const FVector Offset = Count > 1 ? FRotator(0.0f, 360.0f * Index / Count, 0.0f).Vector() * 200.0f : FVector::ZeroVector;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+			APDZombie* Zombie = World->SpawnActor<APDZombie>(ZombieClass, Body->GetActorLocation() + Offset + FVector(0.0f, 0.0f, Height),
+				FRotator(0.0f, Body->GetActorRotation().Yaw, 0.0f), Params);
+			if (!Zombie) continue;
+			Zombie->SetZombieRole(EPDZombieRole::Disruptor);
+			Zombie->SetHomeLocation(Body->GetActorLocation() + Offset);
+			if (!Zombie->GetController()) Zombie->SpawnDefaultController();
+			if (APDZombieController* AI = Cast<APDZombieController>(Zombie->GetController()))
+			{
+				AI->AssignDispatchTarget(Body);
+				AI->RefreshDecision();
+			}
+			UPDZombieThrownComponent* Fall = Zombie->FindComponentByClass<UPDZombieThrownComponent>();
+			if (!Fall)
+			{
+				Fall = NewObject<UPDZombieThrownComponent>(Zombie);
+				Zombie->AddInstanceComponent(Fall);
+				Fall->RegisterComponent();
+			}
+			const bool bStarted = Fall->StartFall(Elite->GetThrownGetUpAnimation(), Elite->GetThrownGetUpPlayRate(),
+				Elite->GetThrownFlightAnimation(), Body);
+			UE_LOG(LogTemp, Display, TEXT("PD.Octo.DropZombie: %s at %.0f cm %s"), *Zombie->GetName(), Height,
+				bStarted ? TEXT("falling") : TEXT("did not start"));
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs DropZombieCommand(
+		TEXT("PD.Octo.DropZombie"),
+		TEXT("호스트 머리 위에서 낙하 좀비를 떨어뜨린다(개발용): PD.Octo.DropZombie [Height=1000] [Count=1]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&DropZombie));
+}
+#endif

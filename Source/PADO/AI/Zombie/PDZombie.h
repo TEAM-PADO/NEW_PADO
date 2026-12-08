@@ -45,6 +45,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="PADO|Zombie")
 	FVector GetHomeLocation() const { return HomeLocation; }
 	void SetHomeLocation(const FVector& Location) { HomeLocation = Location; }
+	/** 착지 속도에 따른 공통 낙하 피해. 천장에서 떨어지는 좀비(UPDZombieThrownComponent::StartFall)가 착지해 일어날 때까지 끈다. */
+	bool IsFallDamageEnabled() const { return bEnableFallDamage; }
+	void SetFallDamageEnabled(const bool bEnabled) { bEnableFallDamage = bEnabled; }
 	bool IsAtHome() const;
 
 	/** 이 좀비의 종류별 수치. BP에 에셋이 없으면 코드 기본값(일반 좀비)을 쓴다. 값은 쓸 때마다 읽어 에디터 수정이 바로 반영된다. */

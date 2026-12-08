@@ -7,6 +7,7 @@
 
 class APDZombie;
 class UAnimMontage;
+class UAnimSequence;
 class USkeletalMeshComponent;
 
 /** Summoned: called over by an elite, walks to it (AI paused). Preparing: the elite's pickup started, it waits standing. */
@@ -33,6 +34,12 @@ public:
     /** ChaseTarget: the player it was thrown at; it goes after that player as soon as it is back on its feet.
      *  LandingDamage: what the thrown zombie itself takes when it lands (the carrier is the instigator: no player kill). */
     bool Launch(const FVector& Velocity, float Damage, float Penetration, AActor* ChaseTarget = nullptr, float LandingDamage = 0.0f);
+    /** Server: fall from where it is with no carrier (spawned in the air, e.g. dropped from a ceiling by a boss). The same
+     *  flight, landing, slide and get-up as a throw, then back to its AI. An elite carrier normally supplies the clips;
+     *  here the caller does: GetUpAnimation at GetUpPlayRate (none: stands straight up after the fallback time),
+     *  FlightAnimation optional. No impact or landing damage, and the zombie's own fall damage is off until it is back
+     *  to its AI. ChaseTarget: the player it goes after once it is up (as Launch). False if it is dead or already taken. */
+    bool StartFall(UAnimSequence* GetUpAnimation, float GetUpPlayRate, UAnimSequence* FlightAnimation = nullptr, AActor* ChaseTarget = nullptr);
     /** Back to its own AI. By: the carrier letting go; nothing happens if it is not this zombie's carrier (another elite
      *  took it meanwhile) or the zombie is already flying / getting up (it finishes on its own). Null: always (its own
      *  timeouts, death, end of play). */
@@ -56,6 +63,19 @@ private:
     UPROPERTY(Replicated) TObjectPtr<APDZombie> Carrier;
     /** Predicted flight time of the current throw (server, from the launch velocity); every machine times the flip to it. */
     UPROPERTY(Replicated) float ExpectedFlightSeconds = 0.0f;
+    /** Clips of a carrier-less fall (StartFall); every machine plays them. Unused while an elite carrier supplies its own. */
+    UPROPERTY(Replicated) TObjectPtr<UAnimSequence> FallGetUpAnimation;
+    UPROPERTY(Replicated) TObjectPtr<UAnimSequence> FallFlightAnimation;
+    UPROPERTY(Replicated) float FallGetUpPlayRate = 1.0f;
+    /** Get-up / flight clip and rate: the elite carrier's, else the carrier-less fall's. */
+    UAnimSequence* GetGetUpAnimation() const;
+    float GetGetUpPlayRate() const;
+    UAnimSequence* GetFlightAnimation() const;
+    /** Landing to back on its own AI (before the resume lead). */
+    float GetRecoverySeconds() const;
+    /** Server: StartFall turned the zombie's fall damage off; Release() gives back bSavedFallDamage. */
+    bool bFallDamageSuppressed = false;
+    bool bSavedFallDamage = true;
     UFUNCTION() void OnRep_Phase();
     void SetPhase(EPDZombieThrownPhase NewPhase);
     /** Cosmetic end of a throw on this machine (limb physics off, get-up clip and snapshot cleared, mesh pose back).
