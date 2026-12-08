@@ -7,6 +7,7 @@
 #include "Settings/Enum/PDSubtitleSize.h"
 #include "Tutorial/PDTutorialSubsystem.h"
 #include "UI/Tutorial/PDTutorialHUDWidget.h"
+#include "Tutorial/PDTutorialLineTrigger.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDTutorialLineRulesTest, "PADO.Tutorial.LineRules",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -97,6 +98,9 @@ bool FPDTutorialLineRulesTest::RunTest(const FString&)
 	TestFalse(TEXT("A timed current line keeps playing"), UPDTutorialHUDWidget::DropUnfinishedSteps(TimedCurrent, PendingSteps));
 	TestTrue(TEXT("Timed current line stays"), TimedCurrent.IsSet());
 	TestEqual(TEXT("Queued steps behind a timed line are dropped"), PendingSteps.Num(), 0);
+
+	// 다시 안내 트리거는 폰이 없으면 아이템이 없는 것으로 본다.
+	TestFalse(TEXT("No pawn has no item"), APDTutorialLineTrigger::PawnHasItem(nullptr, FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.AssaultRifle"), false)));
 	return true;
 }
 

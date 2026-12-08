@@ -38,6 +38,9 @@ public:
 	 */
 	static bool DropUnfinishedSteps(TOptional<FPDTutorialLine>& InOutCurrent, TArray<FPDTutorialLine>& InOutQueue);
 
+	/** 아직 도착하지 않은 것으로 되돌린다. 다시 안내하는 트리거가 같은 목표(시체 등)를 다시 가리킬 때 쓴다. */
+	void ForgetReachedObjective(FName Tag) { ReachedObjectiveTags.Remove(Tag); }
+
 	/** 무전이 끊긴다: 재생 중인 음성을 멈추고, 지금 줄·기다리는 줄·자막·키 안내를 모두 내린다. 목표 마커는 그대로 둔다. */
 	void CutRadio();
 
