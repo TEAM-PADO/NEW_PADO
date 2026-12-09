@@ -23,6 +23,7 @@
 #include "UObject/UObjectGlobals.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Sight.h"
 #include "CoreGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDHunterTarget, Log, All);
@@ -321,6 +322,7 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 		return;
 	}
 	BehaviorTime += DeltaSeconds;
+	UpdateAllAroundSight(VisibleActors);
 	// 표적 상실·수색 완료·귀환 도착과 시야로 생긴 교전 요청은 판단마다 다시 계산한다.
 	// 그 사이 가려지거나 발견 범위를 벗어난 플레이어로 교전하지 않는다. 피격·우선 표적 요청은 진입할 때까지 유지한다.
 	bTargetLostSignal = false;
@@ -1198,6 +1200,7 @@ void APDHunterAIController::BeginReturn()
 {
 	ClearTarget();
 	ThreatMemory->ForgetAll();
+	SetAllAroundSight(false);
 	Behavior = EPDHunterBehavior::Return;
 	NextReturnMoveTime = 0.0f;
 	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Returning);
@@ -1283,6 +1286,15 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 	LastAttackTimes.Add(Attacker, BehaviorTime);
 	// 이미 싸우는 중일 때만 피격 대사를 낸다. 대기·귀환 중 첫 피격은 교전 시작 대사가 대신한다.
 	if (Behavior == EPDHunterBehavior::Chase || Behavior == EPDHunterBehavior::Search) Hunter->PlayVoice(EPDHunterVoice::Hit);
+	// 보이지 않는 곳에서 맞으면 잠깐 전방위로 본다. 이미 보고 있는 공격자면 넓히지 않는다.
+	TArray<AActor*> Spotted;
+	ThreatMemory->GetSpottedActors(Spotted);
+	if (HitAllAroundSightSeconds > 0.0f && !Spotted.Contains(Attacker))
+	{
+		AllAroundAttacker = Attacker;
+		AllAroundSightEndTime = BehaviorTime + HitAllAroundSightSeconds;
+		SetAllAroundSight(true);
+	}
 
 	// 대기·귀환 중 유효 피격은 공격자와 교전을 시작한다. 보이지 않으면 피격 순간 위치부터 수색한다.
 	// 교전 요청만 남기고, 다음 StateTree 갱신의 Combat Requested 전환이 교전 상태로 보낸다.
@@ -1294,6 +1306,47 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 	{
 		RequestCombat(Attacker, false, ECombatRequestSource::Damage);
 	}
+	else if (Behavior == EPDHunterBehavior::Search)
+	{
+		// 표적을 찾는 중에 맞으면(같은 표적이든 다른 플레이어든) 공격자가 있던 곳을 수색한다.
+		RedirectSearchToAttacker(*Attacker);
+	}
+}
+
+void APDHunterAIController::RedirectSearchToAttacker(AActor& Attacker)
+{
+	// 같은 표적이 기존 수색 위치 근처에서 쐈으면 다시 잡지 않는다(펠릿·연사마다 수색을 처음부터 하지 않게).
+	if (&Attacker == CurrentTarget.Get() && FVector::DistSquared(ThreatMemory->GetLastSeenLocation(&Attacker),
+		Attacker.GetActorLocation()) <= FMath::Square(HitSearchRedirectDistance)) return;
+	// 표적을 잃은 상태라 유지시간 없이 바꾼다. 같은 표적이면 위치만 피격 순간 위치로 새로 기억한다.
+	if (&Attacker == CurrentTarget.Get()) ThreatMemory->RememberSighting(Attacker);
+	else SwitchTarget(&Attacker, false, TEXT("hit while searching"));
+	// 새 위치로 수색을 다시 시작한다(수색 시간도 다시 센다).
+	BeginSearch();
+}
+
+void APDHunterAIController::UpdateAllAroundSight(const TArray<AActor*>& VisibleActors)
+{
+	if (!bAllAroundSight) return;
+	// 공격자를 발견했거나 시간이 지나면 원래 시야각으로 돌린다.
+	if (BehaviorTime >= AllAroundSightEndTime || !AllAroundAttacker.IsValid() || VisibleActors.Contains(AllAroundAttacker.Get()))
+		SetAllAroundSight(false);
+}
+
+void APDHunterAIController::SetAllAroundSight(const bool bEnabled)
+{
+	UAISenseConfig_Sight* Sight = Perception
+		? Cast<UAISenseConfig_Sight>(Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>())) : nullptr;
+	if (!Sight || bEnabled == bAllAroundSight)
+	{
+		if (!bEnabled) { bAllAroundSight = false; AllAroundAttacker.Reset(); }
+		return;
+	}
+	if (bEnabled) SavedPeripheralVisionAngle = Sight->PeripheralVisionAngleDegrees;
+	Sight->PeripheralVisionAngleDegrees = bEnabled ? 180.0f : SavedPeripheralVisionAngle;
+	Perception->ConfigureSense(*Sight);
+	bAllAroundSight = bEnabled;
+	if (!bEnabled) AllAroundAttacker.Reset();
 }
 
 void APDHunterAIController::HandleBossDied(APDBossCharacterBase* DeadBoss)
@@ -1310,6 +1363,7 @@ void APDHunterAIController::StopBehavior()
 	EndDisengage();
 	EndCharge();
 	EndShotgunStrafe();
+	SetAllAroundSight(false);
 	SetPatrolSpeed(false);
 	Behavior = EPDHunterBehavior::Stopped;
 	StateTreeAI->StopLogic(TEXT("Hunter stopped"));

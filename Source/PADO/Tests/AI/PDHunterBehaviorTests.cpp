@@ -22,6 +22,9 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Sight.h"
+#include "Perception/AIPerceptionComponent.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterBehaviorTest, "PADO.AI.Hunter.Behavior",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1240,6 +1243,94 @@ bool FPDHunterShotgunStrafeTest::RunTest(const FString& Parameters)
 	AI->UpdateShotgunStrafe();
 	TestFalse(TEXT("샷건 단계가 아니면 원형 이동을 끝낸다"), AI->StrafeMoveRequestID.IsValid());
 	TestEqual(TEXT("방향 타이머도 비운다"), AI->NextStrafeTurnTime, 0.0f);
+	return true;
+}
+/**
+ * 피격 인지(9단계): 보이지 않는 공격자에게 맞으면 잠깐 전방위 시야, 공격자를 발견하거나 시간이 지나면 되돌림,
+ * 수색 중 피격이면 공격자 위치부터 다시 수색(같은 자리 중복 피격은 무시).
+ * 한계: 판단은 보이는 목록을 직접 넣는다(시야 설정 값만 확인). 실제 전방위 발견은 PIE로 본다. NavMesh가 없어 이동은 즉시 실패한다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterHitAwarenessTest, "PADO.AI.Hunter.HitAwareness",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterHitAwarenessTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("피격 인지 시험 월드"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
+	ATPSCharacterBase* A = SpawnPossessedPlayer(*World, Spawn, FVector(2000, 0, 0));
+	ATPSCharacterBase* B = SpawnPossessedPlayer(*World, Spawn, FVector(-2000, 0, 0));
+	if (!AI || !Park || !A || !B)
+	{
+		AddError(TEXT("피격 인지 시험 액터 생성 실패"));
+		return false;
+	}
+	Hunter->Park = Park;
+	Hunter->DispatchBeginPlay();
+	TestTrue(TEXT("2인 레이드 초기화"), Hunter->InitializeForRaid(2));
+	Hunter->GetTrapComponent()->NextThrowTime = World->GetTimeSeconds() + 1000.0f;
+	UPDAbilitySystemComponent* HunterASC = Hunter->GetPDAbilitySystemComponent();
+	auto Hit = [HunterASC](ATPSCharacterBase* Player)
+	{
+		UPDAbilitySystemComponent* PlayerASC = CastChecked<APDPlayerState>(Player->GetPlayerState())->GetPDAbilitySystemComponent();
+		UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 1.0f, Player);
+	};
+	auto Run = [AI](const TArray<AActor*>& Visible, const float Seconds)
+	{
+		const int32 Steps = FMath::RoundToInt(Seconds / Step);
+		for (int32 Index = 0; Index < Steps; ++Index) FPDHunterTestDriver::Step(*AI, Visible, Step);
+	};
+	auto SightAngle = [AI]()
+	{
+		const UAISenseConfig_Sight* Sight = Cast<UAISenseConfig_Sight>(
+			AI->Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>()));
+		return Sight ? Sight->PeripheralVisionAngleDegrees : -1.0f;
+	};
+	const float NormalAngle = SightAngle();
+	TestEqual(TEXT("평소 시야각"), NormalAngle, 75.0f);
+
+	// 교전 중 뒤에서 보이지 않는 B에게 맞으면 전방위로 넓히고, B를 발견하면 되돌린다.
+	Run({A}, 0.5f);
+	if (!TestEqual(TEXT("A와 교전"), AI->GetBehavior(), EPDHunterBehavior::Chase)) return false;
+	Hit(B);
+	TestTrue(TEXT("보이지 않는 공격자에게 맞으면 전방위"), AI->bAllAroundSight);
+	TestEqual(TEXT("전방위 시야각"), SightAngle(), 180.0f);
+	Run({A, B}, Step);
+	TestFalse(TEXT("공격자를 발견하면 되돌린다"), AI->bAllAroundSight);
+	TestEqual(TEXT("원래 시야각"), SightAngle(), NormalAngle);
+
+	// 끝내 보이지 않으면 시간이 지나 되돌린다.
+	Hit(B);
+	TestTrue(TEXT("다시 전방위"), AI->bAllAroundSight);
+	Run({A}, AI->HitAllAroundSightSeconds + 0.2f);
+	TestFalse(TEXT("시간이 지나면 되돌린다"), AI->bAllAroundSight);
+	TestEqual(TEXT("시간이 지나 원래 시야각"), SightAngle(), NormalAngle);
+
+	// 수색 중(표적 A) 숨은 B에게 맞으면 B를 표적으로 B가 있던 곳부터 다시 수색한다.
+	Run({}, 1.5f);
+	if (!TestEqual(TEXT("A를 놓쳐 수색"), AI->GetBehavior(), EPDHunterBehavior::Search)) return false;
+	AI->SearchElapsed = 1.0f;
+	Hit(B);
+	TestTrue(TEXT("수색 중 공격자가 표적"), AI->GetCurrentTarget() == B);
+	TestTrue(TEXT("공격자 위치부터 수색"), AI->ThreatMemory->GetLastSeenLocation(B).Equals(B->GetActorLocation(), 1.0f));
+	TestEqual(TEXT("수색 시간을 다시 센다"), AI->SearchElapsed, 0.0f);
+	TestEqual(TEXT("수색 상태 유지"), AI->GetBehavior(), EPDHunterBehavior::Search);
+	// 같은 자리에서 다시 맞으면(펠릿·연사) 수색을 처음부터 하지 않는다.
+	AI->SearchElapsed = 1.0f;
+	Hit(B);
+	TestEqual(TEXT("같은 자리 중복 피격은 무시"), AI->SearchElapsed, 1.0f);
+	// 자리를 옮겨 쏘면 새 위치로 다시 수색한다.
+	B->SetActorLocation(FVector(-2000, 1500, 0));
+	Hit(B);
+	TestTrue(TEXT("옮긴 위치부터 수색"), AI->ThreatMemory->GetLastSeenLocation(B).Equals(B->GetActorLocation(), 1.0f));
+	TestEqual(TEXT("옮긴 뒤 수색 시간을 다시 센다"), AI->SearchElapsed, 0.0f);
 	return true;
 }
 #endif

@@ -104,6 +104,7 @@ protected:
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterSearchSweepTest;
 	friend class FPDHunterChargeTest;
+	friend class FPDHunterHitAwarenessTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;

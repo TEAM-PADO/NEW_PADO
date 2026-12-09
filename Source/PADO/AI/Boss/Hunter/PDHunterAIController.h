@@ -114,6 +114,7 @@ protected:
 	friend class FPDHunterSearchSweepTest;
 	friend class FPDHunterChargeTest;
 	friend class FPDHunterShotgunStrafeTest;
+	friend class FPDHunterHitAwarenessTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -351,6 +352,25 @@ private:
 	FVector GetStrafePoint(const FVector& Feet, const FVector& Center, float Sign) const;
 	/** 원형 횡이동 이동을 멈추고 상태를 비운다. */
 	void EndShotgunStrafe();
+	/**
+	 * 피격 시 이 시간 동안 시야각을 전방위(180°)로 넓힌다(약탈자 보스와 같은 방식). 뒤·옆의 탁 트인 곳에서 쏜 공격자를
+	 * 돌아보지 않고 바로 발견하고, 표적을 바꿀지는 기존 점수 규칙이 정한다. 공격자를 발견하면 바로 되돌린다. 0이면 끔. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Sight", meta=(ClampMin="0.0", Units="s"))
+	float HitAllAroundSightSeconds = 3.0f;
+	/** 수색 중 피격으로 수색 위치를 다시 잡을 때, 같은 표적의 새 위치가 기존 수색 위치와 이 거리 안이면 다시 잡지 않는다(펠릿·연사 중복 방지). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Sight", meta=(ClampMin="0.0", Units="cm"))
+	float HitSearchRedirectDistance = 300.0f;
+	/** 시간이 지났거나 공격자를 발견했으면 전방위 시야를 되돌린다. */
+	void UpdateAllAroundSight(const TArray<AActor*>& VisibleActors);
+	/** 시야 설정의 시야각을 전방위로 바꾸거나 되돌린다. 감지(ThreatMemory)는 이 설정을 판단마다 읽는다. */
+	void SetAllAroundSight(bool bEnabled);
+	/** 수색 중 피격: 공격자를 표적으로 삼고 피격 순간 위치부터 수색을 다시 시작한다. */
+	void RedirectSearchToAttacker(AActor& Attacker);
+	bool bAllAroundSight = false;
+	float AllAroundSightEndTime = 0.0f;
+	float SavedPeripheralVisionAngle = 75.0f;
+	TWeakObjectPtr<AActor> AllAroundAttacker;
 	FAIRequestID StrafeMoveRequestID = FAIRequestID::InvalidRequest;
 	float StrafeDirection = 1.0f;
 	float NextStrafeTurnTime = 0.0f;
