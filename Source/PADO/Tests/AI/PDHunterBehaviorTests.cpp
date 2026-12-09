@@ -7,6 +7,7 @@
 #include "AI/Boss/Hunter/PDHunterAIController.h"
 #include "AI/Boss/Hunter/PDHunterCombatComponent.h"
 #include "AI/Boss/Hunter/PDHunterTrap.h"
+#include "AI/Boss/Hunter/PDHunterTrapComponent.h"
 #include "AI/Boss/PDBossArena.h"
 #include "Misc/ScopeExit.h"
 #include "AI/Components/PDAIThreatMemoryComponent.h"
@@ -1101,4 +1102,93 @@ bool FPDHunterSearchSweepTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+/**
+ * 저격 후 돌진: 시작 조건(교전·보임·현재 표적·8m 밖 25m 안·덫 반응 없음), 끝 조건(시간·8m·표적 놓침·덫 반응·다음 고정),
+ * 속도 배율과 복원, 발사 신호 소비.
+ * 한계: NavMesh가 없어 경로 확인과 실제 돌진 이동은 시작하지 못한다(신호가 와도 돌진하지 않음을 본다). 실제 돌진은 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterChargeTest, "PADO.AI.Hunter.Charge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterChargeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("돌진 시험 월드"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
+	ATPSCharacterBase* A = SpawnPossessedPlayer(*World, Spawn, FVector(2000, 0, 0));
+	if (!AI || !Park || !A)
+	{
+		AddError(TEXT("돌진 시험 액터 생성 실패"));
+		return false;
+	}
+	Hunter->Park = Park;
+	Hunter->DispatchBeginPlay();
+	TestTrue(TEXT("1인 레이드 초기화"), Hunter->InitializeForRaid(1));
+	// 투척이 끼어들지 않게 쿨타임을 길게 둔다.
+	Hunter->GetTrapComponent()->NextThrowTime = World->GetTimeSeconds() + 1000.0f;
+	for (int32 Index = 0; Index < 5; ++Index) FPDHunterTestDriver::Step(*AI, {A}, Step);
+	if (!TestEqual(TEXT("교전 상태"), AI->GetBehavior(), EPDHunterBehavior::Chase)
+		|| !TestTrue(TEXT("A가 표적"), AI->GetCurrentTarget() == A)) return false;
+	AI->bTargetVisible = true;
+
+	// 시작 조건: 8m 밖 25m 안의 보이는 현재 표적.
+	TestTrue(TEXT("20m 표적에게 돌진할 수 있다"), AI->CanCharge(*A));
+	A->SetActorLocation(FVector(3000, 0, 0));
+	TestFalse(TEXT("25m 밖은 돌진하지 않는다"), AI->CanCharge(*A));
+	A->SetActorLocation(FVector(500, 0, 0));
+	TestFalse(TEXT("8m 안은 돌진하지 않는다(샷건 거리)"), AI->CanCharge(*A));
+	A->SetActorLocation(FVector(2000, 0, 0));
+	AI->bTargetVisible = false;
+	TestFalse(TEXT("보이지 않으면 돌진하지 않는다"), AI->CanCharge(*A));
+	AI->bTargetVisible = true;
+	AI->bDisengaging = true;
+	TestFalse(TEXT("이탈 중에는 돌진하지 않는다"), AI->CanCharge(*A));
+	AI->bDisengaging = false;
+
+	// 신호 소비: 경로가 없으면 돌진하지 않고 신호는 한 번만 쓴다.
+	UPDHunterCombatComponent* Combat = Hunter->GetCombatComponent();
+	Combat->bSniperShotSignal = true;
+	AI->UpdateCharge();
+	TestFalse(TEXT("경로가 없으면 돌진하지 않는다"), AI->bCharging);
+	TestFalse(TEXT("발사 신호는 한 번만 쓴다"), Combat->ConsumeSniperShotFired());
+
+	// 속도 배율과 복원.
+	UCharacterMovementComponent* Movement = Hunter->GetCharacterMovement();
+	const float BaseSpeed = Movement->MaxWalkSpeed;
+	AI->SetChargeSpeed(true);
+	TestEqual(TEXT("돌진 속도"), Movement->MaxWalkSpeed, BaseSpeed * AI->ChargeSpeedMultiplier, 0.01f);
+	AI->SetChargeSpeed(true);
+	TestEqual(TEXT("배율은 겹쳐 곱하지 않는다"), Movement->MaxWalkSpeed, BaseSpeed * AI->ChargeSpeedMultiplier, 0.01f);
+	AI->bCharging = true;
+	AI->ChargeTarget = A;
+	AI->EndCharge();
+	TestEqual(TEXT("돌진이 끝나면 속도를 돌린다"), Movement->MaxWalkSpeed, BaseSpeed, 0.01f);
+	TestFalse(TEXT("돌진 종료"), AI->bCharging);
+
+	// 끝 조건.
+	AI->ChargeTarget = A;
+	AI->ChargeEndTime = AI->BehaviorTime + AI->ChargeMaxSeconds;
+	TestFalse(TEXT("20m에서 시간 안이면 계속 돌진한다"), AI->ShouldEndCharge());
+	A->SetActorLocation(FVector(700, 0, 0));
+	TestTrue(TEXT("8m 안에 들어오면 끝낸다"), AI->ShouldEndCharge());
+	A->SetActorLocation(FVector(2000, 0, 0));
+	AI->ChargeEndTime = AI->BehaviorTime;
+	TestTrue(TEXT("시간이 지나면 끝낸다"), AI->ShouldEndCharge());
+	AI->ChargeEndTime = AI->BehaviorTime + AI->ChargeMaxSeconds;
+	AI->bTargetVisible = false;
+	TestTrue(TEXT("표적을 놓치면 끝낸다"), AI->ShouldEndCharge());
+	AI->bTargetVisible = true;
+	Combat->Phase = EPDHunterAttackPhase::Locked;
+	TestTrue(TEXT("다음 저격 고정을 시작하면 끝낸다"), AI->ShouldEndCharge());
+	Combat->Phase = EPDHunterAttackPhase::Idle;
+	AI->ChargeTarget.Reset();
+	return true;
+}
 #endif

@@ -112,6 +112,7 @@ protected:
 	friend class FPDHunterStateTreeTransitionTest;
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterSearchSweepTest;
+	friend class FPDHunterChargeTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -342,6 +343,32 @@ private:
 	bool bDisengageSpeedApplied = false;
 	float DisengageEndTime = 0.0f;
 	FAIRequestID DisengageMoveRequestID = FAIRequestID::InvalidRequest;
+	/** 저격 뒤 돌진: 표적이 이 거리 안이고 보이며 완전한 경로가 있으면 후딜 재배치 대신 표적에게 달려간다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.0", Units="cm"))
+	float ChargeMaxDistance = 2500.0f;
+	/** 돌진 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.1"))
+	float ChargeSpeedMultiplier = 1.6f;
+	/** 돌진이 이 시간을 넘으면 끝낸다. 표적이 샷건 꺼내는 거리(ShotgunEquipRange) 안에 들어와도 끝낸다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.1", Units="s"))
+	float ChargeMaxSeconds = 3.0f;
+	/** 돌진 중이면 끝 조건을 보고, 아니면 실제 저격 발사 신호를 받아 돌진을 시작한다. */
+	void UpdateCharge();
+	/** 경로 외의 돌진 시작 조건: 교전 중, 이탈·투척·덫 반응 아님, 현재 표적이 보이고 ShotgunEquipRange 밖 ChargeMaxDistance 안. */
+	bool CanCharge(const AActor& Target) const;
+	/** 표적까지 완전한 경로가 있으면 돌진 이동을 시작한다. */
+	bool BeginCharge(AActor& Target);
+	/** 경로 외의 돌진 끝 조건(이동 요청 교체는 UpdateCharge가 본다). */
+	bool ShouldEndCharge() const;
+	/** 돌진을 끝내고 속도를 돌린다. 남은 돌진 이동은 멈춘다. 돌진 중이 아니면 아무것도 하지 않는다. */
+	void EndCharge();
+	/** 걷기 속도에 돌진 배율을 곱하거나 되돌린다(이탈 속도와 같은 비율 방식). */
+	void SetChargeSpeed(bool bEnabled);
+	bool bCharging = false;
+	bool bChargeSpeedApplied = false;
+	float ChargeEndTime = 0.0f;
+	TWeakObjectPtr<AActor> ChargeTarget;
+	FAIRequestID ChargeMoveRequestID = FAIRequestID::InvalidRequest;
 	void BeginSearch();
 	void BeginReturn();
 	void FinishReturn();

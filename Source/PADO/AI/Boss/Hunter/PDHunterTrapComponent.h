@@ -152,6 +152,7 @@ private:
 	friend class FPDHunterTrapLandingRetryTest;
 	friend class FPDHunterShotgunGateTest;
 	friend class FPDHunterTrapDropTest;
+	friend class FPDHunterChargeTest;
 #endif
 	void CancelQuery();
 	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);

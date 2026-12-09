@@ -258,6 +258,7 @@ void UPDHunterCombatComponent::HandleShot(APDWorldItemActor* Item)
 	{
 		SetPhase(EPDHunterAttackPhase::Recovery, SniperRecoverySeconds);
 		RecoveryEndServerTime = PhaseEndServerTime;
+		bSniperShotSignal = true;
 	}
 	else if (Phase == EPDHunterAttackPhase::Shotgun)
 	{
@@ -289,6 +290,12 @@ void UPDHunterCombatComponent::ResetShotgunBurst()
 bool UPDHunterCombatComponent::IsShotgunLockedOut() const
 {
 	return ServerTime() < ShotgunLockoutEndServerTime;
+}
+bool UPDHunterCombatComponent::ConsumeSniperShotFired()
+{
+	const bool bFired = bSniperShotSignal;
+	bSniperShotSignal = false;
+	return bFired;
 }
 bool UPDHunterCombatComponent::ConsumeShotgunBurstEnded()
 {

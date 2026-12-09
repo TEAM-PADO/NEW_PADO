@@ -137,8 +137,9 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 	ClearTransitionSignals();
 	// 시작 상태 진입(이미 대기)과 같은 상태 재선택은 시작 동작을 다시 하지 않는다.
 	if (State == Previous) return true;
-	// 교전을 벗어나면 이탈을 끝내고 속도를 돌린다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
+	// 교전을 벗어나면 이탈·돌진을 끝내고 속도를 돌린다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
 	EndDisengage();
+	EndCharge();
 	// 수색을 벗어나면(재발견·귀환) 수색 이동·속도를 정리한다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
 	if (Previous == EPDHunterBehavior::Search) SearchSweep->EndSearch();
 	if (Previous == EPDHunterBehavior::Idle) SetPatrolSpeed(false);
@@ -361,10 +362,13 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	// 표적 상실·수색 완료가 이번 판단에서 정해졌으면 상태 진입 전이어도 공격하지 않는다.
 	// 이탈 중에는 투척도 공격도 쉰다(스나이퍼 고정·투척이 이탈 이동을 멈추지 않게). 샷건 재교전 금지 시간은 공격 컴포넌트가 센다.
 	AActor* ActionTarget = GetStepBehavior() == EPDHunterBehavior::Chase && !bDisengaging ? CurrentTarget.Get() : nullptr;
-	Hunter->GetTrapComponent()->UpdateThrow(ActionTarget);
+	// 돌진 중에는 투척하지 않는다(투척 동작이 이동을 멈춘다). 사격은 그대로 판단한다(8m 안이면 샷건).
+	Hunter->GetTrapComponent()->UpdateThrow(bCharging ? nullptr : ActionTarget);
 	Hunter->GetCombatComponent()->UpdateAttack(ActionTarget, bTargetVisible, DeltaSeconds, AttackRange);
 	// 샷건 교전이 이번 판단에서 한도로 끝났으면 이탈을 시작한다. 진행 중인 이탈은 끝 조건을 본다.
 	UpdateDisengage();
+	// 실제 저격 발사로 후딜이 시작됐으면 조건을 보고 돌진한다. 돌진하지 않으면 기존 후딜 재배치를 한다.
+	UpdateCharge();
 	UpdateRecoveryReposition();
 }
 
@@ -441,6 +445,12 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 				return;
 			}
 			EndDisengage();
+		}
+		// 돌진 중에는 사거리 안이어도 멈추지 않고 표적에게 달려간다. 끝 조건(8m·시간·덫 반응 등)은 UpdateCharge가 본다.
+		if (bCharging && !Hunter->GetCombatComponent()->GetTrapShotTarget())
+		{
+			SetFocalPoint(PDAIAim::GetPoint(*Target, NAME_None));
+			return;
 		}
 		// 덫에 붙잡힌 표적은 몸이 보여도 머리까지 사선이 막히면 쏠 수 없는 것으로 보고 사격 위치로 옮긴다.
 		if (Hunter->GetCombatComponent()->HasTrapShotFor(*Target)
@@ -902,7 +912,7 @@ void APDHunterAIController::UpdateRecoveryReposition()
 	// 첫 추적 조준은 기존대로 한다. 실제 발사로 시작한 후딜부터 다음 고정 직전까지 이동한다.
 	const bool bMovePhase = Combat->GetPhase() == EPDHunterAttackPhase::Recovery
 		|| (bSniperRepositionActive && Combat->IsTracking());
-	if (!bMovePhase || GetStepBehavior() != EPDHunterBehavior::Chase || !bTargetVisible || !Target
+	if (bCharging || !bMovePhase || GetStepBehavior() != EPDHunterBehavior::Chase || !bTargetVisible || !Target
 		|| Hunter->GetTrapComponent()->IsThrowing() || Combat->HasTrapShotFor(*Target)
 		|| Hunter->GetInventoryComponent()->GetSelectedEquipmentSlot() != Combat->SniperSlot
 		|| FVector::DistSquared(Hunter->GetActorLocation(), Target->GetActorLocation()) > FMath::Square(AttackRange))
@@ -972,6 +982,7 @@ bool APDHunterAIController::BeginDisengage(const AActor& Target)
 	FVector Goal;
 	// 갈 자리가 없으면(막다른 곳) 이탈하지 않는다. 샷건 재교전 금지는 그대로라 그 자리에서 스나이퍼로 싸운다.
 	if (!FindDisengageGoal(Target, Goal)) return false;
+	EndCharge();
 	MoveToGoal(Goal, 100.0f, nullptr, false);
 	if (!ActiveMoveRequestID.IsValid()) return false;
 	bDisengaging = true;
@@ -994,6 +1005,82 @@ void APDHunterAIController::EndDisengage()
 	// 시간 초과·상태 전환으로 끝나면 남은 이탈 이동을 멈춘다. 다음 판단부터 기존 추격·사격 규칙을 따른다.
 	if (DisengageMoveRequestID.IsValid() && DisengageMoveRequestID == ActiveMoveRequestID) StopMovement();
 	DisengageMoveRequestID = FAIRequestID::InvalidRequest;
+}
+
+void APDHunterAIController::UpdateCharge()
+{
+	// 신호는 판단마다 비운다(돌진하지 못한 발사의 신호가 나중에 돌진을 시작하지 않게).
+	const bool bShotFired = Hunter->GetCombatComponent()->ConsumeSniperShotFired();
+	if (bCharging)
+	{
+		// 도착·실패·다른 이동으로 교체(이동 요청이 바뀜)돼도 끝낸다.
+		if (ShouldEndCharge() || !ChargeMoveRequestID.IsValid() || ChargeMoveRequestID != ActiveMoveRequestID) EndCharge();
+		return;
+	}
+	AActor* Target = CurrentTarget.Get();
+	if (bShotFired && Target && CanCharge(*Target)) BeginCharge(*Target);
+}
+
+bool APDHunterAIController::CanCharge(const AActor& Target) const
+{
+	const auto* Combat = Hunter->GetCombatComponent();
+	if (GetStepBehavior() != EPDHunterBehavior::Chase || bDisengaging || !bTargetVisible || &Target != CurrentTarget.Get()
+		|| Combat->GetTrapShotTarget() || Hunter->GetTrapComponent()->IsThrowing()) return false;
+	const float DistanceSquared = FVector::DistSquared(Hunter->GetActorLocation(), Target.GetActorLocation());
+	return DistanceSquared <= FMath::Square(ChargeMaxDistance) && DistanceSquared > FMath::Square(Combat->ShotgunEquipRange);
+}
+
+bool APDHunterAIController::BeginCharge(AActor& Target)
+{
+	// 표적까지 완전한 경로가 없으면(막힌 곳·다른 층) 돌진하지 않고 기존 후딜 재배치를 한다.
+	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	FNavLocation Goal;
+	if (!Nav || !Nav->ProjectPointToNavigation(Target.GetActorLocation(), Goal, FVector(100.0f, 100.0f, 250.0f))
+		|| !FindCompletePath(Goal.Location)) return false;
+	MoveToGoal(Goal.Location, 100.0f, &Target, false);
+	if (!ActiveMoveRequestID.IsValid()) return false;
+	bCharging = true;
+	ChargeTarget = &Target;
+	ChargeMoveRequestID = ActiveMoveRequestID;
+	ChargeEndTime = BehaviorTime + ChargeMaxSeconds;
+	// 후딜 재배치 이동으로 보지 않는다(재배치 정리가 이 이동을 멈추지 않게).
+	RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
+	bSniperRepositionActive = false;
+	SetChargeSpeed(true);
+	SetFocalPoint(PDAIAim::GetPoint(Target, NAME_None));
+	Hunter->PlayVoice(EPDHunterVoice::Charge);
+	return true;
+}
+
+bool APDHunterAIController::ShouldEndCharge() const
+{
+	const AActor* Target = ChargeTarget.Get();
+	const auto* Combat = Hunter->GetCombatComponent();
+	// 교전 이탈, 표적 바뀜·놓침, 시간 초과, 덫 반응(헤드샷이 먼저), 다음 저격 고정, 투척, 샷건 꺼내는 거리 도달.
+	return GetStepBehavior() != EPDHunterBehavior::Chase || !Target || Target != CurrentTarget.Get() || !bTargetVisible
+		|| BehaviorTime >= ChargeEndTime || Combat->GetTrapShotTarget() || Combat->GetPhase() == EPDHunterAttackPhase::Locked
+		|| Hunter->GetTrapComponent()->IsThrowing()
+		|| FVector::DistSquared(Hunter->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(Combat->ShotgunEquipRange);
+}
+
+void APDHunterAIController::EndCharge()
+{
+	if (!bCharging) return;
+	bCharging = false;
+	SetChargeSpeed(false);
+	ChargeTarget.Reset();
+	// 남은 돌진 이동을 멈춘다. 다음 판단부터 기존 추격·사격 규칙(8m 안이면 샷건)을 따른다.
+	if (ChargeMoveRequestID.IsValid() && ChargeMoveRequestID == ActiveMoveRequestID) StopMovement();
+	ChargeMoveRequestID = FAIRequestID::InvalidRequest;
+}
+
+void APDHunterAIController::SetChargeSpeed(const bool bEnabled)
+{
+	if (!Hunter.IsValid() || bEnabled == bChargeSpeedApplied) return;
+	UCharacterMovementComponent* Movement = Hunter->GetCharacterMovement();
+	const float Multiplier = FMath::Max(0.1f, ChargeSpeedMultiplier);
+	Movement->MaxWalkSpeed = bEnabled ? Movement->MaxWalkSpeed * Multiplier : Movement->MaxWalkSpeed / Multiplier;
+	bChargeSpeedApplied = bEnabled;
 }
 
 bool APDHunterAIController::FindDisengageGoal(const AActor& Target, FVector& OutGoal) const
@@ -1156,6 +1243,7 @@ void APDHunterAIController::StopBehavior()
 	if (Behavior == EPDHunterBehavior::Stopped) return;
 	SearchSweep->EndSearch();
 	EndDisengage();
+	EndCharge();
 	SetPatrolSpeed(false);
 	Behavior = EPDHunterBehavior::Stopped;
 	StateTreeAI->StopLogic(TEXT("Hunter stopped"));

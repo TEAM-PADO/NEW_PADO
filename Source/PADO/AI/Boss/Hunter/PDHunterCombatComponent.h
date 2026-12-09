@@ -39,6 +39,8 @@ public:
 	bool IsInRecoveryDelay() const;
 	/** 샷건 교전이 한도(발 수·시간)로 끝났다는 신호를 한 번만 돌려준다. 컨트롤러가 이탈을 시작할 때 쓴다. */
 	bool ConsumeShotgunBurstEnded();
+	/** 스나이퍼가 실제로 발사돼 후딜이 시작됐다는 신호를 한 번만 돌려준다. 컨트롤러가 돌진을 판단할 때 쓴다. */
+	bool ConsumeSniperShotFired();
 	/** 샷건 교전이 끝난 뒤 샷건을 다시 꺼내지 않는 동안이다(거리와 상관없이 스나이퍼). */
 	bool IsShotgunLockedOut() const;
 	/**
@@ -140,6 +142,7 @@ private:
 	int32 ShotgunBurstShotCount = 0;
 	float ShotgunLockoutEndServerTime = 0.f;
 	bool bShotgunBurstEndedSignal = false;
+	bool bSniperShotSignal = false;
 	FDelegateHandle ShotHandle;
 	/** 차례를 기다리는 덫 반응 사격. */
 	TArray<TWeakObjectPtr<APDHunterTrap>> TrapShots;
@@ -152,5 +155,6 @@ private:
 	friend class FPDHunterTrapShotTest;
 	friend class FPDHunterShotgunBurstTest;
 	friend class FPDHunterHolsteredReloadTest;
+	friend class FPDHunterChargeTest;
 #endif
 };
