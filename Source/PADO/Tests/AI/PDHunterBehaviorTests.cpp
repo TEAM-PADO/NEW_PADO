@@ -919,18 +919,17 @@ bool FPDHunterTargetPriorityTest::RunTest(const FString& Parameters)
 	Run(ABC, 1.0f);
 	TestTrue(TEXT("덫 처리 뒤 현재 상황으로 재평가"), IsTarget(B));
 
-	// 진행 중인 일반 고정 사격은 덫 발동이 끊지 않는다. 고정 사격이 끝난 판단에서 덫 요청을 적용한다.
+	// 아직 쏘지 않은 일반 고정 사격은 덫 발동이 끊는다(덫에 걸리기 전 위치를 겨눈 사격). 덫 표적으로 바로 바꾼다.
 	Combat->Phase = EPDHunterAttackPhase::Locked;
 	Combat->PhaseEndServerTime = 1.0e9f;
 	TrapA->CapturedPlayer = A;
 	Combat->QueueTrapShot(*TrapA);
-	Run(ABC, 1.0f);
-	TestTrue(TEXT("고정 사격 중 덫 발동으로 표적을 바꾸지 않음"), IsTarget(B));
-	TestEqual(TEXT("고정 사격 중 덫 발동으로 사격을 끊지 않음"), Combat->GetPhase(), EPDHunterAttackPhase::Locked);
-	Combat->Phase = EPDHunterAttackPhase::Idle;
-	Run(ABC, 0.1f);
-	TestTrue(TEXT("고정 사격 뒤 덫 요청 적용"), IsTarget(A));
+	Run(ABC, 0.2f);
+	TestTrue(TEXT("고정 사격 중 덫 발동으로 덫 표적 전환"), IsTarget(A));
+	TestFalse(TEXT("덫 발동이 일반 고정 사격을 취소"), Combat->GetPhase() == EPDHunterAttackPhase::Locked && !Combat->bTrapShot);
 	TrapA->CapturedPlayer = nullptr;
+	Combat->StopAttack();
+	Combat->PhaseEndServerTime = Combat->RecoveryEndServerTime = 0.0f;
 
 	// 표적 무효화는 최소 유지시간을 기다리지 않는다. 고정 사격 중이면 기존 규칙대로 사격을 취소한다.
 	AI->TargetHoldEndTime = AI->BehaviorTime + 10.0f;

@@ -45,6 +45,9 @@ bool FPDHunterShotgunGateTest::RunTest(const FString& Parameters)
 	Hunter->InitializeForRaid(1);
 	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
 	auto* Combat = Hunter->GetCombatComponent();
+	// 이 시험은 몸 정렬·투척 차단만 본다. 샷건 교전 한도(발 수·시간)는 PADO.AI.Hunter.ShotgunBurst에서 본다.
+	Combat->ShotgunBurstShots = 1000;
+	Combat->ShotgunBurstSeconds = 1000.f;
 	auto* Traps = Hunter->GetTrapComponent();
 	auto* Inventory = Hunter->GetInventoryComponent();
 

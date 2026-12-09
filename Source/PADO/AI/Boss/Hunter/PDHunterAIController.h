@@ -322,6 +322,26 @@ private:
 	void UpdateRecoveryReposition();
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.0", Units="cm"))
 	float PreferredSniperDistance = 2000.0f;
+	/** 샷건 교전이 끝나면 대상에게서 PreferredSniperDistance 떨어진 자리로 이탈한다. 그 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.1"))
+	float DisengageSpeedMultiplier = 1.3f;
+	/** 이탈 이동이 이 시간을 넘으면 도착하지 못해도 끝내고 기존 추격·사격 규칙으로 돌아온다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.1", Units="s"))
+	float DisengageMaxSeconds = 4.0f;
+	/** 이탈 중이면 끝 조건을 보고, 아니면 샷건 교전 종료 신호를 받아 이탈을 시작한다. */
+	void UpdateDisengage();
+	/** 이탈 자리를 찾아 이동을 시작한다. 자리가 없으면 이탈하지 않는다. */
+	bool BeginDisengage(const AActor& Target);
+	/** 이탈을 끝내고 속도를 돌린다. 남은 이탈 이동은 멈춘다. 이탈 중이 아니면 아무것도 하지 않는다. */
+	void EndDisengage();
+	/** 대상 반대쪽(좌우 90°까지)으로 대상에게서 PreferredSniperDistance 떨어진 자리 중 NavMesh 위이고 완전한 경로가 있는 첫 자리. */
+	bool FindDisengageGoal(const AActor& Target, FVector& OutGoal) const;
+	/** 걷기 속도에 이탈 배율을 곱하거나 되돌린다. 이동 속도 효과와 같은 비율 방식이라 그 효과를 지우지 않는다. */
+	void SetDisengageSpeed(bool bEnabled);
+	bool bDisengaging = false;
+	bool bDisengageSpeedApplied = false;
+	float DisengageEndTime = 0.0f;
+	FAIRequestID DisengageMoveRequestID = FAIRequestID::InvalidRequest;
 	void BeginSearch();
 	void BeginReturn();
 	void FinishReturn();
