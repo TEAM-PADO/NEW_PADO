@@ -44,7 +44,9 @@ enum class EPDHunterVoice : uint8
 	/** 유효 피격 */
 	Hit,
 	/** 헌터 사망 */
-	Death
+	Death,
+	/** 저격 뒤 표적에게 돌진 시작 */
+	Charge
 };
 
 USTRUCT(BlueprintType)
@@ -101,6 +103,8 @@ protected:
 	friend class FPDHunterStateTreeTransitionTest;
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterSearchSweepTest;
+	friend class FPDHunterChargeTest;
+	friend class FPDHunterHitAwarenessTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;

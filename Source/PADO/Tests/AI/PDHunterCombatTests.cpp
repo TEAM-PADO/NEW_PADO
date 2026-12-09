@@ -154,6 +154,9 @@ bool FPDHunterWeaponSwitchTest::RunTest(const FString& Parameters)
 	Hunter->InitializeForRaid(1);
 	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
 	auto* Combat = Hunter->GetCombatComponent();
+	// 이 시험은 거리별 무기 선택과 발 간격만 본다. 샷건 교전 한도(발 수·시간)는 PADO.AI.Hunter.ShotgunBurst에서 본다.
+	Combat->ShotgunBurstShots = 1000;
+	Combat->ShotgunBurstSeconds = 1000.f;
 	auto* Inventory = Hunter->GetInventoryComponent();
 	auto MakeWeapon = [&](const FGameplayTag ItemId, const int32 Capacity, const EPDFireMode Mode, const float Interval)
 	{
@@ -567,6 +570,285 @@ bool FPDHunterTrapShotTest::RunTest(const FString& Parameters)
 	Advance(PlayerA, .9f);
 	TestEqual(TEXT("Released trap shot never fires"), Ammo(), 2);
 	TestTrue(TEXT("Released request is skipped and the next trap is next"), Combat->GetTrapShotTarget() == PlayerB);
+
+	// 후딜 중이어도 덫 반응은 기다리지 않는다(속박된 표적은 반격할 수 없다).
+	Combat->StopAttack();
+	Combat->Phase = EPDHunterAttackPhase::Recovery;
+	Combat->PhaseEndServerTime = Combat->RecoveryEndServerTime = Combat->ServerTime() + 100.f;
+	Advance(PlayerB, .1f);
+	TestTrue(TEXT("Trap shot does not wait for recovery"), Combat->bTrapShot && Combat->GetPhase() == EPDHunterAttackPhase::Locked);
+	TrapB->CapturedPlayer = nullptr;
+	Advance(PlayerB, .1f);
+
+	// 아직 쏘지 않은 일반 고정은 같은 표적의 덫 발동이 취소하고 덫 고정으로 바꾼다.
+	Combat->StopAttack();
+	Combat->PhaseEndServerTime = Combat->RecoveryEndServerTime = 0.f;
+	Combat->AttackTarget = PlayerA;
+	Combat->Phase = EPDHunterAttackPhase::Locked;
+	Combat->PhaseEndServerTime = Combat->ServerTime() + 100.f;
+	TrapA->CapturedPlayer = PlayerA;
+	Combat->QueueTrapShot(*TrapA);
+	TestTrue(TEXT("Normal lock yields to a waiting trap"), Combat->IsLockYieldingToTrap());
+	Advance(PlayerA, .1f);
+	TestTrue(TEXT("Trap lock replaces the normal lock"), Combat->bTrapShot && Combat->HasTrapShotFor(*PlayerA));
+	TestTrue(TEXT("Trap lock fires within the trap lock time"), Combat->PhaseEndServerTime <= Combat->ServerTime() + Combat->TrapLockSeconds + .01f);
+	return true;
+}
+
+/**
+ * 샷건 교전 한도: 6발(탄창 1개)을 쏘면 방아쇠를 놓고 이탈 신호를 한 번 낸다. 이후 3초 동안은 가까워도 스나이퍼를 쓰고,
+ * 금지가 끝나면 다시 샷건을 쓴다. 시간 한도(여기서는 2초로 줄여 확인)에 먼저 닿아도 같다. 표적이 없으면 교전 기록을 지운다.
+ * 한계: 공격 컴포넌트만 돌린다. 이탈 이동(NavMesh 경로·1.3배 속도)은 시험 월드에 NavMesh가 없어 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterShotgunBurstTest, "PADO.AI.Hunter.ShotgunBurst",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterShotgunBurstTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	if (!TestTrue(TEXT("Test hand attachment"), PDCharacterTestUtils::ConfigureHolderSocket(Hunter))) return false;
+	Hunter->InitializeAbilitySystem(Cast<UPDAbilitySystemComponent>(Hunter->GetAbilitySystemComponent()), Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	auto* Combat = Hunter->GetCombatComponent();
+	auto* Inventory = Hunter->GetInventoryComponent();
+	auto MakeWeapon = [&](const FGameplayTag ItemId, const int32 Capacity, const EPDFireMode Mode, const float Interval)
+	{
+		auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(World, Capacity);
+		Definition->ItemId = ItemId;
+		auto* Fire = NewObject<UPDFireActionDefinition>(Definition);
+		Fire->FireMode = Mode;
+		Fire->ShotInterval = Interval;
+		Fire->ActionTargeting = NewObject<UPDSelfTargeting>(Fire);
+		auto& Hook = Fire->ActionHooks.AddDefaulted_GetRef();
+		Hook.HookTag = TAG_PD_ActionHook_OnExecuteStart;
+		Hook.Fragments.Add(NewObject<UPDConsumeMagazineAmmoFragment>(Fire));
+		Definition->UseAction = Fire;
+		return Definition;
+	};
+	// 실제 사냥꾼 샷건처럼 6발 탄창을 0.8초마다 쏜다. 스나이퍼는 탄을 넉넉히 넣는다.
+	auto* Shotgun = MakeWeapon(TAG_PD_Item_Id_Weapon_AssaultRifle, 6, EPDFireMode::Automatic, .8f);
+	auto* Sniper = MakeWeapon(TAG_PD_Item_Id_Weapon_SniperRifle, 10, EPDFireMode::SemiAutomatic, .1f);
+	auto* Catalog = NewObject<UPDItemCatalog>(); FString Error;
+	if (!TestTrue(*Error, Catalog->Initialize({Shotgun, Sniper}, Error))) return false;
+	Inventory->SetCatalogOverride(Catalog);
+	auto Snapshot = Inventory->MakeSnapshot();
+	auto AddEquipment = [&](const int32 Slot, const UPDItemDefinition& Definition, const int32 Loaded)
+	{
+		auto& Entry = Snapshot.Equipment.AddDefaulted_GetRef();
+		Entry.SlotIndex = Slot;
+		Entry.Item = FPDItemInstance::MakeNew(Definition.ItemId, 1);
+		Entry.Item.LoadedAmmo = Loaded;
+	};
+	AddEquipment(0, *Shotgun, 6);
+	AddEquipment(1, *Sniper, 10);
+	if (!TestTrue(*Error, Inventory->ServerApplySnapshot(Snapshot, Error))) return false;
+	auto* Target = World->SpawnActor<AActor>();
+	auto* Root = NewObject<USceneComponent>(Target);
+	Target->SetRootComponent(Root); Root->RegisterComponent();
+	Target->SetActorLocation(FVector(600, 0, 0));
+
+	int32 ShotgunShots = 0;
+	const FDelegateHandle ShotHandle = Hunter->GetHeldItemComponent()->OnLocalShotFired.AddLambda(
+		[&](APDWorldItemActor* Item) { ShotgunShots += Item->GetItemDefinition() == Shotgun; });
+	ON_SCOPE_EXIT { Hunter->GetHeldItemComponent()->OnLocalShotFired.Remove(ShotHandle); };
+	auto Now = [World] { return static_cast<float>(World->GetTimeSeconds()); };
+	int32 EndSignals = 0;
+	auto Advance = [&](const float Seconds)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Seconds * 10.f); ++I)
+		{
+			++GFrameCounter;
+			World->Tick(LEVELTICK_TimeOnly, .1f);
+			World->GetTimerManager().Tick(.1f);
+			Combat->UpdateAttack(Target, true, .1f, 3000.f);
+			// 컨트롤러처럼 판단마다 종료 신호를 가져간다.
+			EndSignals += Combat->ConsumeShotgunBurstEnded();
+		}
+	};
+	// 서버 시각 0을 피해서 시작한다.
+	Advance(.5f);
+	Inventory->ServerSelectEquipmentSlot(0);
+
+	// 1) 발 수 한도: 6발을 쏘면 다음 판단에서 놓고 신호를 한 번 낸다.
+	Advance(.1f);
+	TestEqual(TEXT("Shotgun engages at 6m"), Combat->GetPhase(), EPDHunterAttackPhase::Shotgun);
+	for (int32 I = 0; I < 60 && EndSignals == 0; ++I) Advance(.1f);
+	TestEqual(TEXT("Burst ends after six shots"), ShotgunShots, 6);
+	TestEqual(TEXT("Burst end signals once"), EndSignals, 1);
+	TestFalse(TEXT("Trigger released at the burst end"), Combat->bTriggerHeld);
+	TestTrue(TEXT("Shotgun is locked out after the burst"), Combat->IsShotgunLockedOut());
+	const float BurstEnd = Now();
+
+	// 2) 재교전 금지(3초): 6m여도 스나이퍼를 쓰고 샷건을 쏘지 않는다. 신호는 다시 나지 않는다.
+	Advance(1.0f);
+	TestEqual(TEXT("Sniper is selected during the lockout"), Inventory->GetSelectedEquipmentSlot(), 1);
+	TestTrue(TEXT("Sniper attack runs during the lockout"), Combat->GetPhase() != EPDHunterAttackPhase::Shotgun
+		&& Combat->GetPhase() != EPDHunterAttackPhase::Idle);
+	while (Now() + .1f <= BurstEnd + Combat->ShotgunLockoutSeconds - .05f) Advance(.1f);
+	TestEqual(TEXT("No shotgun shot during the lockout"), ShotgunShots, 6);
+	TestEqual(TEXT("No new end signal during the lockout"), EndSignals, 1);
+
+	// 3) 금지가 끝나면(스나이퍼 후딜이 남아 있으면 그 뒤) 다시 샷건을 쓴다. 시간 한도를 2초로 줄여 먼저 닿게 한다.
+	Combat->ShotgunBurstSeconds = 2.f;
+	for (int32 I = 0; I < 60 && Combat->GetPhase() != EPDHunterAttackPhase::Shotgun; ++I) Advance(.1f);
+	TestFalse(TEXT("Lockout is over"), Combat->IsShotgunLockedOut());
+	TestEqual(TEXT("Shotgun again after the lockout"), Combat->GetPhase(), EPDHunterAttackPhase::Shotgun);
+	const float SecondBurstStart = Now();
+	const int32 ShotsBeforeSecond = ShotgunShots;
+	for (int32 I = 0; I < 40 && EndSignals == 1; ++I) Advance(.1f);
+	TestEqual(TEXT("Time limit ends the second burst"), EndSignals, 2);
+	TestTrue(TEXT("Time limit hits at about 2 seconds"), FMath::IsNearlyEqual(Now() - SecondBurstStart, 2.f, .25f));
+	TestTrue(TEXT("Time-limited burst fired fewer than six shots"), ShotgunShots - ShotsBeforeSecond < 6);
+
+	// 4) 표적이 없으면 교전 기록을 지운다(다음 교전은 새로 센다).
+	Combat->UpdateAttack(nullptr, false, 0.f, 3000.f);
+	TestFalse(TEXT("No target clears the burst"), Combat->bShotgunBurstActive);
+	TestFalse(TEXT("No target clears a pending signal"), Combat->ConsumeShotgunBurstEnded());
+	return true;
+}
+
+/**
+ * 넣어 둔 무기 자동 장전: 손에 없는 빈 무기는 HolsteredReloadSeconds 뒤 동작 없이 가득 찬다. 손에 든 빈 무기는
+ * 이 규칙으로 채우지 않는다. 꺼냈다 다시 넣으면 처음부터 센다.
+ * 한계: 인벤토리 탄을 쓰지 않는 시험 무기만 본다(실제 사냥꾼 무기의 탄 규격은 PIE로 확인).
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterHolsteredReloadTest, "PADO.AI.Hunter.HolsteredReload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterHolsteredReloadTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	if (!TestTrue(TEXT("Test hand attachment"), PDCharacterTestUtils::ConfigureHolderSocket(Hunter))) return false;
+	Hunter->InitializeAbilitySystem(Cast<UPDAbilitySystemComponent>(Hunter->GetAbilitySystemComponent()), Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	auto* Combat = Hunter->GetCombatComponent();
+	auto* Inventory = Hunter->GetInventoryComponent();
+	auto MakeWeapon = [&](const FGameplayTag ItemId, const int32 Capacity)
+	{
+		auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(World, Capacity);
+		Definition->ItemId = ItemId;
+		return Definition;
+	};
+	auto* Shotgun = MakeWeapon(TAG_PD_Item_Id_Weapon_AssaultRifle, 6);
+	auto* Sniper = MakeWeapon(TAG_PD_Item_Id_Weapon_SniperRifle, 5);
+	auto* Catalog = NewObject<UPDItemCatalog>(); FString Error;
+	if (!TestTrue(*Error, Catalog->Initialize({Shotgun, Sniper}, Error))) return false;
+	Inventory->SetCatalogOverride(Catalog);
+	auto Snapshot = Inventory->MakeSnapshot();
+	auto AddEquipment = [&](const int32 Slot, const UPDItemDefinition& Definition)
+	{
+		auto& Entry = Snapshot.Equipment.AddDefaulted_GetRef();
+		Entry.SlotIndex = Slot;
+		Entry.Item = FPDItemInstance::MakeNew(Definition.ItemId, 1);
+		Entry.Item.LoadedAmmo = 0;
+	};
+	AddEquipment(Combat->ShotgunSlot, *Shotgun);
+	AddEquipment(Combat->SniperSlot, *Sniper);
+	if (!TestTrue(*Error, Inventory->ServerApplySnapshot(Snapshot, Error))) return false;
+	auto Loaded = [&](const int32 Slot)
+	{
+		FPDItemInstance Item;
+		return Inventory->GetEquippedItem(Slot, Item) ? Item.LoadedAmmo : -1;
+	};
+	auto Advance = [&](const float Seconds)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Seconds * 10.f); ++I)
+		{
+			++GFrameCounter;
+			World->Tick(LEVELTICK_TimeOnly, .1f);
+			World->GetTimerManager().Tick(.1f);
+			Combat->UpdateAttack(nullptr, false, .1f, 3000.f);
+		}
+	};
+	Combat->HolsteredReloadSeconds = 2.f;
+	Inventory->ServerSelectEquipmentSlot(Combat->SniperSlot);
+	Advance(.5f);
+	TestEqual(TEXT("Held empty sniper is not auto-filled"), Loaded(Combat->SniperSlot), 0);
+
+	// 넣어 둔 빈 샷건: 2초가 되기 전에는 비어 있고, 지나면 가득 찬다.
+	Advance(1.2f);
+	TestEqual(TEXT("Holstered shotgun waits for the refill time"), Loaded(Combat->ShotgunSlot), 0);
+	Advance(.6f);
+	TestEqual(TEXT("Holstered shotgun is refilled"), Loaded(Combat->ShotgunSlot), 6);
+	TestEqual(TEXT("Held sniper is still empty"), Loaded(Combat->SniperSlot), 0);
+
+	// 빈 스나이퍼를 넣으면 그때부터 센다.
+	Inventory->ServerSelectEquipmentSlot(Combat->ShotgunSlot);
+	Advance(1.5f);
+	TestEqual(TEXT("Holstered sniper waits for the refill time"), Loaded(Combat->SniperSlot), 0);
+	Advance(.8f);
+	TestEqual(TEXT("Holstered sniper is refilled"), Loaded(Combat->SniperSlot), 5);
+	return true;
+}
+
+/**
+ * 발밑 덫: 투척 쿨타임과 무관하게 발밑에 1개를 놓는다. 가까운 덫이 있으면 놓지 않고, 상한에서는 가장 오래된 미발동 활성 덫만
+ * 교체하며(없으면 놓지 않음), 착지 실패가 투척 재시도(쿨타임 반환)에 세지 않는다.
+ * 한계: 월드는 시간만 흐르므로 덫은 비행 상태로 남는다. 실제 착지·활성화와 이탈 중 호출은 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTrapDropTest, "PADO.AI.Hunter.TrapDrop",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterTrapDropTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	UPDHunterTrapComponent* Traps = Hunter->GetTrapComponent();
+	Traps->TrapQuery = nullptr;
+	const int32 Limit = Traps->GetTrapLimit();
+
+	// 투척 쿨타임 중이어도 놓는다. 쿨타임은 바꾸지 않는다.
+	Traps->NextThrowTime = World->GetTimeSeconds() + 100.0f;
+	const float Cooldown = Traps->NextThrowTime;
+	TestTrue(TEXT("Drop ignores the throw cooldown"), Traps->DropTrapAtFeet());
+	TestEqual(TEXT("Drop does not change the throw cooldown"), Traps->NextThrowTime, Cooldown);
+	TestEqual(TEXT("Dropped trap is counted"), Traps->CountTraps(), 1);
+	APDHunterTrap* First = Traps->Traps[0].Get();
+
+	// 같은 자리에서는 다시 놓지 않는다.
+	TestFalse(TEXT("No drop on top of another trap"), Traps->DropTrapAtFeet());
+
+	// 발밑 덫의 착지 실패는 투척 재시도에 세지 않는다.
+	Traps->NotifyTrapLanded(*First, false, FVector::ZeroVector);
+	TestEqual(TEXT("Dropped landing failure keeps the cooldown"), Traps->NextThrowTime, Cooldown);
+	TestEqual(TEXT("Dropped landing failure is not a throw failure"), Traps->ConsecutiveLandingFailures, 0);
+	TestTrue(TEXT("Dropped landing failure marks no failed spot"), Traps->FailedSpots.IsEmpty());
+
+	// 상한: 비행 중인 덫만 있으면 교체하지 않고 놓지 않는다.
+	auto MoveAway = [&](const float X) { Hunter->SetActorLocation(FVector(X, 0, 0)); };
+	for (int32 I = Traps->CountTraps(); I < Limit; ++I)
+	{
+		MoveAway(1000.0f * (I + 1));
+		Traps->DropTrapAtFeet();
+	}
+	TestEqual(TEXT("Traps reach the limit"), Traps->CountTraps(), Limit);
+	MoveAway(-5000.0f);
+	TestFalse(TEXT("No drop at the limit without an armed trap"), Traps->DropTrapAtFeet());
+	// 가장 오래된 활성 덫이 있으면 그 덫을 교체한다.
+	First->State = EPDHunterTrapState::Armed;
+	TestTrue(TEXT("Drop at the limit replaces the oldest armed trap"), Traps->DropTrapAtFeet());
+	TestTrue(TEXT("Oldest armed trap is removed"), !IsValid(First) || First->IsActorBeingDestroyed());
+	TestEqual(TEXT("Count stays at the limit"), Traps->CountTraps(), Limit);
 	return true;
 }
 
@@ -719,6 +1001,108 @@ bool FPDHunterTrapThrowTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Raid end stops throwing"), Traps->IsThrowing());
 	TestEqual(TEXT("Raid end resets the throw cycle"), Traps->NextThrowTime, 0.0f);
 	for (APDHunterTrap* Trap : Before) if (IsValid(Trap)) Trap->CapturedPlayer = nullptr;
+	return true;
+}
+
+/**
+ * 덫 착지 실패 시 재투척: 실패하면 쿨타임 대신 1.5초 뒤 다시 던지고, 실패 지점 주변 후보는 고르지 않는다.
+ * 연속 실패가 상한(2)을 넘으면 보통 쿨타임을 그대로 두고, 성공 착지 하나로 연속 수를 지운다. 레이드 종료 시 기록도 지운다.
+ * 한계: 실제 비행·착지는 돌리지 않고(시간만 흐르는 월드) 착지 결과 알림을 직접 부른다. 덫 쪽 알림 연결은 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTrapLandingRetryTest, "PADO.AI.Hunter.TrapLandingRetry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterTrapLandingRetryTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	UPDHunterTrapComponent* Traps = Hunter->GetTrapComponent();
+	Traps->TrapQuery = nullptr;
+	AActor* Floor = World->SpawnActor<AActor>();
+	auto* Box = NewObject<UBoxComponent>(Floor, TEXT("Floor"));
+	Box->SetBoxExtent(FVector(3000, 3000, 50));
+	Box->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Floor->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Floor->SetActorLocation(FVector(0, 0, -150));
+	ATPSCharacterBase* Player = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 0, -10));
+	if (!TestTrue(TEXT("Landing retry test actors"), Floor && Player)) return false;
+
+	// 표적이 서 있으므로 표적에 가까운 후보부터 고른다: (600,0) → (0,±600) → (-600,0).
+	const TArray<FVector> Candidates = {FVector(600, 0, -100), FVector(0, 600, -100), FVector(-600, 0, -100), FVector(0, -600, -100)};
+	auto Now = [World] { return static_cast<float>(World->GetTimeSeconds()); };
+	auto Step = [&](const bool bOffer)
+	{
+		++GFrameCounter;
+		World->Tick(LEVELTICK_TimeOnly, .1f);
+		if (bOffer)
+		{
+			Traps->QueryTarget = Player;
+			Traps->QueryLocations = Candidates;
+		}
+		Traps->UpdateThrow(Player);
+	};
+	auto RunUntilThrow = [&](const float Seconds)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Seconds * 10.f); ++I)
+		{
+			Step(true);
+			if (Traps->IsThrowing()) return true;
+		}
+		return false;
+	};
+	auto FinishThrow = [&] { for (int32 I = 0; I < 10 && Traps->IsThrowing(); ++I) Step(false); };
+
+	if (!TestTrue(TEXT("First throw"), RunUntilThrow(8.5f))) return false;
+	const FVector FirstGoal = Traps->ThrowGoal;
+	TestTrue(TEXT("First goal is the candidate nearest the target"), FirstGoal.Equals(Candidates[0]));
+	FinishThrow();
+	TestTrue(TEXT("Released trap starts the full cooldown"), Traps->NextThrowTime > Now() + 7.0f);
+
+	// 1번째 실패: 쿨타임 대신 1.5초 뒤 다시 던지고, 실패 지점 후보는 고르지 않는다.
+	Traps->NotifyTrapLanded(false, FirstGoal);
+	TestTrue(TEXT("Failure 1 refunds the cooldown"), Traps->NextThrowTime <= Now() + Traps->LandingFailRetrySeconds + KINDA_SMALL_NUMBER);
+	TestFalse(TEXT("No throw right after the failure"), RunUntilThrow(1.3f));
+	if (!TestTrue(TEXT("Retry throw after failure 1"), RunUntilThrow(0.5f))) return false;
+	TestFalse(TEXT("Retry avoids the failed spot"), Traps->ThrowGoal.Equals(FirstGoal));
+	const FVector SecondGoal = Traps->ThrowGoal;
+	FinishThrow();
+
+	// 2번째 실패까지는 빠른 재투척.
+	Traps->NotifyTrapLanded(false, SecondGoal);
+	if (!TestTrue(TEXT("Retry throw after failure 2"), RunUntilThrow(2.0f))) return false;
+	TestFalse(TEXT("Second retry avoids both failed spots"), Traps->ThrowGoal.Equals(FirstGoal) || Traps->ThrowGoal.Equals(SecondGoal));
+	const FVector ThirdGoal = Traps->ThrowGoal;
+	FinishThrow();
+
+	// 3번째 연속 실패는 상한을 넘으므로 보통 쿨타임을 그대로 둔다.
+	const float FullCooldown = Traps->NextThrowTime;
+	Traps->NotifyTrapLanded(false, ThirdGoal);
+	TestEqual(TEXT("Failure over the cap keeps the full cooldown"), Traps->NextThrowTime, FullCooldown);
+	TestTrue(TEXT("Full cooldown is still long"), Traps->NextThrowTime > Now() + 7.0f);
+
+	// 성공 착지는 연속 실패 수를 지운다. 이후 실패는 다시 빠른 재투척을 받는다.
+	Traps->NotifyTrapLanded(true, FVector(0, -600, -100));
+	TestEqual(TEXT("Successful landing clears the failure streak"), Traps->ConsecutiveLandingFailures, 0);
+	Traps->NotifyTrapLanded(false, FVector(0, -600, -100));
+	TestTrue(TEXT("Failure after a success refunds again"), Traps->NextThrowTime <= Now() + Traps->LandingFailRetrySeconds + KINDA_SMALL_NUMBER);
+
+	// 실패 지점 기록은 FailedSpotSeconds 뒤 풀린다.
+	TestTrue(TEXT("Failed spot is avoided now"), Traps->IsNearFailedSpot(FirstGoal));
+	Traps->FailedSpots[0].ExpireTime = Now();
+	TestFalse(TEXT("Expired failed spot is usable again"), Traps->IsNearFailedSpot(FirstGoal));
+
+	// 레이드 종료: 연속 실패 수와 실패 지점도 지운다.
+	Hunter->EndBossRaid();
+	TestEqual(TEXT("Raid end clears the failure streak"), Traps->ConsecutiveLandingFailures, 0);
+	TestEqual(TEXT("Raid end clears failed spots"), Traps->FailedSpots.Num(), 0);
 	return true;
 }
 #endif
