@@ -981,6 +981,8 @@ bool APDHunterAIController::BeginDisengage(const AActor& Target)
 	RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
 	SetDisengageSpeed(true);
 	SetFocalPoint(PDAIAim::GetPoint(Target, NAME_None));
+	// 이탈을 시작하는 자리에 덫을 남긴다(쫓아오는 플레이어용). 놓지 못해도 이탈은 그대로다.
+	Hunter->GetTrapComponent()->DropTrapAtFeet();
 	return true;
 }
 

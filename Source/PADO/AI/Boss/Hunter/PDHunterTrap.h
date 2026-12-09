@@ -1,5 +1,5 @@
 // 포함 기능
-// - 사냥꾼이 던지는 덫. 비행 → 착지 → 활성화 대기 1.5초 → 활성 → 발동(속박 최대 2초) → 제거
+// - 사냥꾼이 던지는 덫. 비행 → 착지 → 활성화 대기 0.5초 → 활성 → 발동(속박 최대 2초) → 제거
 // - 표시 메시(기본 Cube, BP에서 교체)와 판정 충돌(비행·총격 겸용 Body, 발동 Trigger) 분리
 // - 자체 ASC와 체력 60. 기존 총격 → 대상 ASC → 피해 GE 경로로 피해를 받고 체력 0이면 파괴
 // - 속박: 기존 UPDGE_MoveSpeedMultiplier를 배율 0으로 적용하고 State.Rooted를 부여. 걷기 속도만 제한한다.
@@ -145,7 +145,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="1.0"))
 	float MaxHealth = 60.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
-	float ArmSeconds = 1.5f;
+	float ArmSeconds = 0.5f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
 	float RootSeconds = 2.0f;
 	/** 속박 발동 순간 덫 위치에서 한 번 재생한다. */
@@ -249,6 +249,7 @@ private:
 	// 시험은 덫 효과 없이 붙잡은 플레이어만 바꿔 덫 반응 순서·해제를 확인한다.
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterTrapThrowTest;
+	friend class FPDHunterTrapDropTest;
 	friend class FPDHunterTrapShotTest;
 	friend class FPDHunterTrapLandingTest;
 #endif

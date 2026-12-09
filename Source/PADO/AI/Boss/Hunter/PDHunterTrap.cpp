@@ -303,7 +303,7 @@ void APDHunterTrap::HandleProjectileStop(const FHitResult& Hit)
 	UPDHunterTrapComponent* ThrowerTraps = Thrower ? Thrower->GetTrapComponent() : nullptr;
 	if (Result != EPDHunterTrapLandingResult::Valid)
 	{
-		if (ThrowerTraps) ThrowerTraps->NotifyTrapLanded(false, Hit.bBlockingHit ? FVector(Hit.ImpactPoint) : GetActorLocation());
+		if (ThrowerTraps) ThrowerTraps->NotifyTrapLanded(*this, false, Hit.bBlockingHit ? FVector(Hit.ImpactPoint) : GetActorLocation());
 		if (CVarHunterTrapLandingDebug.GetValueOnGameThread() > 0)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[HunterTrap] %s landing rejected: %s on %s"), *GetName(),
@@ -316,7 +316,7 @@ void APDHunterTrap::HandleProjectileStop(const FHitResult& Hit)
 	}
 	// 지지면 검사로 확인한 위치·기울기로 맞춘다(보정 폭은 Gap 이내).
 	SetActorLocationAndRotation(Landing.GetLocation(), Landing.GetRotation());
-	if (ThrowerTraps) ThrowerTraps->NotifyTrapLanded(true, Landing.GetLocation());
+	if (ThrowerTraps) ThrowerTraps->NotifyTrapLanded(*this, true, Landing.GetLocation());
 	SetState(EPDHunterTrapState::Arming);
 	GetWorldTimerManager().SetTimer(StateTimer, this, &ThisClass::Arm, ArmSeconds);
 }

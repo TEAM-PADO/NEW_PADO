@@ -212,11 +212,11 @@ bool FPDHunterTrapLandingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A valid landing starts arming"), Valid->GetTrapState(), EPDHunterTrapState::Arming);
 	TestTrue(TEXT("The landing is corrected onto the support"), Valid->GetActorLocation().Equals(FlatLanding.GetLocation(), 1.0f));
 	const float ArmingStartedAt = Valid->GetStateServerTime();
-	PDTestWorldUtils::AdvanceTimers(*World, 0.5f);
+	PDTestWorldUtils::AdvanceTimers(*World, Valid->ArmSeconds * 0.4f); // 활성화 전에 같은 정지 알림을 다시 보낸다.
 	Valid->HandleProjectileStop(FlatHit);
 	TestEqual(TEXT("A repeated stop keeps the state time"), Valid->GetStateServerTime(), ArmingStartedAt);
 	TestTrue(TEXT("A repeated stop does not restart arming"),
-		World->GetTimerManager().GetTimerRemaining(Valid->StateTimer) < Valid->ArmSeconds - 0.4f);
+		World->GetTimerManager().GetTimerRemaining(Valid->StateTimer) < Valid->ArmSeconds * 0.7f);
 
 	// 유효하지 않은 충돌: 활성화하지 않고 제거한다. 반복 알림도 다른 처리를 하지 않는다.
 	Invalid->HandleProjectileStop(BranchHit);

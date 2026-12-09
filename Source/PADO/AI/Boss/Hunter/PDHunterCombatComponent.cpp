@@ -157,12 +157,19 @@ bool UPDHunterCombatComponent::UpdateTrapShot(AActor& Target, const bool bVisibl
 			if (auto* AI = Cast<AAIController>(Hunter->GetController())) AI->SetFocalPoint(AimPoint);
 		}
 		if (ServerTime() < PhaseEndServerTime) return true;
-		bTrapShot = false; LockedTrap.Reset();
-		// 고정이 끝날 때까지 스나이퍼가 준비되지 않았거나 탄이 없으면 쏘지 않는다.
+		// 고정 시간(0.3초)이 꺼내기(0.4초)·재장전보다 짧을 수 있다. 속박이 이어지는 동안은 스나이퍼가 준비될 때까지 기다린다.
+		// 여기서 취소하면 덫 요청이 이미 대기열에서 빠져 다시 오지 않고, 샷건 거리면 샷건으로 돌아간다.
 		APDWorldItemActor* Weapon = Control->GetHeldWeapon();
-		const auto* Magazine = Control->GetHeldMagazine();
+		auto* Magazine = Control->GetHeldMagazine();
+		if (Inventory->GetSelectedEquipmentSlot() != SniperSlot) Inventory->ServerSelectEquipmentSlot(SniperSlot);
 		if (Inventory->GetSelectedEquipmentSlot() != SniperSlot || !Weapon || !Hunter->GetHeldItemComponent()->IsReadyToUse(Weapon)
-			|| !Magazine || Magazine->IsReloading() || Magazine->GetCurrentMagazineAmmo() == 0) { StopAttack(); return true; }
+			|| !Magazine || Magazine->IsReloading()) return true;
+		if (Magazine->GetCurrentMagazineAmmo() == 0)
+		{
+			if (ServerTime() >= NextReloadAttempt) { Control->TryReload(); NextReloadAttempt = ServerTime() + .5f; }
+			return true;
+		}
+		bTrapShot = false; LockedTrap.Reset();
 		AttackWeapon = Weapon;
 		SetPhase(EPDHunterAttackPhase::Firing, .5f);
 		Control->PressTrigger(); Control->ReleaseTrigger();

@@ -795,6 +795,64 @@ bool FPDHunterHolsteredReloadTest::RunTest(const FString& Parameters)
 }
 
 /**
+ * 발밑 덫: 투척 쿨타임과 무관하게 발밑에 1개를 놓는다. 가까운 덫이 있으면 놓지 않고, 상한에서는 가장 오래된 미발동 활성 덫만
+ * 교체하며(없으면 놓지 않음), 착지 실패가 투척 재시도(쿨타임 반환)에 세지 않는다.
+ * 한계: 월드는 시간만 흐르므로 덫은 비행 상태로 남는다. 실제 착지·활성화와 이탈 중 호출은 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTrapDropTest, "PADO.AI.Hunter.TrapDrop",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterTrapDropTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	UPDHunterTrapComponent* Traps = Hunter->GetTrapComponent();
+	Traps->TrapQuery = nullptr;
+	const int32 Limit = Traps->GetTrapLimit();
+
+	// 투척 쿨타임 중이어도 놓는다. 쿨타임은 바꾸지 않는다.
+	Traps->NextThrowTime = World->GetTimeSeconds() + 100.0f;
+	const float Cooldown = Traps->NextThrowTime;
+	TestTrue(TEXT("Drop ignores the throw cooldown"), Traps->DropTrapAtFeet());
+	TestEqual(TEXT("Drop does not change the throw cooldown"), Traps->NextThrowTime, Cooldown);
+	TestEqual(TEXT("Dropped trap is counted"), Traps->CountTraps(), 1);
+	APDHunterTrap* First = Traps->Traps[0].Get();
+
+	// 같은 자리에서는 다시 놓지 않는다.
+	TestFalse(TEXT("No drop on top of another trap"), Traps->DropTrapAtFeet());
+
+	// 발밑 덫의 착지 실패는 투척 재시도에 세지 않는다.
+	Traps->NotifyTrapLanded(*First, false, FVector::ZeroVector);
+	TestEqual(TEXT("Dropped landing failure keeps the cooldown"), Traps->NextThrowTime, Cooldown);
+	TestEqual(TEXT("Dropped landing failure is not a throw failure"), Traps->ConsecutiveLandingFailures, 0);
+	TestTrue(TEXT("Dropped landing failure marks no failed spot"), Traps->FailedSpots.IsEmpty());
+
+	// 상한: 비행 중인 덫만 있으면 교체하지 않고 놓지 않는다.
+	auto MoveAway = [&](const float X) { Hunter->SetActorLocation(FVector(X, 0, 0)); };
+	for (int32 I = Traps->CountTraps(); I < Limit; ++I)
+	{
+		MoveAway(1000.0f * (I + 1));
+		Traps->DropTrapAtFeet();
+	}
+	TestEqual(TEXT("Traps reach the limit"), Traps->CountTraps(), Limit);
+	MoveAway(-5000.0f);
+	TestFalse(TEXT("No drop at the limit without an armed trap"), Traps->DropTrapAtFeet());
+	// 가장 오래된 활성 덫이 있으면 그 덫을 교체한다.
+	First->State = EPDHunterTrapState::Armed;
+	TestTrue(TEXT("Drop at the limit replaces the oldest armed trap"), Traps->DropTrapAtFeet());
+	TestTrue(TEXT("Oldest armed trap is removed"), !IsValid(First) || First->IsActorBeingDestroyed());
+	TestEqual(TEXT("Count stays at the limit"), Traps->CountTraps(), Limit);
+	return true;
+}
+
+/**
  * 덫 투척 상한과 교체: 시작 인원별 상한(4/6/8/10), 실제 생성만 쿨타임 갱신, 상한에서는 가장 오래된 미발동 활성 덫만 교체
  * (비행·활성화 대기·속박 중인 덫은 보호, 교체할 덫이 없으면 보류), 놓는 순간 교체 대상이 사라지면 생성·제거·쿨타임 모두 없음,
  * 놓기 전 취소는 생성으로 세지 않음, 레이드 종료 정리.

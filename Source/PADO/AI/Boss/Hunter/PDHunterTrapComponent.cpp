@@ -204,6 +204,7 @@ void UPDHunterTrapComponent::ClearTraps()
 		if (Trap.IsValid()) Trap->Destroy();
 	}
 	Traps.Reset();
+	DroppedTraps.Reset();
 	NextThrowTime = 0.0f;
 	NextQueryTime = 0.0f;
 	ConsecutiveLandingFailures = 0;
@@ -211,6 +212,47 @@ void UPDHunterTrapComponent::ClearTraps()
 	if (IsThrowing()) EndThrow();
 	// 사망·귀환·레이드 종료로 전부 정리하면 복귀 대기도 남기지 않는다.
 	WeaponReturnEndTime = 0.0f;
+}
+
+void UPDHunterTrapComponent::NotifyTrapLanded(const APDHunterTrap& Trap, const bool bLanded, const FVector& Location)
+{
+	// 발밑 덫은 투척 재시도(쿨타임 반환·실패 지점)와 무관하다.
+	const int32 Removed = DroppedTraps.RemoveAll([&Trap](const TWeakObjectPtr<APDHunterTrap>& Dropped) { return Dropped.Get() == &Trap; });
+	DroppedTraps.RemoveAll([](const TWeakObjectPtr<APDHunterTrap>& Dropped) { return !Dropped.IsValid(); });
+	if (Removed > 0) return;
+	NotifyTrapLanded(bLanded, Location);
+}
+
+bool UPDHunterTrapComponent::DropTrapAtFeet()
+{
+	if (!GetOwner()->HasAuthority() || !TrapClass) return false;
+	APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
+	const int32 Limit = GetTrapLimit();
+	if (Limit == INDEX_NONE) return false;
+	const FVector Feet = Hunter->GetNavAgentLocation();
+	// 이미 놓인 덫과 겹치게 놓지 않는다.
+	CountTraps();
+	for (const TWeakObjectPtr<APDHunterTrap>& Trap : Traps)
+	{
+		if (FVector::DistSquared2D(Trap->GetActorLocation(), Feet) < FMath::Square(DropMinSpacing)) return false;
+	}
+	APDHunterTrap* Replaced = nullptr;
+	if (Traps.Num() >= Limit)
+	{
+		Replaced = FindReplaceableTrap();
+		if (!Replaced) return false;
+	}
+	// 캡슐 중심에서 바로 아래로 떨어뜨린다. 착지 판정·활성화는 던진 덫과 같은 경로다(사냥꾼은 그동안 계속 이동).
+	const FTransform Start(Hunter->GetActorLocation());
+	APDHunterTrap* Trap = GetWorld()->SpawnActorDeferred<APDHunterTrap>(TrapClass, Start, Hunter, Hunter,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Trap) return false;
+	UGameplayStatics::FinishSpawningActor(Trap, Start);
+	Trap->Launch(FVector(0.0f, 0.0f, -DropSpeed));
+	if (Replaced) Replaced->Destroy();
+	Traps.Add(Trap);
+	DroppedTraps.Add(Trap);
+	return true;
 }
 
 void UPDHunterTrapComponent::NotifyTrapLanded(const bool bLanded, const FVector& Location)
