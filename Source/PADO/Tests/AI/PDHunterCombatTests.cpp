@@ -721,4 +721,106 @@ bool FPDHunterTrapThrowTest::RunTest(const FString& Parameters)
 	for (APDHunterTrap* Trap : Before) if (IsValid(Trap)) Trap->CapturedPlayer = nullptr;
 	return true;
 }
+
+/**
+ * 덫 착지 실패 시 재투척: 실패하면 쿨타임 대신 1.5초 뒤 다시 던지고, 실패 지점 주변 후보는 고르지 않는다.
+ * 연속 실패가 상한(2)을 넘으면 보통 쿨타임을 그대로 두고, 성공 착지 하나로 연속 수를 지운다. 레이드 종료 시 기록도 지운다.
+ * 한계: 실제 비행·착지는 돌리지 않고(시간만 흐르는 월드) 착지 결과 알림을 직접 부른다. 덫 쪽 알림 연결은 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTrapLandingRetryTest, "PADO.AI.Hunter.TrapLandingRetry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterTrapLandingRetryTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	UPDHunterTrapComponent* Traps = Hunter->GetTrapComponent();
+	Traps->TrapQuery = nullptr;
+	AActor* Floor = World->SpawnActor<AActor>();
+	auto* Box = NewObject<UBoxComponent>(Floor, TEXT("Floor"));
+	Box->SetBoxExtent(FVector(3000, 3000, 50));
+	Box->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Floor->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Floor->SetActorLocation(FVector(0, 0, -150));
+	ATPSCharacterBase* Player = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 0, -10));
+	if (!TestTrue(TEXT("Landing retry test actors"), Floor && Player)) return false;
+
+	// 표적이 서 있으므로 표적에 가까운 후보부터 고른다: (600,0) → (0,±600) → (-600,0).
+	const TArray<FVector> Candidates = {FVector(600, 0, -100), FVector(0, 600, -100), FVector(-600, 0, -100), FVector(0, -600, -100)};
+	auto Now = [World] { return static_cast<float>(World->GetTimeSeconds()); };
+	auto Step = [&](const bool bOffer)
+	{
+		++GFrameCounter;
+		World->Tick(LEVELTICK_TimeOnly, .1f);
+		if (bOffer)
+		{
+			Traps->QueryTarget = Player;
+			Traps->QueryLocations = Candidates;
+		}
+		Traps->UpdateThrow(Player);
+	};
+	auto RunUntilThrow = [&](const float Seconds)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Seconds * 10.f); ++I)
+		{
+			Step(true);
+			if (Traps->IsThrowing()) return true;
+		}
+		return false;
+	};
+	auto FinishThrow = [&] { for (int32 I = 0; I < 10 && Traps->IsThrowing(); ++I) Step(false); };
+
+	if (!TestTrue(TEXT("First throw"), RunUntilThrow(8.5f))) return false;
+	const FVector FirstGoal = Traps->ThrowGoal;
+	TestTrue(TEXT("First goal is the candidate nearest the target"), FirstGoal.Equals(Candidates[0]));
+	FinishThrow();
+	TestTrue(TEXT("Released trap starts the full cooldown"), Traps->NextThrowTime > Now() + 7.0f);
+
+	// 1번째 실패: 쿨타임 대신 1.5초 뒤 다시 던지고, 실패 지점 후보는 고르지 않는다.
+	Traps->NotifyTrapLanded(false, FirstGoal);
+	TestTrue(TEXT("Failure 1 refunds the cooldown"), Traps->NextThrowTime <= Now() + Traps->LandingFailRetrySeconds + KINDA_SMALL_NUMBER);
+	TestFalse(TEXT("No throw right after the failure"), RunUntilThrow(1.3f));
+	if (!TestTrue(TEXT("Retry throw after failure 1"), RunUntilThrow(0.5f))) return false;
+	TestFalse(TEXT("Retry avoids the failed spot"), Traps->ThrowGoal.Equals(FirstGoal));
+	const FVector SecondGoal = Traps->ThrowGoal;
+	FinishThrow();
+
+	// 2번째 실패까지는 빠른 재투척.
+	Traps->NotifyTrapLanded(false, SecondGoal);
+	if (!TestTrue(TEXT("Retry throw after failure 2"), RunUntilThrow(2.0f))) return false;
+	TestFalse(TEXT("Second retry avoids both failed spots"), Traps->ThrowGoal.Equals(FirstGoal) || Traps->ThrowGoal.Equals(SecondGoal));
+	const FVector ThirdGoal = Traps->ThrowGoal;
+	FinishThrow();
+
+	// 3번째 연속 실패는 상한을 넘으므로 보통 쿨타임을 그대로 둔다.
+	const float FullCooldown = Traps->NextThrowTime;
+	Traps->NotifyTrapLanded(false, ThirdGoal);
+	TestEqual(TEXT("Failure over the cap keeps the full cooldown"), Traps->NextThrowTime, FullCooldown);
+	TestTrue(TEXT("Full cooldown is still long"), Traps->NextThrowTime > Now() + 7.0f);
+
+	// 성공 착지는 연속 실패 수를 지운다. 이후 실패는 다시 빠른 재투척을 받는다.
+	Traps->NotifyTrapLanded(true, FVector(0, -600, -100));
+	TestEqual(TEXT("Successful landing clears the failure streak"), Traps->ConsecutiveLandingFailures, 0);
+	Traps->NotifyTrapLanded(false, FVector(0, -600, -100));
+	TestTrue(TEXT("Failure after a success refunds again"), Traps->NextThrowTime <= Now() + Traps->LandingFailRetrySeconds + KINDA_SMALL_NUMBER);
+
+	// 실패 지점 기록은 FailedSpotSeconds 뒤 풀린다.
+	TestTrue(TEXT("Failed spot is avoided now"), Traps->IsNearFailedSpot(FirstGoal));
+	Traps->FailedSpots[0].ExpireTime = Now();
+	TestFalse(TEXT("Expired failed spot is usable again"), Traps->IsNearFailedSpot(FirstGoal));
+
+	// 레이드 종료: 연속 실패 수와 실패 지점도 지운다.
+	Hunter->EndBossRaid();
+	TestEqual(TEXT("Raid end clears the failure streak"), Traps->ConsecutiveLandingFailures, 0);
+	TestEqual(TEXT("Raid end clears failed spots"), Traps->FailedSpots.Num(), 0);
+	return true;
+}
 #endif

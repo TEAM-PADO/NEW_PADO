@@ -206,9 +206,35 @@ void UPDHunterTrapComponent::ClearTraps()
 	Traps.Reset();
 	NextThrowTime = 0.0f;
 	NextQueryTime = 0.0f;
+	ConsecutiveLandingFailures = 0;
+	FailedSpots.Reset();
 	if (IsThrowing()) EndThrow();
 	// 사망·귀환·레이드 종료로 전부 정리하면 복귀 대기도 남기지 않는다.
 	WeaponReturnEndTime = 0.0f;
+}
+
+void UPDHunterTrapComponent::NotifyTrapLanded(const bool bLanded, const FVector& Location)
+{
+	if (!GetOwner()->HasAuthority()) return;
+	if (bLanded)
+	{
+		ConsecutiveLandingFailures = 0;
+		return;
+	}
+	const float Now = GetWorld()->GetTimeSeconds();
+	FailedSpots.RemoveAll([Now](const FFailedSpot& Spot) { return Spot.ExpireTime <= Now; });
+	FailedSpots.Add({Location, Now + FailedSpotSeconds});
+	// 연속 실패가 상한을 넘으면 놓을 때 정한 보통 쿨타임을 그대로 둔다(덫만 계속 던지지 않는다).
+	if (++ConsecutiveLandingFailures > MaxLandingFailRetries) return;
+	// 아직 첫 투척 전(0)이거나 이미 더 이른 시각이면 그대로 둔다.
+	if (NextThrowTime > Now + LandingFailRetrySeconds) NextThrowTime = Now + LandingFailRetrySeconds;
+}
+
+bool UPDHunterTrapComponent::IsNearFailedSpot(const FVector& Location) const
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	return FailedSpots.ContainsByPredicate([this, Now, &Location](const FFailedSpot& Spot)
+		{ return Spot.ExpireTime > Now && FVector::Dist(Spot.Location, Location) < FailedSpotRadius; });
 }
 
 TArray<FVector> UPDHunterTrapComponent::GetPlayerFeet() const
@@ -267,6 +293,8 @@ bool UPDHunterTrapComponent::FindThrowGoal(const AActor& Target, FVector& OutGoa
 	TArray<FCandidate> Candidates;
 	for (const FVector& Location : QueryLocations)
 	{
+		// 최근 착지에 실패한 곳 주변은 잠시 고르지 않는다.
+		if (IsNearFailedSpot(Location)) continue;
 		const float LeadDistanceToCandidate = FVector::Dist2D(Location, Lead);
 		if (bHasLead && LeadDistanceToCandidate <= LeadRadius)
 		{
