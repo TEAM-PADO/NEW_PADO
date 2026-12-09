@@ -79,7 +79,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
 	float MinThrowDistance = 300.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
-	float MaxThrowDistance = 1500.0f;
+	float MaxThrowDistance = 2500.0f;
 	/** 플레이어 발밑·다른 덫과 이보다 가까운 후보는 쓰지 않는다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
 	float MinSpacing = 200.0f;

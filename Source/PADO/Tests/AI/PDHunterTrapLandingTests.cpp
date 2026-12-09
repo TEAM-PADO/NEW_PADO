@@ -86,8 +86,12 @@ bool FPDHunterTrapLandingTest::RunTest(const FString& Parameters)
 	SpawnBox(FVector(14500, 0, -50), FVector(500, 500, 50));
 	SpawnBox(FVector(15500, 0, -100), FVector(500, 500, 50));
 	const FHitResult LedgeHit = Drop(FVector(14990, 0, 100), FVector(14990, 0, -100));
+	// 낮은 턱: 중심은 윗단, 가장자리는 20cm 아래(허용 높이 차 25cm 안).
+	SpawnBox(FVector(17500, 0, -50), FVector(500, 500, 50));
+	SpawnBox(FVector(18500, 0, -60), FVector(500, 500, 40));
+	const FHitResult LowStepHit = Drop(FVector(17995, 0, 100), FVector(17995, 0, -100));
 	TestTrue(TEXT("Landing hits exist"), FlatHit.bBlockingHit && GentleHit.bBlockingHit && SteepHit.bBlockingHit
-		&& TrunkHit.bBlockingHit && BranchHit.bBlockingHit && LedgeHit.bBlockingHit);
+		&& TrunkHit.bBlockingHit && BranchHit.bBlockingHit && LedgeHit.bBlockingHit && LowStepHit.bBlockingHit);
 
 	FTransform FlatLanding;
 	TestEqual(TEXT("Flat floor is valid"), Judge->ValidateLanding(*World, FlatHit, NoIgnore, FlatLanding), EResult::Valid);
@@ -97,9 +101,11 @@ bool FPDHunterTrapLandingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Trunk side is rejected"), Validate(*Judge, TrunkHit), EResult::TooSteep);
 	TestEqual(TEXT("A level branch without full support is rejected"), Validate(*Judge, BranchHit), EResult::EdgeUnsupported);
 	TestEqual(TEXT("A ledge edge with a large drop is rejected"), Validate(*Judge, LedgeHit), EResult::EdgeUnsupported);
+	TestEqual(TEXT("Support gap allowance is 25cm"), Judge->MaxSupportGapCm, 25.0f);
+	TestEqual(TEXT("A low step within the gap is valid"), Validate(*Judge, LowStepHit), EResult::Valid);
 
 	// 투척 예측(기본 객체)과 실제 착지(덫)가 같은 결과를 낸다.
-	for (const FHitResult* Hit : {&FlatHit, &GentleHit, &SteepHit, &TrunkHit, &BranchHit, &LedgeHit})
+	for (const FHitResult* Hit : {&FlatHit, &GentleHit, &SteepHit, &TrunkHit, &BranchHit, &LedgeHit, &LowStepHit})
 	{
 		TestEqual(TEXT("Prediction and landing share the same rule"), Validate(*Defaults, *Hit), Validate(*Judge, *Hit));
 	}
@@ -152,7 +158,8 @@ bool FPDHunterTrapLandingTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("Engine cube mesh is unavailable; mesh-list cases were skipped"));
 	}
 
-	// Foliage: 칠한 Foliage 컴포넌트는 금지, 일반 HISM(플랫폼·도로 타일)은 허용. 컴포넌트 종류 판정만 본다.
+	// Foliage: 기본은 칠한 Foliage에도 설치한다. 거부 옵션을 켜면 칠한 Foliage 컴포넌트만 금지하고 일반 HISM(플랫폼·도로 타일)은 허용한다.
+	// 컴포넌트 종류 판정만 본다.
 	AActor* InstanceOwner = World->SpawnActor<AActor>();
 	FHitResult InstanceHit;
 	InstanceHit.bBlockingHit = true;
@@ -162,7 +169,11 @@ bool FPDHunterTrapLandingTest::RunTest(const FString& Parameters)
 	if (UClass* FoliageClass = FindObject<UClass>(nullptr, TEXT("/Script/Foliage.FoliageInstancedStaticMeshComponent")))
 	{
 		InstanceHit.Component = NewObject<UPrimitiveComponent>(InstanceOwner, FoliageClass);
-		TestFalse(TEXT("A painted foliage surface is not placeable"), Judge->IsPlaceableSurface(InstanceHit));
+		TestFalse(TEXT("Foliage is accepted by default"), Judge->bRejectFoliageInstances);
+		TestTrue(TEXT("A painted foliage surface is placeable by default"), Judge->IsPlaceableSurface(InstanceHit));
+		Judge->bRejectFoliageInstances = true;
+		TestFalse(TEXT("A painted foliage surface is not placeable when rejected"), Judge->IsPlaceableSurface(InstanceHit));
+		Judge->bRejectFoliageInstances = false;
 	}
 	else
 	{

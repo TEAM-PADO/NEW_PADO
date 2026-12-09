@@ -174,9 +174,9 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing", meta=(ClampMin="0.0", ClampMax="89.0", Units="deg"))
 	float MaxLandingSlopeDegrees = 45.0f;
-	/** 덫 바닥과 지지면 사이 허용 높이 차. 이보다 멀면 공중(또는 걸침)으로 본다. 시험값. */
+	/** 덫 바닥과 지지면 사이 허용 높이 차. 이보다 멀면 공중(또는 걸침)으로 본다. 낮은 턱·울퉁불퉁한 땅을 받도록 25cm(난이도 상향 H4). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing", meta=(ClampMin="1.0", Units="cm"))
-	float MaxSupportGapCm = 10.0f;
+	float MaxSupportGapCm = 25.0f;
 	/** 가장자리 지지 검사점 위치. 덫 판정 상자 반폭에 대한 비율이다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing", meta=(ClampMin="0.1", ClampMax="1.0"))
 	float SupportProbeExtentRatio = 0.8f;
@@ -186,9 +186,12 @@ protected:
 	/** 이 태그가 붙은 액터·컴포넌트는 아래 Foliage·메시·물리 표면 규칙보다 우선해 설치를 허용한다(금지 태그는 이긴다). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing")
 	FName PlaceableSurfaceTag = TEXT("PD.Hunter.TrapSurface");
-	/** Foliage 도구로 칠한 인스턴스(나무·덤불)에는 설치하지 않는다. 지형·일반 메시·HISM 플랫폼은 영향이 없다. */
+	/**
+	 * 켜면 Foliage 도구로 칠한 인스턴스(나무·덤불)에는 설치하지 않는다. 지형·일반 메시·HISM 플랫폼은 영향이 없다.
+	 * 기본은 꺼짐(난이도 상향 H4: 풀밭에도 설치). 나무 줄기·수관은 경사·지지면·금지 태그 검사로 거른다.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing")
-	bool bRejectFoliageInstances = true;
+	bool bRejectFoliageInstances = false;
 	/** 이 메시를 쓰는 StaticMesh·(H)ISM 컴포넌트 위에는 설치하지 않는다. 경로만 비교하고 불러오지 않는다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Landing")
 	TArray<TSoftObjectPtr<UStaticMesh>> NonPlaceableMeshes;
