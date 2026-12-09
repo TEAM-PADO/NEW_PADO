@@ -12,6 +12,8 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/PDWorldItemActor.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -123,7 +125,7 @@ bool UPDHunterCombatComponent::PrepareTrapSniper()
 	Inventory->ServerSelectEquipmentSlot(SniperSlot);
 	return false;
 }
-void UPDHunterCombatComponent::LockAim(const float LockSeconds)
+void UPDHunterCombatComponent::LockAim(const float LockSeconds, const bool bWarningSound)
 {
 	auto* Hunter = CastChecked<APDHunter>(GetOwner());
 	FVector Eye;
@@ -132,7 +134,7 @@ void UPDHunterCombatComponent::LockAim(const float LockSeconds)
 	SetPhase(EPDHunterAttackPhase::Locked, LockSeconds);
 	if (auto* AI = Cast<AAIController>(Hunter->GetController())) { AI->StopMovement(); AI->SetFocalPoint(AimPoint); }
 	Hunter->GetCharacterMovement()->StopMovementImmediately();
-	MulticastLockSound(ServerTime());
+	if (bWarningSound) MulticastLockSound(ServerTime());
 	Hunter->PlayVoice(EPDHunterVoice::Lock);
 }
 bool UPDHunterCombatComponent::UpdateTrapShot(AActor& Target, const bool bVisible, const float AttackRange)
@@ -145,29 +147,46 @@ bool UPDHunterCombatComponent::UpdateTrapShot(AActor& Target, const bool bVisibl
 		// 고정 중 먼저 풀렸으면(덫 제거) 사격을 취소한다. 다른 덫의 속박은 같은 속박으로 보지 않는다.
 		const APDHunterTrap* Trap = LockedTrap.Get();
 		if (!Trap || Trap->GetCapturedPlayer() != AttackTarget.Get()) { StopAttack(); return false; }
+		// 속박된 표적은 피할 수 없으므로 발사 직전까지 머리를 따라 고정 방향을 갱신한다(속박 동작으로 머리가 움직여도 맞게).
+		if (bVisible && &Target == AttackTarget.Get())
+		{
+			FVector Eye;
+			Hunter->GetActorEyesViewPoint(Eye, FixedRotation);
+			AimPoint = PDAIAim::GetPoint(Target, TEXT("head"));
+			FixedRotation = (AimPoint - Eye).Rotation();
+			if (auto* AI = Cast<AAIController>(Hunter->GetController())) AI->SetFocalPoint(AimPoint);
+		}
 		if (ServerTime() < PhaseEndServerTime) return true;
-		bTrapShot = false; LockedTrap.Reset();
-		// 고정이 끝날 때까지 스나이퍼가 준비되지 않았거나 탄이 없으면 쏘지 않는다.
+		// 고정 시간(0.3초)이 꺼내기(0.4초)·재장전보다 짧을 수 있다. 속박이 이어지는 동안은 스나이퍼가 준비될 때까지 기다린다.
+		// 여기서 취소하면 덫 요청이 이미 대기열에서 빠져 다시 오지 않고, 샷건 거리면 샷건으로 돌아간다.
 		APDWorldItemActor* Weapon = Control->GetHeldWeapon();
-		const auto* Magazine = Control->GetHeldMagazine();
+		auto* Magazine = Control->GetHeldMagazine();
+		if (Inventory->GetSelectedEquipmentSlot() != SniperSlot) Inventory->ServerSelectEquipmentSlot(SniperSlot);
 		if (Inventory->GetSelectedEquipmentSlot() != SniperSlot || !Weapon || !Hunter->GetHeldItemComponent()->IsReadyToUse(Weapon)
-			|| !Magazine || Magazine->IsReloading() || Magazine->GetCurrentMagazineAmmo() == 0) { StopAttack(); return true; }
+			|| !Magazine || Magazine->IsReloading()) return true;
+		if (Magazine->GetCurrentMagazineAmmo() == 0)
+		{
+			if (ServerTime() >= NextReloadAttempt) { Control->TryReload(); NextReloadAttempt = ServerTime() + .5f; }
+			return true;
+		}
+		bTrapShot = false; LockedTrap.Reset();
 		AttackWeapon = Weapon;
 		SetPhase(EPDHunterAttackPhase::Firing, .5f);
 		Control->PressTrigger(); Control->ReleaseTrigger();
 		return true;
 	}
-	// 이미 시작한 일반 고정 사격은 정해진 방향으로 마친다.
-	APDHunterTrap* Trap = IsFixedShot() ? nullptr : GetNextTrapShot();
+	// 이미 방아쇠를 당긴 사격(Firing)만 마친다. 아직 쏘지 않은 일반 고정은 덫에 걸리기 전 위치를 겨눈 것이라 덫 반응이 취소한다.
+	APDHunterTrap* Trap = Phase == EPDHunterAttackPhase::Firing ? nullptr : GetNextTrapShot();
 	if (!Trap) return false;
 	AActor* Player = Trap->GetCapturedPlayer();
 	if (&Target != Player)
 	{
+		// 다른 플레이어를 겨눈 일반 고정은 지금 끊는다. 컨트롤러가 덫 표적으로 바꾸기 전에 고정이 끝나 쏘지 않게.
+		if (Phase == EPDHunterAttackPhase::Locked) StopAttack();
 		if (auto* AI = Cast<APDHunterAIController>(Hunter->GetController())) AI->SetPriorityTarget(Player);
 		return false;
 	}
-	// 후딜은 덫 반응도 건너뛰지 않는다. 그동안 다른 공격을 새로 시작하지 않는다.
-	if (ServerTime() < RecoveryEndServerTime) return true;
+	// 덫 반응은 후딜을 기다리지 않는다. 후딜은 반격 기회인데 속박된 표적은 반격할 수 없다(속박이 먼저 끝나면 덫이 무의미해진다).
 	// 사거리·사선은 컨트롤러가 사격 위치로 이동해 확보한다.
 	if (!bVisible || FVector::DistSquared(Hunter->GetActorLocation(), Target.GetActorLocation()) > FMath::Square(AttackRange))
 	{
@@ -184,7 +203,7 @@ bool UPDHunterCombatComponent::UpdateTrapShot(AActor& Target, const bool bVisibl
 	LockedTrap = Trap;
 	bTrapShot = true;
 	AimPoint = PDAIAim::GetPoint(Target, TEXT("head"));
-	LockAim(TrapLockSeconds);
+	LockAim(TrapLockSeconds, false);
 	return true;
 }
 void UPDHunterCombatComponent::ReleaseTrigger()
@@ -220,6 +239,8 @@ bool UPDHunterCombatComponent::IsShotgunShotAllowed() const
 	const auto* Hunter = Cast<APDHunter>(GetOwner());
 	const auto* Traps = Hunter ? Hunter->GetTrapComponent() : nullptr;
 	if (Traps && Traps->IsThrowingOrReturning()) return false;
+	// 교전 한도에 닿은 뒤 다음 판단 전에 공용 발사 반복이 한 발 더 쏘지 않게 한다.
+	if (IsShotgunBurstOver() || IsShotgunLockedOut()) return false;
 	return IsBodyFacingAim(FMath::Max(ShotgunFireStartAngleDegrees, ShotgunFireStopAngleDegrees));
 }
 
@@ -237,13 +258,50 @@ void UPDHunterCombatComponent::HandleShot(APDWorldItemActor* Item)
 	{
 		SetPhase(EPDHunterAttackPhase::Recovery, SniperRecoverySeconds);
 		RecoveryEndServerTime = PhaseEndServerTime;
+		bSniperShotSignal = true;
 	}
 	else if (Phase == EPDHunterAttackPhase::Shotgun)
 	{
 		// 누르고 있는 동안의 발 간격은 공용 발사 반복이 지킨다. 이 시각은 놓았다 다시 누르거나 교체한 뒤에만 쓴다.
 		const auto* Fire = Cast<UPDFireActionDefinition>(Item->GetItemDefinition()->UseAction);
 		NextShotgunShotServerTime = ServerTime() + (Fire ? Fire->ShotInterval : 0.f);
+		if (bShotgunBurstActive) ++ShotgunBurstShotCount;
 	}
+}
+bool UPDHunterCombatComponent::IsShotgunBurstOver() const
+{
+	return bShotgunBurstActive && (ShotgunBurstShotCount >= ShotgunBurstShots
+		|| ServerTime() - ShotgunBurstStartServerTime >= ShotgunBurstSeconds);
+}
+void UPDHunterCombatComponent::EndShotgunBurst()
+{
+	StopAttack();
+	ResetShotgunBurst();
+	ShotgunLockoutEndServerTime = ServerTime() + ShotgunLockoutSeconds;
+	bShotgunBurstEndedSignal = true;
+}
+void UPDHunterCombatComponent::ResetShotgunBurst()
+{
+	bShotgunBurstActive = false;
+	ShotgunBurstShotCount = 0;
+	ShotgunBurstStartServerTime = 0.f;
+	bShotgunBurstEndedSignal = false;
+}
+bool UPDHunterCombatComponent::IsShotgunLockedOut() const
+{
+	return ServerTime() < ShotgunLockoutEndServerTime;
+}
+bool UPDHunterCombatComponent::ConsumeSniperShotFired()
+{
+	const bool bFired = bSniperShotSignal;
+	bSniperShotSignal = false;
+	return bFired;
+}
+bool UPDHunterCombatComponent::ConsumeShotgunBurstEnded()
+{
+	const bool bEnded = bShotgunBurstEndedSignal;
+	bShotgunBurstEndedSignal = false;
+	return bEnded;
 }
 void UPDHunterCombatComponent::UpdateShotgun(AActor& Target, const bool bVisible)
 {
@@ -267,6 +325,13 @@ void UPDHunterCombatComponent::UpdateShotgun(AActor& Target, const bool bVisible
 		AttackTarget = &Target;
 		AimBone = PDAIAim::SelectBone(*Hunter, Target);
 		SetPhase(EPDHunterAttackPhase::Shotgun);
+		// 교전 한도는 첫 진입부터 센다. 투척·잠깐 가려짐으로 단계를 다시 들어와도 같은 교전으로 이어 센다.
+		if (!bShotgunBurstActive)
+		{
+			bShotgunBurstActive = true;
+			ShotgunBurstStartServerTime = ServerTime();
+			ShotgunBurstShotCount = 0;
+		}
 	}
 	AttackWeapon = Weapon;
 	AimPoint = PDAIAim::GetPoint(Target, AimBone);
@@ -294,12 +359,49 @@ void UPDHunterCombatComponent::MulticastLockSound_Implementation(float StartServ
 		&& ServerTime() - StartServerTime < 1.f)
 		UGameplayStatics::PlaySoundAtLocation(this, LockSound, GetOwner()->GetActorLocation());
 }
+void UPDHunterCombatComponent::UpdateHolsteredReload()
+{
+	auto* Hunter = CastChecked<APDHunter>(GetOwner());
+	auto* Inventory = Hunter->GetInventoryComponent();
+	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+	if (!Catalog || !Hunter->IsAlive()) { HolsteredRefillServerTimes.Reset(); return; }
+	const float Now = ServerTime();
+	for (const int32 Slot : {ShotgunSlot, SniperSlot})
+	{
+		FPDItemInstance Weapon;
+		const UPDItemDefinition* Definition = Inventory->GetEquippedItem(Slot, Weapon) ? Catalog->FindDefinition(Weapon.ItemId) : nullptr;
+		const UPDItemMagazineTrait* Magazine = Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+		// 손에 든 무기는 손 재장전 규칙을 따른다. 가득 찬 무기는 셀 것이 없다.
+		if (!Magazine || Slot == Inventory->GetSelectedEquipmentSlot() || Weapon.LoadedAmmo >= Magazine->Capacity)
+		{
+			HolsteredRefillServerTimes.Remove(Slot);
+			continue;
+		}
+		const float* RefillTime = HolsteredRefillServerTimes.Find(Slot);
+		if (!RefillTime) { HolsteredRefillServerTimes.Add(Slot, Now + HolsteredReloadSeconds); continue; }
+		if (Now < *RefillTime) continue;
+		HolsteredRefillServerTimes.Remove(Slot);
+		int32 Ammo = Magazine->Capacity;
+		FGameplayTag Kind = Weapon.LoadedAmmoItemId.IsValid() ? Weapon.LoadedAmmoItemId : Magazine->StartingAmmoItemId;
+		if (Magazine->UsesInventoryAmmo())
+		{
+			// 인벤토리 탄을 쓰는 무기는 손 재장전과 같은 규칙으로 탄종을 고르고 정산한다. 탄이 없으면 채우지 않는다.
+			const FGameplayTag Target = Inventory->ResolveReloadAmmo(*Magazine, Weapon.LoadedAmmo, Weapon.LoadedAmmoItemId, FGameplayTag());
+			if (!Target.IsValid() || !Inventory->ServerSettleReload(*Magazine, Weapon.LoadedAmmo, Weapon.LoadedAmmoItemId, Target, Ammo, Kind))
+				continue;
+		}
+		// 장착칸의 장전 탄만 바꾼다. 꺼내면 무기 액터가 이 값으로 탄창을 만든다.
+		Inventory->RecordEquippedAmmo(Weapon.InstanceId, Ammo, Kind);
+	}
+}
 void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float DeltaSeconds, float AttackRange)
 {
 	auto* Hunter = CastChecked<APDHunter>(GetOwner());
 	if (!Hunter->HasAuthority()) return;
+	// 넣어 둔 무기는 교전 여부와 상관없이 채운다(빈 스나이퍼를 넣고 샷건을 쓰다 다시 꺼내도 바로 쏘게).
+	UpdateHolsteredReload();
 	if (!IsValid(Target) || !Hunter->IsAlive() || Hunter->GetEncounterPhase() != EPDBossEncounterPhase::Engaged)
-	{ StopAttack(); return; }
+	{ StopAttack(); ResetShotgunBurst(); return; }
 	// 덫 투척 동작과 그 뒤 무기 자세 복귀 동안에는 공격하지 않는다. 투척 시작이 진행 중인 공격을 멈췄다.
 	// 컨트롤러가 투척을 먼저 갱신하므로 투척이 끝난 같은 판단에서도 복귀 대기가 남아 바로 쏘지 않는다.
 	if (Hunter->GetTrapComponent()->IsThrowingOrReturning()) return;
@@ -318,7 +420,8 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 		auto* Magazine = Control->GetHeldMagazine();
 		if (Magazine && Magazine->GetCurrentMagazineAmmo() == 0 && !Magazine->IsReloading() && ServerTime() >= NextReloadAttempt)
 		{ Control->TryReload(); NextReloadAttempt = ServerTime() + .5f; }
-		if (IsInRecoveryDelay() || (Magazine && Magazine->IsReloading())) return;
+		// 덫 반응 요청이 있으면 후딜을 기다리지 않고 덫 처리로 넘어간다. 재장전은 끝까지 기다린다.
+		if ((IsInRecoveryDelay() && !GetNextTrapShot()) || (Magazine && Magazine->IsReloading())) return;
 		SetPhase(EPDHunterAttackPhase::Idle);
 	}
 	if (UpdateTrapShot(*Target, bVisible, AttackRange)) return;
@@ -345,7 +448,17 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 		const float SwitchRange = bUseShotgun ? ShotgunRange : FMath::Min(ShotgunEquipRange, ShotgunRange);
 		bUseShotgun = DistanceSquared <= FMath::Square(SwitchRange);
 	}
-	if (bUseShotgun) { UpdateShotgun(*Target, bVisible); return; }
+	// 샷건 교전이 끝난 뒤 정해진 시간 동안은 거리와 상관없이 스나이퍼를 쓴다.
+	if (IsShotgunLockedOut()) bUseShotgun = false;
+	if (bUseShotgun)
+	{
+		// 샷건 교전 한 번은 발 수·시간 한도까지다. 닿으면 놓고 이탈 신호를 낸다(같은 판단에 컨트롤러가 받는다).
+		if (IsShotgunBurstOver()) { EndShotgunBurst(); return; }
+		UpdateShotgun(*Target, bVisible);
+		return;
+	}
+	// 거리로 스나이퍼에 돌아오면 다음 샷건 교전은 새로 센다.
+	ResetShotgunBurst();
 	if (Phase == EPDHunterAttackPhase::Shotgun) StopAttack();
 	LostSightSeconds = bVisible ? 0.f : LostSightSeconds + DeltaSeconds;
 	if (IsTracking() && LostSightSeconds >= .5f) { StopAttack(); return; }
@@ -365,7 +478,7 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 	if (Phase == EPDHunterAttackPhase::Idle)
 	{
 		AttackTarget = Target; AttackWeapon = Control->GetHeldWeapon();
-		SetPhase(EPDHunterAttackPhase::Tracking, 1.5f);
+		SetPhase(EPDHunterAttackPhase::Tracking, SniperTrackSeconds);
 	}
 	else if (ServerTime() >= PhaseEndServerTime)
 	{
