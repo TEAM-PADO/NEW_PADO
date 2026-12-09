@@ -12,6 +12,7 @@
 #include "AI/Boss/PDBossArena.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
 #include "TPSCharacterBase.h"
 
@@ -38,6 +39,8 @@ namespace PDOctoThrowTests
 		Config->RockGrabAttachSeconds = 0.4f;
 		Config->RockAimSeconds = 0.9f;
 		Config->RockAimLockSeconds = 0.6f;
+		Config->ThrowLeadRatio = 0.6f;
+		Config->ThrowLeadMaxDistance = 400.0f;
 		Config->RockFollowSeconds = 0.3f;
 		Config->RockTauntSeconds = 1.5f;
 		Config->ThrowRecoverySeconds = 1.0f;
@@ -171,6 +174,25 @@ bool FPDOctoThrowTest::RunTest(const FString& Parameters)
 	Attack->LockThrowTarget();
 	TestTrue(TEXT("Aim locked at the target's feet"), Attack->bHasThrowGoal
 		&& FVector::Dist2D(Attack->ThrowGoal, First->GetActorLocation()) < 1.0f);
+	// 예측 조준: 수평 속도 × (고정 뒤 남은 조준 시간 + 비행 시간) × 반영 비율만큼 앞당기고, 최대 거리로 자른다. 멈춰 있으면 발밑.
+	{
+		UCharacterMovementComponent* Movement = First->GetCharacterMovement();
+		const FVector Foot = Attack->ThrowGoal;
+		const UPDOctoConfigData& LeadConfig = Octo->GetConfig();
+		const float LeadSeconds = LeadConfig.RockAimSeconds - LeadConfig.RockAimLockSeconds
+			+ APDOctoRock::ComputeFlightTime(Attack->GetThrowReleasePoint(), Foot + FVector(0.0f, 0.0f, LeadConfig.RockRadius),
+				LeadConfig.RockArcHeight, LeadConfig.RockGravity);
+		TestTrue(TEXT("A still target is aimed at its feet"), Attack->PredictThrowGoal(*First, Foot).Equals(Foot, 0.01f));
+		Movement->Velocity = FVector(0.0f, 100.0f, 300.0f);
+		const FVector Slow = Attack->PredictThrowGoal(*First, Foot);
+		TestEqual(TEXT("Lead follows speed, time to impact and ratio"), static_cast<float>(Slow.Y - Foot.Y),
+			100.0f * LeadSeconds * LeadConfig.ThrowLeadRatio, 0.5f);
+		TestEqual(TEXT("Lead ignores vertical speed"), static_cast<float>(Slow.X), static_cast<float>(Foot.X), 0.01f);
+		Movement->Velocity = FVector(0.0f, 5000.0f, 0.0f);
+		TestEqual(TEXT("Lead is capped"), static_cast<float>(FVector::Dist2D(Attack->PredictThrowGoal(*First, Foot), Foot)),
+			LeadConfig.ThrowLeadMaxDistance, 0.5f);
+		Movement->Velocity = FVector::ZeroVector;
+	}
 	Attack->AdvancePhase();
 	TestTrue(TEXT("The first rock flies"), RockA->GetPhase() == EPDOctoRockPhase::Flying);
 	TestTrue(TEXT("The flying rock passes through its target"), RockA->FlightIgnored.Contains(TWeakObjectPtr<AActor>(First)));

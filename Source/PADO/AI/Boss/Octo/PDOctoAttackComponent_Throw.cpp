@@ -27,6 +27,8 @@ namespace PDOctoThrowRules
 	constexpr float SpotHeightSteps = 2.0f;
 	/** 놓을 자리·궤적 검사에서 돌을 바닥 위로 띄우는 높이. */
 	constexpr float GroundClearance = 5.0f;
+	/** 예측 조준 지점에서 바닥을 찾는 깊이(표적 발 높이 아래로). */
+	constexpr float LeadGroundSearchDepth = 300.0f;
 	/** 단계 시작 뒤 이 시간이 지나 받은 참가자에게는 그 순간의 FX를 띄우지 않는다. */
 	constexpr float LateFXSeconds = 0.3f;
 	constexpr float MinTimerSeconds = 0.001f;
@@ -97,6 +99,45 @@ bool UPDOctoAttackComponent::FindThrowGoal(const AActor& Target, FVector& OutGoa
 	return true;
 }
 
+FVector UPDOctoAttackComponent::PredictThrowGoal(const AActor& Target, const FVector& FootGoal) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	const FVector Velocity = Target.GetVelocity();
+	const FVector Velocity2D(Velocity.X, Velocity.Y, 0.0f);
+	if (Config.ThrowLeadRatio <= 0.0f || Config.ThrowLeadMaxDistance <= 0.0f || Velocity2D.IsNearlyZero()) return FootGoal;
+	// 고정 뒤 던지기까지 남은 조준 시간 + 손에서 발밑까지 비행 시간 동안 움직일 거리의 일부만 앞당긴다(나머지는 피할 여지).
+	const float WaitSeconds = FMath::Max(Config.RockAimSeconds - Config.RockAimLockSeconds, 0.0f);
+	const float FlightSeconds = APDOctoRock::ComputeFlightTime(GetThrowReleasePoint(), FootGoal + FVector(0.0f, 0.0f, Config.RockRadius),
+		Config.RockArcHeight, Config.RockGravity);
+	FVector Lead = (Velocity2D * ((WaitSeconds + FlightSeconds) * Config.ThrowLeadRatio)).GetClampedToMaxSize(Config.ThrowLeadMaxDistance);
+
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	Params.AddIgnoredActor(&Target);
+	float Radius = 0.0f;
+	float HalfHeight = 0.0f;
+	Target.GetSimpleCollisionCylinder(Radius, HalfHeight);
+	// 벽 너머로 당기지 않는다: 표적 몸 높이에서 앞당긴 쪽으로 막히면 막힌 곳 앞(표적 반경만큼)까지만.
+	const FVector From = Target.GetActorLocation();
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, From, From + Lead, Channel, Params, Responses))
+	{
+		Lead = Lead.GetSafeNormal() * FMath::Max(Hit.Distance - Radius, 0.0f);
+	}
+	// 앞당긴 지점 아래 걸을 수 있는 바닥. 없으면(낭떠러지·구멍·시험 월드) 발 높이로 던진다(막히지 않으면 같은 포물선으로 계속 내려간다).
+	const FVector Ahead = From + Lead;
+	FVector Goal(Ahead.X, Ahead.Y, FootGoal.Z);
+	const APDOcto* Octo = GetOcto();
+	if (Octo && GetWorld()->LineTraceSingleByChannel(Hit, Ahead, Ahead - FVector(0.0f, 0.0f, HalfHeight + PDOctoThrowRules::LeadGroundSearchDepth),
+		Channel, Params, Responses) && Octo->GetCharacterMovement()->IsWalkable(Hit))
+	{
+		Goal.Z = Hit.ImpactPoint.Z;
+	}
+	return Goal;
+}
+
 bool UPDOctoAttackComponent::IsThrowPathClear(const FVector& Start, const FVector& Goal, const AActor* Target) const
 {
 	const APDOcto* Octo = GetOcto();
@@ -154,7 +195,8 @@ void UPDOctoAttackComponent::AdvanceThrow()
 	FTimerManager& Timers = GetWorld()->GetTimerManager();
 	if (State.Phase == EPDOctoAttackPhase::Windup)
 	{
-		// 내려찍는 순간: 돌이 솟는다. 하나도 놓지 못하면 바로 회복.
+		// 내려찍는 순간: 천장 좀비 낙하 예고(돌이 하나도 솟지 않아도 떨어진다), 돌이 솟는다. 돌을 하나도 놓지 못하면 바로 회복.
+		BeginZombieDrop();
 		if (SpawnRocks() <= 0)
 		{
 			BeginThrowRecovery();
@@ -332,12 +374,12 @@ void UPDOctoAttackComponent::LockThrowTarget()
 		|| GetThrowStage(State.Step) != EThrowStage::Aim || State.bLocked) return;
 	const APDOcto* Octo = GetOcto();
 	if (!Octo) return;
-	// 표적이 유효하면 그 발밑, 사라졌으면 마지막 고정 지점, 그것도 없으면 몸 정면 바닥으로 던진다(취소하지 않는다).
+	// 표적이 유효하면 그 발밑에서 이동을 예측해 앞당긴 지점, 사라졌으면 마지막 고정 지점, 그것도 없으면 몸 정면 바닥으로 던진다(취소하지 않는다).
 	const AActor* Target = AttackTarget.Get();
 	FVector Goal;
 	if (IsEligibleTarget(Target) && FindThrowGoal(*Target, Goal))
 	{
-		ThrowGoal = Goal;
+		ThrowGoal = PredictThrowGoal(*Target, Goal);
 		bHasThrowGoal = true;
 	}
 	else if (!bHasThrowGoal)
