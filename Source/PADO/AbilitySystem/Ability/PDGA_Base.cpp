@@ -15,6 +15,7 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDActionHook, Log, All);
+DEFINE_LOG_CATEGORY_STATIC(LogPDAbilityBase, Log, All);
 
 namespace
 {
@@ -296,8 +297,16 @@ void UPDGA_Base::ActivateAbility(
 	const FGameplayEventData* TriggerEventData)
 {
 	const UPDAbilityDefinition* Definition = nullptr;
-	if (!ResolveDefinitionForSpec(Handle, ActorInfo, Definition))
+	FString ResolveError;
+	if (!ResolveDefinitionForSpec(Handle, ActorInfo, Definition, &ResolveError))
 	{
+		// 조용히 끝나면 입력이 먹지 않는 이유를 로그에서 찾을 수 없다.
+		UE_LOG(
+			LogPDAbilityBase,
+			Warning,
+			TEXT("'%s'를 활성화하지 못하고 끝냅니다: %s"),
+			*GetName(),
+			*ResolveError);
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}

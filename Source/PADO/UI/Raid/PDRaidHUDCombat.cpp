@@ -333,12 +333,29 @@ void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float Delta
 	}
 }
 
+void UPDRaidHUDWidget::RefreshShotObstructionMarker(bool bShow, const FVector& WorldLocation, const FGeometry& Geometry)
+{
+	// 표식 모양·색·크기는 ShotObstructionMarkerClass WBP가 정한다. 여기서는 탄이 막히는 곳의 화면 자리에 놓기만 한다.
+	auto* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	const FVector2D Viewport = UWidgetLayoutLibrary::GetViewportSize(GetWorld());
+	FVector2D Screen = FVector2D::ZeroVector;
+	bShow = bShow && Viewport.X > 0.f && Viewport.Y > 0.f && UGameplayStatics::ProjectWorldToScreen(GetOwningPlayer(), WorldLocation, Screen);
+	FillPartPool(ShotObstructionMarkerWidgets, ShotObstructionMarkerClass, Canvas, bShow ? 1 : 0, FAnchors(0.f), FVector2D(.5f, .5f), 19);
+	UUserWidget* Marker = ShotObstructionMarkerWidgets.IsEmpty() ? nullptr : ShotObstructionMarkerWidgets[0].Get();
+	Show(Marker, bShow);
+	if (!Marker || !bShow) return;
+	const FVector2D Local = Screen / Viewport * Geometry.GetLocalSize();
+	if (auto* MarkerSlot = Cast<UCanvasPanelSlot>(Marker->Slot)) MarkerSlot->SetPosition(Local);
+}
+
 void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds)
 {
 	if (!bPreview)
 	{
 		const UPDRaidHUDViewModel::FReticle Reticle = Data.GetReticle();
 		RefreshReticle(Reticle.DisplayHalfAngleDegrees, DeltaSeconds, Reticle.bCircular, Reticle.bUseReferenceFOV, Reticle.bHidden);
+		RefreshShotObstructionMarker(Reticle.bShotObstructed && Reticle.ShotObstructionDistance <= ShotObstructionMarkerMaxDistance,
+			Reticle.ShotObstructionLocation, Geometry);
 	}
 
 	if (auto* Kill = Find<UUserWidget>(this, TEXT("Hit_Kill")))

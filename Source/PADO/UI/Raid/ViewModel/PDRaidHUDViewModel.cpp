@@ -2,6 +2,7 @@
 
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "AbilitySystem/Definition/PDAbilityDefinition.h"
@@ -135,7 +136,24 @@ UPDRaidHUDViewModel::FReticle UPDRaidHUDViewModel::GetReticle() const
 	const auto* AimProvider = bSniperCrosshair ? Cast<IPDAimStateProvider>(Character) : nullptr;
 	// 견착 진입 시 스나이퍼의 HUD 간격을 줄여 자세 변화를 표시한다.
 	const float DisplayScale = AimProvider && AimProvider->GetAimState() == EPDAimState::Shouldered ? 0.7f : 1.f;
-	return {Targeting->GetSpreadHalfAngleDegrees(Character) * DisplayScale, bCircular, bSniperCrosshair};
+	FReticle Reticle{Targeting->GetSpreadHalfAngleDegrees(Character) * DisplayScale, bCircular, bSniperCrosshair};
+
+	// 총을 쏠 수 있는 조준 단계에서만 본다. 평상시에는 총을 내려 들어 총구가 조준선과 무관하다.
+	// 벽에 막혀 총을 내린 동안에도 발사가 막히고 총구가 조준 자세에서 벗어나 있으므로 표시하지 않는다.
+	if (const auto* ShotAim = Cast<IPDAimStateProvider>(Character); ShotAim && ShotAim->GetAimState() != EPDAimState::Idle)
+	{
+		FPDActionTargetingContext Context;
+		Context.SourceActor = PC->GetPawn();
+		Context.SourceObject = Held->GetAbilitySourceComponent();
+		FHitResult Obstruction;
+		if (Targeting->FindShotObstruction(Context, Obstruction) && !Character->GetHeldItemComponent()->IsFireObstructed())
+		{
+			Reticle.bShotObstructed = true;
+			Reticle.ShotObstructionLocation = Obstruction.ImpactPoint;
+			Reticle.ShotObstructionDistance = FVector::Dist(Character->GetActorLocation(), Obstruction.ImpactPoint);
+		}
+	}
+	return Reticle;
 }
 
 void UPDRaidHUDViewModel::Refresh()

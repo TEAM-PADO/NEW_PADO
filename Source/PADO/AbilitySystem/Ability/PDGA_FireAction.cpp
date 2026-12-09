@@ -221,6 +221,10 @@ UPDGA_FireAction::UPDGA_FireAction()
 	// GAS가 따라 활성화시킨다. 발사는 활성화가 아니므로 이 왕복은 줍는 순간뿐이다.
 	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerInitiated;
 
+	// 서버 인스턴스는 서버만 끝낸다. 소유 클라이언트의 인스턴스가 먼저 끝났다고
+	// 따라 끝내면, 다시 활성화할 주체가 없어 무기를 다시 들기 전까지 쏠 수 없다.
+	bServerRespectsRemoteAbilityCancellation = false;
+
 	// 무기를 드는 순간과 놓는 순간은 발사와 무관하다. 발 단위 Hook만 받는다.
 	ResetActionHookContract();
 	AddSupportedActionHook(TAG_PD_ActionHook_OnExecuteStart);
@@ -294,16 +298,30 @@ void UPDGA_FireAction::ActivateAbility(
 	ShooterHeldItems = nullptr;
 	SourceMagazine = nullptr;
 
+	// 다른 Ability의 Cancel로 끝나면 다시 활성화할 주체가 없어, 무기를 다시 들기
+	// 전까지 쏠 수 없다. 발사를 막아야 하는 상태는 Block 태그로 발마다 본다.
+	// Revoke와 Actor 종료는 EndAbility를 직접 부르므로 이 설정과 무관하게 끝난다.
+	SetCanBeCanceled(false);
+
+	// 소유 클라이언트에는 Spec과 활성화 알림이 무기 Actor보다 먼저 도착할 수 있다.
+	// 여기서 끝내면 다시 활성화할 주체가 없으므로, 활성 상태는 두고 본문만 미룬다.
+	// Source가 도착하면 OnSourceObjectArrived가 이 함수를 다시 부른다.
+	bAwaitingSourceObject = IsSourceObjectPending(Handle, ActorInfo);
+	if (bAwaitingSourceObject)
+	{
+		UE_LOG(
+			LogPDFireAction,
+			Log,
+			TEXT("무기 Actor가 아직 도착하지 않아 Fire Action 활성화를 미룹니다. Handle=%s"),
+			*Handle.ToString());
+		return;
+	}
+
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 	if (!IsActive() || IsFinishingAction())
 	{
 		return;
 	}
-
-	// 다른 Ability의 Cancel로 끝나면 다시 활성화할 주체가 없어, 무기를 다시 들기
-	// 전까지 쏠 수 없다. 발사를 막아야 하는 상태는 Block 태그로 발마다 본다.
-	// 끝나는 경로는 Revoke와 Actor 종료뿐이고, 둘 다 EndAbility를 직접 부른다.
-	SetCanBeCanceled(false);
 
 	const UPDFireActionDefinition* Definition =
 		Cast<UPDFireActionDefinition>(GetActiveDefinition());
@@ -349,6 +367,7 @@ void UPDGA_FireAction::EndAbility(
 	FlushShotBatch();
 	ResetShotBatches();
 	FireLoop = nullptr;
+	bAwaitingSourceObject = false;
 
 	if (UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get())
 	{
@@ -371,6 +390,9 @@ void UPDGA_FireAction::InputPressed(
 	const FGameplayAbilityActivationInfo ActivationInfo)
 {
 	Super::InputPressed(Handle, ActorInfo, ActivationInfo);
+
+	// 도착 알림 없이 Source가 채워진 경우에도 방아쇠를 당길 때 활성화를 마친다.
+	OnSourceObjectArrived();
 	if (FireLoop)
 	{
 		FireLoop->PressTrigger();
@@ -387,6 +409,44 @@ void UPDGA_FireAction::InputReleased(
 	{
 		FireLoop->ReleaseTrigger();
 	}
+}
+
+void UPDGA_FireAction::OnSourceObjectArrived()
+{
+	if (!bAwaitingSourceObject || !IsActive())
+	{
+		return;
+	}
+
+	const FGameplayAbilitySpecHandle Handle = GetCurrentAbilitySpecHandle();
+	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+	if (IsSourceObjectPending(Handle, ActorInfo))
+	{
+		return;
+	}
+
+	UE_LOG(
+		LogPDFireAction,
+		Log,
+		TEXT("무기 Actor가 도착해 미뤄 둔 Fire Action 활성화를 진행합니다. Handle=%s"),
+		*Handle.ToString());
+	ActivateAbility(Handle, ActorInfo, GetCurrentActivationInfo(), nullptr);
+}
+
+bool UPDGA_FireAction::IsSourceObjectPending(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo) const
+{
+	// 서버에서 Source가 없는 것은 기다릴 일이 아니라 잘못된 Grant다.
+	if (!ActorInfo || ActorInfo->IsNetAuthority() ||
+		!ActorInfo->AbilitySystemComponent.IsValid())
+	{
+		return false;
+	}
+
+	const FGameplayAbilitySpec* Spec =
+		ActorInfo->AbilitySystemComponent->FindAbilitySpecFromHandle(Handle);
+	return Spec && !Spec->SourceObject.IsValid();
 }
 
 bool UPDGA_FireAction::TryBeginExecutionWindow()

@@ -90,6 +90,12 @@ public:
 		bool bUseReferenceFOV = false;
 		/** 조준경으로 1인칭 정조준 중처럼 십자선을 아예 그리지 않는다. */
 		bool bHidden = false;
+		/** 지금 쏘면 탄이 십자선이 가리키는 곳에 닿기 전에 엄폐물에 막힌다. 견착처럼 총구에서 쏘는 조준 단계에서만 참이다. */
+		bool bShotObstructed = false;
+		/** 탄이 막히는 곳이다. bShotObstructed일 때만 쓴다. */
+		FVector ShotObstructionLocation = FVector::ZeroVector;
+		/** 플레이어에서 막히는 곳까지의 거리(cm)다. bShotObstructed일 때만 쓴다. */
+		float ShotObstructionDistance = 0.f;
 	};
 
 	/** 장착 무기의 탄 퍼짐과 조준 상태를 HUD 표시 값으로 변환한다. */
