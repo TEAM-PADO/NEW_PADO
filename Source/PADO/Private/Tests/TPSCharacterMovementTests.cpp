@@ -86,4 +86,53 @@ bool FTPSMovementCompressedIntentTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSMovementSlowedGaitTest,
+	"PADO.TPS.Movement.SlowedGait",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSMovementSlowedGaitTest::RunTest(const FString& Parameters)
+{
+	// BP_PADOPlayer의 실제 속도: 걷기 150, 달리기 350, 질주 500. 경계는 250과 425다.
+	TStrongObjectPtr<UTPSCharacterMovementComponent> Movement(NewObject<UTPSCharacterMovementComponent>());
+	Movement->MovementMode = MOVE_Walking;
+	Movement->WalkingSpeed = 150.f;
+	Movement->RunningSpeed = 350.f;
+	Movement->SprintingSpeed = 500.f;
+	Movement->AimingSpeed = 200.f;
+
+	TestEqual(TEXT("감속이 없으면 달리기다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	Movement->SetExternalSpeedScale(0.8f);
+	TestEqual(TEXT("280은 달리기에 더 가깝다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	Movement->SetExternalSpeedScale(0.5f);
+	TestEqual(TEXT("175는 걷기에 더 가깝다."), Movement->GetLocomotionGait(), ETPSGait::Walk);
+	TestEqual(TEXT("걸음 상태만 낮추고 이동 속도는 감속 그대로다."), Movement->GetMaxSpeed(), 175.f);
+
+	Movement->SetWantsToSprint(true);
+	Movement->SetExternalSpeedScale(1.0f);
+	TestEqual(TEXT("감속이 없으면 질주다."), Movement->GetLocomotionGait(), ETPSGait::Sprint);
+	Movement->SetExternalSpeedScale(0.8f);
+	TestEqual(TEXT("400은 달리기에 더 가깝다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	Movement->SetExternalSpeedScale(0.5f);
+	TestEqual(TEXT("250은 경계라 달리기다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	Movement->SetExternalSpeedScale(0.25f);
+	TestEqual(TEXT("125는 걷기에 더 가깝다."), Movement->GetLocomotionGait(), ETPSGait::Walk);
+	TestTrue(TEXT("질주 입력은 남아 있다."), Movement->IsSprinting());
+
+	Movement->SetExternalSpeedScale(1.0f);
+	Movement->SetUnaimedSpeedScale(0.5f);
+	TestEqual(TEXT("비조준 감속도 같은 기준을 따른다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	Movement->SetWantsToSprint(false);
+	TestEqual(TEXT("달리기 175는 걷기다."), Movement->GetLocomotionGait(), ETPSGait::Walk);
+	Movement->SetUnaimedSpeedScale(1.0f);
+
+	Movement->SetWantsToAim(true);
+	TestEqual(TEXT("조준은 속도와 상관없이 걷기다."), Movement->GetLocomotionGait(), ETPSGait::Walk);
+	Movement->SetWantsToAim(false);
+	Movement->SetWantsToWalk(true);
+	TestEqual(TEXT("걷기 입력은 걷기다."), Movement->GetLocomotionGait(), ETPSGait::Walk);
+	Movement->SetWantsToWalk(false);
+	TestEqual(TEXT("입력과 감속이 풀리면 달리기로 돌아온다."), Movement->GetLocomotionGait(), ETPSGait::Run);
+	return true;
+}
+
 #endif

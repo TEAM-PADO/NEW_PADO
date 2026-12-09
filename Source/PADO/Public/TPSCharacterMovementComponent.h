@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "TPSAnimationTypes.h"
 #include "TPSCharacterMovementComponent.generated.h"
 
 class FSavedMove_TPSCharacter;
@@ -57,6 +58,14 @@ public:
 	bool IsAiming() const { return bWantsToAim; }
 
 	/**
+	 * 애니메이션이 고를 걸음 상태. 앉기·조준·걷기 입력은 Walk다.
+	 * 감속 효과로 느려지면 입력은 그대로 두고, 느려진 최고 속도가 가장 가까운
+	 * 기본 속도(Walking·Running·SprintingSpeed)의 걸음 상태로 낮춘다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
+	ETPSGait GetLocomotionGait() const;
+
+	/**
 	 * Speed effects applied by others, such as slow or haste, as a multiplier on every
 	 * intent speed. 1 means unchanged. The server drives it through replicated state,
 	 * so it is not part of the predicted move data.
@@ -103,6 +112,9 @@ private:
 
 	/** Speed chosen by the predicted intents, before external effects. */
 	float GetIntentSpeed() const;
+
+	/** 입력 속도에 외부 감속과 비조준 감속을 곱한 값. 살아 있을 때 지상 최고 속도와 같다. */
+	float GetScaledIntentSpeed() const;
 
 	/** Owner predicts through saved moves; only simulated proxies receive this state. */
 	UPROPERTY(ReplicatedUsing = OnRep_MovementIntent)
