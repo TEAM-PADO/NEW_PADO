@@ -113,6 +113,7 @@ protected:
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterSearchSweepTest;
 	friend class FPDHunterChargeTest;
+	friend class FPDHunterShotgunStrafeTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -323,6 +324,37 @@ private:
 	void UpdateRecoveryReposition();
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.0", Units="cm"))
 	float PreferredSniperDistance = 2000.0f;
+	/** 저격 사이 재배치 한 걸음 거리(최소~최대에서 무작위). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="150.0", Units="cm"))
+	float RepositionStepMin = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="150.0", Units="cm"))
+	float RepositionStepMax = 900.0f;
+	/** 재배치 방향: 표적 쪽에서 벌어지는 각도(0 = 표적 쪽, 90 = 바로 옆). 클수록 옆으로 크게 움직이고 다가가는 양은 준다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="0.0", ClampMax="90.0", Units="deg"))
+	float RepositionAngleMin = 60.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="0.0", ClampMax="90.0", Units="deg"))
+	float RepositionAngleMax = 90.0f;
+	/** 샷건 사격 중 원형 횡이동: 표적과의 거리를 이 범위로 맞추며 원을 따라 돈다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeMinRadius = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeMaxRadius = 800.0f;
+	/** 원을 따라 한 번에 가는 호 길이. 도착하면 같은 방향으로 다음 걸음을 간다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeStepDistance = 300.0f;
+	/** 이 간격마다 도는 방향(좌우)을 무작위로 다시 고른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="0.1", Units="s"))
+	float StrafeTurnSeconds = 1.5f;
+	/** 샷건 단계 동안 표적 주위를 돈다. 샷건 단계가 끝나거나 이탈·돌진·덫 반응·투척이면 자기 이동만 멈춘다. */
+	void UpdateShotgunStrafe();
+	/** Feet에서 Center 둘레로 Sign(+1과 -1은 서로 반대 방향) 방향으로 한 걸음 뒤의 원 위 점(높이는 Feet). */
+	FVector GetStrafePoint(const FVector& Feet, const FVector& Center, float Sign) const;
+	/** 원형 횡이동 이동을 멈추고 상태를 비운다. */
+	void EndShotgunStrafe();
+	FAIRequestID StrafeMoveRequestID = FAIRequestID::InvalidRequest;
+	float StrafeDirection = 1.0f;
+	float NextStrafeTurnTime = 0.0f;
+	float NextStrafeMoveTime = 0.0f;
 	/** 샷건 교전이 끝나면 대상에게서 PreferredSniperDistance 떨어진 자리로 이탈한다. 그 이동 속도 배율. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.1"))
 	float DisengageSpeedMultiplier = 1.3f;

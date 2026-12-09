@@ -140,6 +140,7 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 	// 교전을 벗어나면 이탈·돌진을 끝내고 속도를 돌린다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
 	EndDisengage();
 	EndCharge();
+	EndShotgunStrafe();
 	// 수색을 벗어나면(재발견·귀환) 수색 이동·속도를 정리한다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
 	if (Previous == EPDHunterBehavior::Search) SearchSweep->EndSearch();
 	if (Previous == EPDHunterBehavior::Idle) SetPatrolSpeed(false);
@@ -369,6 +370,8 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	UpdateDisengage();
 	// 실제 저격 발사로 후딜이 시작됐으면 조건을 보고 돌진한다. 돌진하지 않으면 기존 후딜 재배치를 한다.
 	UpdateCharge();
+	// 샷건 사격 중에는 표적 주위를 돈다.
+	UpdateShotgunStrafe();
 	UpdateRecoveryReposition();
 }
 
@@ -817,6 +820,9 @@ void APDHunterAIController::ApproachTarget(AActor& Target)
 	{
 		if (RecoveryMoveRequestID.IsValid() && RecoveryMoveRequestID == ActiveMoveRequestID
 			&& (Combat->GetPhase() == EPDHunterAttackPhase::Recovery || Combat->IsTracking())) return;
+		// 샷건 사격 중 원형 횡이동은 UpdateShotgunStrafe가 관리한다.
+		if (StrafeMoveRequestID.IsValid() && StrafeMoveRequestID == ActiveMoveRequestID
+			&& Combat->GetPhase() == EPDHunterAttackPhase::Shotgun) return;
 
 		// 사격 거리 안에서는 멈추고 표적을 주시한다. 수색 이동 중에 다시 발견한 경우도 멈춘다.
 		if (GetMoveStatus() != EPathFollowingStatus::Idle) StopMovement();
@@ -939,8 +945,8 @@ void APDHunterAIController::UpdateRecoveryReposition()
 	for (int32 Attempt = 0; Attempt < 6; ++Attempt)
 	{
 		// 멀면 사선으로 접근하고, 교전 거리 안에서는 측면으로 옮긴다. 매번 좌우를 번갈아 강제하지 않는다.
-		const float Step = FMath::FRandRange(300.0f, 600.0f);
-		const float Angle = FMath::DegreesToRadians(FMath::FRandRange(30.0f, 60.0f));
+		const float Step = FMath::FRandRange(RepositionStepMin, FMath::Max(RepositionStepMin, RepositionStepMax));
+		const float Angle = FMath::DegreesToRadians(FMath::FRandRange(RepositionAngleMin, FMath::Max(RepositionAngleMin, RepositionAngleMax)));
 		const float Forward = FMath::Min(Step * FMath::Cos(Angle), FMath::Max(0.0f, Distance - HoldDistance));
 		const FVector Candidate = Feet + Toward * Forward
 			+ Side * (Step * FMath::Sin(Angle) * (FMath::RandBool() ? 1.0f : -1.0f));
@@ -1081,6 +1087,65 @@ void APDHunterAIController::SetChargeSpeed(const bool bEnabled)
 	const float Multiplier = FMath::Max(0.1f, ChargeSpeedMultiplier);
 	Movement->MaxWalkSpeed = bEnabled ? Movement->MaxWalkSpeed * Multiplier : Movement->MaxWalkSpeed / Multiplier;
 	bChargeSpeedApplied = bEnabled;
+}
+
+void APDHunterAIController::UpdateShotgunStrafe()
+{
+	const auto* Combat = Hunter->GetCombatComponent();
+	AActor* Target = CurrentTarget.Get();
+	const bool bActive = Combat->GetPhase() == EPDHunterAttackPhase::Shotgun && GetStepBehavior() == EPDHunterBehavior::Chase
+		&& bTargetVisible && Target && !bDisengaging && !bCharging && !Combat->GetTrapShotTarget()
+		&& !Hunter->GetTrapComponent()->IsThrowing();
+	if (!bActive) { EndShotgunStrafe(); return; }
+	// 방향은 StrafeTurnSeconds마다 좌우를 무작위로 다시 고른다. 방향이 그대로면 걷던 걸음을 마친다.
+	const bool bMoving = StrafeMoveRequestID.IsValid() && StrafeMoveRequestID == ActiveMoveRequestID && !bMoveEnded;
+	if (BehaviorTime >= NextStrafeTurnTime)
+	{
+		const float Previous = StrafeDirection;
+		StrafeDirection = FMath::RandBool() ? 1.0f : -1.0f;
+		NextStrafeTurnTime = BehaviorTime + StrafeTurnSeconds;
+		if (bMoving && StrafeDirection == Previous) return;
+	}
+	else if (bMoving) return;
+	// 갈 자리가 없을 때 판단마다 경로를 찾지 않는다.
+	if (BehaviorTime < NextStrafeMoveTime) return;
+	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!Nav) return;
+	const FVector Feet = Hunter->GetNavAgentLocation();
+	// 고른 방향이 막혔으면 반대 방향으로 돈다.
+	for (const float Sign : {StrafeDirection, -StrafeDirection})
+	{
+		FNavLocation Goal;
+		if (!Nav->ProjectPointToNavigation(GetStrafePoint(Feet, Target->GetActorLocation(), Sign), Goal, FVector(100.0f, 100.0f, 250.0f))) continue;
+		if (FVector::DistSquared2D(Feet, Goal.Location) < FMath::Square(100.0f) || !FindCompletePath(Goal.Location)) continue;
+		MoveToGoal(Goal.Location, 50.0f, nullptr, false);
+		if (!ActiveMoveRequestID.IsValid()) continue;
+		StrafeMoveRequestID = ActiveMoveRequestID;
+		StrafeDirection = Sign;
+		return;
+	}
+	NextStrafeMoveTime = BehaviorTime + 0.5f;
+}
+
+FVector APDHunterAIController::GetStrafePoint(const FVector& Feet, const FVector& Center, const float Sign) const
+{
+	FVector FromTarget(Feet.X - Center.X, Feet.Y - Center.Y, 0.0f);
+	const float Distance = FromTarget.Size();
+	FromTarget = Distance > KINDA_SMALL_NUMBER ? FromTarget / Distance : -Hunter->GetActorForwardVector().GetSafeNormal2D();
+	// 지금 거리를 원 반경 범위로 맞춘다(멀면 안쪽으로, 가까우면 바깥으로 비스듬히 돈다).
+	const float MinRadius = FMath::Max(100.0f, StrafeMinRadius);
+	const float Radius = FMath::Clamp(Distance, MinRadius, FMath::Max(MinRadius, StrafeMaxRadius));
+	const float AngleDegrees = FMath::RadiansToDegrees(StrafeStepDistance / Radius) * (Sign >= 0.0f ? 1.0f : -1.0f);
+	const FVector Point = FVector(Center.X, Center.Y, 0.0f) + FromTarget.RotateAngleAxis(AngleDegrees, FVector::UpVector) * Radius;
+	return FVector(Point.X, Point.Y, Feet.Z);
+}
+
+void APDHunterAIController::EndShotgunStrafe()
+{
+	if (StrafeMoveRequestID.IsValid() && StrafeMoveRequestID == ActiveMoveRequestID) StopMovement();
+	StrafeMoveRequestID = FAIRequestID::InvalidRequest;
+	NextStrafeTurnTime = 0.0f;
+	NextStrafeMoveTime = 0.0f;
 }
 
 bool APDHunterAIController::FindDisengageGoal(const AActor& Target, FVector& OutGoal) const
@@ -1244,6 +1309,7 @@ void APDHunterAIController::StopBehavior()
 	SearchSweep->EndSearch();
 	EndDisengage();
 	EndCharge();
+	EndShotgunStrafe();
 	SetPatrolSpeed(false);
 	Behavior = EPDHunterBehavior::Stopped;
 	StateTreeAI->StopLogic(TEXT("Hunter stopped"));

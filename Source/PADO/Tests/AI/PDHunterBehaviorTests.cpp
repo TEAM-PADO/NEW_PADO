@@ -1191,4 +1191,55 @@ bool FPDHunterChargeTest::RunTest(const FString& Parameters)
 	AI->ChargeTarget.Reset();
 	return true;
 }
+/**
+ * 샷건 원형 횡이동: 원 위 다음 점(반경 맞춤·한 걸음 호 길이·좌우 방향)과 샷건 단계가 아닐 때 정리, 재배치 기본값.
+ * 한계: NavMesh가 없어 실제 원형 이동은 시작하지 못한다(이동 요청이 없음을 본다). 실제 이동·사격 수는 PIE로 본다.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterShotgunStrafeTest, "PADO.AI.Hunter.ShotgunStrafe",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterShotgunStrafeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("원형 횡이동 시험 월드"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	if (!AI)
+	{
+		AddError(TEXT("원형 횡이동 시험 사냥꾼 생성 실패"));
+		return false;
+	}
+
+	// 재배치 기본값(7단계): 500~900cm, 60~90°.
+	TestEqual(TEXT("재배치 최소 걸음"), AI->RepositionStepMin, 500.0f);
+	TestEqual(TEXT("재배치 최대 걸음"), AI->RepositionStepMax, 900.0f);
+	TestEqual(TEXT("재배치 최소 각도"), AI->RepositionAngleMin, 60.0f);
+	TestEqual(TEXT("재배치 최대 각도"), AI->RepositionAngleMax, 90.0f);
+
+	const FVector Center(0, 0, 0);
+	// 반경 안(6m): 반경을 유지하고 한 걸음(3m) 호만큼 돈다.
+	const FVector Feet(600, 0, 50);
+	const FVector Left = AI->GetStrafePoint(Feet, Center, 1.0f);
+	const FVector Right = AI->GetStrafePoint(Feet, Center, -1.0f);
+	TestEqual(TEXT("반경 안이면 거리를 유지한다"), FVector::Dist2D(Left, Center), 600.0, 1.0);
+	TestEqual(TEXT("호 길이만큼 돈다"), FVector::Dist2D(Left, Feet), 2.0 * 600.0 * FMath::Sin(300.0 / 600.0 / 2.0), 1.0);
+	TestEqual(TEXT("높이는 발 높이"), Left.Z, Feet.Z, 0.01);
+	TestTrue(TEXT("좌우는 서로 반대쪽"), Left.Y * Right.Y < 0.0);
+	TestEqual(TEXT("좌우는 대칭"), FMath::Abs(Left.Y), FMath::Abs(Right.Y), 1.0);
+	// 반경 밖(10m)은 8m로, 너무 가까우면(2m) 5m로 맞춘다.
+	TestEqual(TEXT("멀면 최대 반경으로"), FVector::Dist2D(AI->GetStrafePoint(FVector(1000, 0, 0), Center, 1.0f), Center), 800.0, 1.0);
+	TestEqual(TEXT("가까우면 최소 반경으로"), FVector::Dist2D(AI->GetStrafePoint(FVector(200, 0, 0), Center, 1.0f), Center), 500.0, 1.0);
+
+	// 샷건 단계가 아니면 원형 이동 상태를 비운다(다른 이동은 건드리지 않는다).
+	AI->StrafeMoveRequestID = FAIRequestID(12345);
+	AI->NextStrafeTurnTime = 10.0f;
+	AI->UpdateShotgunStrafe();
+	TestFalse(TEXT("샷건 단계가 아니면 원형 이동을 끝낸다"), AI->StrafeMoveRequestID.IsValid());
+	TestEqual(TEXT("방향 타이머도 비운다"), AI->NextStrafeTurnTime, 0.0f);
+	return true;
+}
 #endif
