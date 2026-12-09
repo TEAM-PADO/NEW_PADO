@@ -4,10 +4,13 @@
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "CollisionQueryParams.h"
+#include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameplayEffect.h"
 #include "GeometryCollection/GeometryCollectionComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -46,6 +49,13 @@ APDBreakableActor::APDBreakableActor()
 	IntactMesh->SetCollisionProfileName(PDBreakable::IntactCollisionProfile);
 	SetRootComponent(IntactMesh);
 
+	BoundsBlocker = CreateDefaultSubobject<UBoxComponent>(TEXT("BoundsBlocker"));
+	BoundsBlocker->SetupAttachment(IntactMesh);
+	BoundsBlocker->SetCollisionProfileName(PDBreakable::IntactCollisionProfile);
+	BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BoundsBlocker->SetHiddenInGame(true);
+	BoundsBlocker->SetCanEverAffectNavigation(false);
+
 	Fragments = CreateDefaultSubobject<UGeometryCollectionComponent>(TEXT("Fragments"));
 	Fragments->SetupAttachment(IntactMesh);
 	Fragments->SetHiddenInGame(true);
@@ -62,6 +72,8 @@ APDBreakableActor::APDBreakableActor()
 	AbilitySystem = CreateDefaultSubobject<UPDAbilitySystemComponent>(TEXT("AbilitySystem"));
 	AbilitySystem->SetIsReplicated(true);
 	AbilitySystem->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
+	// 총알의 탄착 Cue(GCN_ImpactDefault)는 몸에 맞은 피 효과다. 맞은 대상의 ASC로 재생되므로 유리·나무 같은 물체에서는 막는다.
+	AbilitySystem->bSuppressGameplayCues = true;
 	HealthAttributes = CreateDefaultSubobject<UPDHealthAttributeSet>(TEXT("HealthAttributes"));
 	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
 }
@@ -71,9 +83,35 @@ UAbilitySystemComponent* APDBreakableActor::GetAbilitySystemComponent() const
 	return AbilitySystem;
 }
 
+void APDBreakableActor::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	UpdateBoundsBlocker();
+}
+
+void APDBreakableActor::UpdateBoundsBlocker()
+{
+	if (!BoundsBlocker || !IntactMesh) return;
+	if (!bBlockWholeBounds || BreakState.bBroken || !IntactMesh->GetStaticMesh())
+	{
+		BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		return;
+	}
+	// 메시 로컬 경계 상자를 그대로 덮는다. 아주 얇은 면(유리)도 탄이 지나치지 않게 최소 두께를 둔다.
+	const FBox Local = IntactMesh->GetStaticMesh()->GetBoundingBox();
+	BoundsBlocker->SetRelativeLocation(Local.GetCenter());
+	BoundsBlocker->SetBoxExtent(Local.GetExtent().ComponentMax(FVector(2.f)));
+	BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+}
+
 void APDBreakableActor::BeginPlay()
 {
 	Super::BeginPlay();
+	UpdateBoundsBlocker();
+	if (bBreakOnPawnImpact && HasAuthority())
+	{
+		GetWorldTimerManager().SetTimer(PawnImpactTimer, this, &ThisClass::CheckPawnImpact, 0.05f, true);
+	}
 
 	AbilitySystem->InitAbilityActorInfo(this, this);
 	if (HasAuthority())
@@ -130,6 +168,12 @@ void APDBreakableActor::HandleDamaged(const FPDDamageEvent& Event)
 		}
 	}
 
+	BreakAt(Point, Direction);
+}
+
+void APDBreakableActor::BreakAt(const FVector& Point, const FVector& Direction)
+{
+	if (!HasAuthority() || BreakState.bBroken) return;
 	BreakState.bBroken = true;
 	BreakState.BreakPoint = Point;
 	BreakState.BreakDirection = Direction;
@@ -138,6 +182,44 @@ void APDBreakableActor::HandleDamaged(const FPDDamageEvent& Event)
 
 	// 서버(호스트)는 OnRep이 불리지 않으므로 직접 반영한다.
 	ApplyBreakState();
+}
+
+void APDBreakableActor::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, const bool bSelfMoved,
+	const FVector HitLocation, const FVector HitNormal, const FVector NormalImpulse, const FHitResult& Hit)
+{
+	Super::NotifyHit(MyComp, Other, OtherComp, bSelfMoved, HitLocation, HitNormal, NormalImpulse, Hit);
+	// 캐릭터 이동 스윕이 막히면 엔진이 부딪힌 쪽(이 물체)에도 알린다. 그 속도가 빠르면 몸으로 깬다.
+	const APawn* Pawn = Cast<APawn>(Other);
+	if (!bBreakOnPawnImpact || !HasAuthority() || BreakState.bBroken || !Pawn) return;
+	const FVector Velocity = Pawn->GetVelocity();
+	UE_LOG(LogTemp, Log, TEXT("PD.Breakable: %s hit by %s at %.0f cm/s (need %.0f)."), *GetName(), *Pawn->GetName(), Velocity.Size2D(), PawnImpactSpeed);
+	if (Velocity.Size2D() < PawnImpactSpeed) return;
+	BreakAt(HitLocation, Velocity.GetSafeNormal2D());
+}
+
+void APDBreakableActor::CheckPawnImpact()
+{
+	if (!bBreakOnPawnImpact || BreakState.bBroken || !BoundsBlocker || !HasAuthority())
+	{
+		GetWorldTimerManager().ClearTimer(PawnImpactTimer);
+		return;
+	}
+	// 막는 상자를 캐릭터 캡슐 반지름 + 여유만큼 키운 범위 안에서, 상자 쪽으로 빠르게 움직이는 캐릭터가 있으면 깬다.
+	const FBox Box = BoundsBlocker->Bounds.GetBox().ExpandBy(FVector(60.f, 60.f, 20.f));
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APawn* Pawn = It->IsValid() ? (*It)->GetPawn() : nullptr;
+		if (!Pawn || !Box.IsInside(Pawn->GetActorLocation())) continue;
+		const FVector Velocity = Pawn->GetVelocity();
+		const FVector ToBox = BoundsBlocker->Bounds.Origin - Pawn->GetActorLocation();
+		const float TowardSpeed = FVector::DotProduct(Velocity.GetSafeNormal2D() * Velocity.Size2D(), ToBox.GetSafeNormal2D());
+		if (Velocity.Size2D() >= PawnImpactSpeed && TowardSpeed > 0.f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("PD.Breakable: %s broken by %s running at %.0f cm/s."), *GetName(), *Pawn->GetName(), Velocity.Size2D());
+			BreakAt(Pawn->GetActorLocation(), Velocity.GetSafeNormal2D());
+			return;
+		}
+	}
 }
 
 void APDBreakableActor::OnRep_BreakState()
@@ -159,6 +241,7 @@ void APDBreakableActor::ApplyBreakState()
 	// 깨지기 전 모습은 숨기고, 더는 공격을 받지도 길을 막지도 않는다.
 	IntactMesh->SetHiddenInGame(true);
 	IntactMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (BoundsBlocker) BoundsBlocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	// 데디케이티드 서버는 보여 줄 화면이 없다. 늦게 받은 쪽은 이미 끝난 파괴를 다시 재생하지 않는다.
 	const double Now = GetServerTime();

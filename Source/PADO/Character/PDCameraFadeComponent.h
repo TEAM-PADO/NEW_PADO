@@ -25,7 +25,13 @@ public:
 
 protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** 내 캐릭터(로컬 조종)에서만 틱한다. 조종자가 바뀌면 다시 정한다. */
+	UFUNCTION()
+	void HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
+	void RefreshTickEnabled();
 
 	/** 카메라가 머리에서 이 거리보다 가까워지면 투명해지기 시작한다(cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera Fade", meta = (ClampMin = "1", Units = "cm"))

@@ -68,6 +68,8 @@ UTPSCharacterMovementComponent::UTPSCharacterMovementComponent()
 	GetNavAgentPropertiesRef().bCanCrouch = true;
 	MaxWalkSpeed = RunningSpeed;
 	MaxWalkSpeedCrouched = 150.f;
+	// 엔진 기본값은 앉은 채로 턱·모서리 아래로 내려가지 못한다. 앉은 상태로 단상이나 계단참에 갇히지 않게 허용한다.
+	bCanWalkOffLedgesWhenCrouching = true;
 	RotationRate = FRotator(0.f, 540.f, 0.f);
 	ApplyRotationPolicy();
 }

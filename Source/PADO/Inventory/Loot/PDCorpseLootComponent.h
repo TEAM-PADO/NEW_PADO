@@ -6,6 +6,8 @@
 #include "PDCorpseLootComponent.generated.h"
 
 class USceneComponent;
+class USoundAttenuation;
+class USoundBase;
 class USphereComponent;
 
 /**
@@ -50,7 +52,22 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Loot")
 	bool ServerBecomeCorpse();
 
+	/** 이 시체를 뒤질 수 있는가. 끄면 시체는 되지만 상호작용 대상이 아니고, 손에 든 무기도 떨어뜨리지 않는다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Loot")
+	bool IsLootable() const { return bLootable; }
+
+	/** 죽을 때 소지품(인벤토리·손의 무기)을 시체에 옮기는가. 끄면 시체에는 LootTable에서 굴린 것만 남는다. */
+	bool KeepsBelongings() const { return bKeepBelongings; }
+
 protected:
+	/** 배치한 개체마다 끌 수 있다. 튜토리얼처럼 쓸 수 없는 전리품을 남기면 안 되는 적에 쓴다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
+	bool bLootable = true;
+
+	/** 배치한 개체마다 끌 수 있다. 끄면 쓰던 무기·탄약은 사라지고 LootTable 보상만 남는다(예: 튜토리얼 정문 센트리의 코어 5개). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
+	bool bKeepBelongings = true;
+
 	/** 맵에 처음부터 시체로 놓는다. 시작할 때 서버가 시체로 만든다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse")
 	bool bStartAsCorpse = false;
@@ -63,6 +80,19 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Loot|Corpse", meta = (ClampMin = "1.0", Units = "cm"))
 	float InteractionRadius = 40.0f;
 
+	/** 시체를 열어 뒤지기 시작할 때 시체 위치에서 낸다. 주변 사람도 듣는다. 비우면 소리가 없다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound")
+	TObjectPtr<USoundBase> SearchSound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "0.0", Units = "s"))
+	float SearchSoundCooldown = 2.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "0.0", Units = "cm"))
+	float SearchSoundInnerRadius = 200.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot|Corpse|Sound", meta = (ClampMin = "1.0", Units = "cm"))
+	float SearchSoundFalloffDistance = 1500.0f;
+
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_Corpse)
 	bool bCorpse = false;
@@ -73,6 +103,12 @@ private:
 
 	UFUNCTION()
 	void OnRep_Corpse();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlaySearchSound(FVector_NetQuantize Location);
+	float NextSearchSoundTime = 0.0f;
+	UPROPERTY(Transient)
+	TObjectPtr<USoundAttenuation> SearchSoundAttenuation;
 
 	/** Health의 래그돌 몸을 우선한다. 그 밖에는 캐릭터 메시, 첫 스켈레탈 메시, 루트 순이다. */
 	USceneComponent* FindBodyMesh() const;

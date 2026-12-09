@@ -5,6 +5,7 @@
 #include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
+#include "Core/Ending/PDEndingSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/PDQuestVisitPoint.h"
@@ -19,6 +20,8 @@
 #include "Character/PDPlayerState.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -733,6 +736,8 @@ void APDRaidGameMode::HandleRaidBossDied(APDBossCharacterBase* Boss)
 	bRaidBossClearStarted = true;
 	RaidClearBoss = Boss;
 	UE_LOG(LogPDSession, Display, TEXT("Raid boss defeated, raid clear pending: Boss=%s"), *GetNameSafe(Boss));
+	/** 보통은 체력 0 프레임(HandleRaidBossLethal)에 이미 시작했습니다. 그 알림 없이 온 처치도 같은 결정을 거칩니다. */
+	DecideAndStartRaidEnding(Boss);
 	/** 사망 Broadcast 직후 보스가 참가자별 퀘스트 처치를 기록하므로, 탈출 확정은 다음 Tick으로 미룹니다. */
 	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::StartRaidBossClear);
 }
@@ -872,6 +877,27 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 		State->ReleaseRaidDebrief();
 	}
 	const double Now = State->GetServerWorldTimeSeconds();
+	if (ShouldPlayRaidEnding())
+	{
+		/**
+		 * 게임 엔딩은 결과창·결과 확인을 기다리지 않습니다. 엔딩 화면은 보스 체력 0 프레임에 이미 시작했고,
+		 * 결과·의뢰 저장은 보스 클리어 확정 때 화면 없이 요청했습니다. 결과가 확정된 뒤에만 메인 메뉴로 보냅니다.
+		 */
+		if (bReturnRequested)
+		{
+			return;
+		}
+		if (!bRaidEndingStarted)
+		{
+			StartRaidEnding();
+		}
+		else if (!bRaidEndingFinished && (AreRaidEndingsFinished()
+			|| Now - RaidEndingStartedServerTime >= GetDefault<UPDEndingSettings>()->ServerWaitTimeoutSeconds))
+		{
+			FinishRaidEnding();
+		}
+		return;
+	}
 	if (bReturnRequested || Now < NextReturnRetryServerTime || !AreRaidResultsAcknowledged())
 	{
 		return;
@@ -883,6 +909,177 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 		NextReturnRetryServerTime = State->GetServerWorldTimeSeconds() + PDRaidReturnRules::ReturnRetryDelaySeconds;
 		UE_LOG(LogPDSession, Error, TEXT("Raid result finalized but station return failed: %s"), *ReturnError);
 	}
+}
+
+bool APDRaidGameMode::ShouldPlayRaidEnding() const
+{
+	return bRaidEndingActive && !bRaidEndingFallbackToStation;
+}
+
+bool APDRaidGameMode::CanUseRaidEndingForBoss(const APDBossCharacterBase* Boss, FString& OutReason) const
+{
+	if (!HasAuthority() || !IsValid(Boss) || !Boss->EndsRaidOnDeath())
+	{
+		OutReason = TEXT("not a raid-ending boss");
+		return false;
+	}
+	if (!GetDefault<UPDEndingSettings>()->bPlayEndingOnFinalBossClear)
+	{
+		OutReason = TEXT("ending disabled in settings");
+		return false;
+	}
+	const UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	if (!Flow)
+	{
+		OutReason = TEXT("GameFlow is unavailable");
+		return false;
+	}
+	return Flow->ValidateMainMenuReturn(OutReason);
+}
+
+bool APDRaidGameMode::WillPlayRaidEndingForBoss(const APDBossCharacterBase* Boss) const
+{
+	if (bRaidEndingDecided)
+	{
+		return ShouldPlayRaidEnding() && Boss && Boss == RaidClearBoss.Get();
+	}
+	FString Reason;
+	return !bRaidBossClearStarted && CanRunRaidBossClear() && CanUseRaidEndingForBoss(Boss, Reason);
+}
+
+void APDRaidGameMode::HandleRaidBossLethal(APDBossCharacterBase* Boss)
+{
+	if (!HasAuthority() || !IsValid(Boss) || !Boss->EndsRaidOnDeath() || bRaidBossClearStarted || bRaidEndingDecided
+		|| !CanRunRaidBossClear())
+	{
+		return;
+	}
+	/** 저장·탈출 확정은 기존처럼 사망 Broadcast(다음 Tick) 뒤에 합니다. 여기서는 화면 전환만 먼저 시작합니다. */
+	RaidClearBoss = Boss;
+	DecideAndStartRaidEnding(Boss);
+}
+
+void APDRaidGameMode::DecideAndStartRaidEnding(const APDBossCharacterBase* Boss)
+{
+	if (!bRaidEndingDecided)
+	{
+		bRaidEndingDecided = true;
+		FString Reason;
+		bRaidEndingActive = CanUseRaidEndingForBoss(Boss, Reason);
+		if (bRaidEndingActive)
+		{
+			UE_LOG(LogPDSession, Display, TEXT("PD.Ending.Server: ending selected for boss clear Boss=%s"), *GetNameSafe(Boss));
+		}
+		else
+		{
+			UE_LOG(LogPDSession, Display, TEXT("PD.Ending.Server: ending not used (%s); normal raid result flow Boss=%s"),
+				*Reason, *GetNameSafe(Boss));
+		}
+	}
+	if (ShouldPlayRaidEnding())
+	{
+		StartRaidEnding();
+	}
+}
+
+void APDRaidGameMode::StartRaidEnding()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (bRaidEndingStarted || !State)
+	{
+		return;
+	}
+	bRaidEndingStarted = true;
+	RaidEndingStartedServerTime = State->GetServerWorldTimeSeconds();
+	RaidEndingFinishedPlayers.Reset();
+	int32 Sent = 0;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		APDPlayerController* Controller = !Participant.bLeaving && IsValid(Participant.PlayerState)
+			? Cast<APDPlayerController>(Participant.PlayerState->GetPlayerController()) : nullptr;
+		if (Controller && !Controller->IsPendingKillPending())
+		{
+			Controller->ClientPlayRaidEnding(RaidId);
+			++Sent;
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("PD.Ending.Server: started Raid=%s Players=%d"), *RaidId.ToString(EGuidFormats::Digits), Sent);
+}
+
+void APDRaidGameMode::NotifyRaidEndingFinished(APDPlayerController* Controller, const FGuid& EndingRaidId)
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APlayerState* Player = Controller ? Controller->PlayerState.Get() : nullptr;
+	if (!HasAuthority() || !bRaidEndingStarted || bRaidEndingFinished || !RaidId.IsValid() || EndingRaidId != RaidId
+		|| !Controller || Controller->GetWorld() != GetWorld() || !Player || Player->GetPlayerController() != Controller
+		|| !State || !State->FindRaidParticipant(Player))
+	{
+		return;
+	}
+	RaidEndingFinishedPlayers.Add(Player);
+	UE_LOG(LogPDSession, Display, TEXT("PD.Ending.Server: player finished Player=%s"), *GetNameSafe(Player));
+	// 다음 서버 Tick의 FinalizeRaidIfResolved가 전원 종료를 확인하고 메인 메뉴 복귀를 시작합니다.
+}
+
+bool APDRaidGameMode::AreRaidEndingsFinished() const
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State)
+	{
+		return false;
+	}
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		APlayerState* Player = Participant.PlayerState;
+		if (!Participant.bLeaving && IsValid(Player) && IsValid(Player->GetPlayerController())
+			&& !Player->GetPlayerController()->IsPendingKillPending() && !RaidEndingFinishedPlayers.Contains(Player))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void APDRaidGameMode::FinishRaidEnding()
+{
+	if (bRaidEndingFinished || bHostClosing)
+	{
+		return;
+	}
+	bRaidEndingFinished = true;
+	FString Error;
+	const UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	if (!Flow || !Flow->ValidateMainMenuReturn(Error))
+	{
+		/** 메인 메뉴로 갈 수 없으면 결과를 잃지 않도록 기존 정거장 귀환을 다음 Tick에 사용합니다. */
+		bRaidEndingFallbackToStation = true;
+		/** 엔딩에서는 결과창을 띄우지 않아 확인을 받지 못했습니다. 정거장 귀환이 결과 확인 대기에 막히지 않게 전원 확인으로 둡니다. */
+		if (APDRaidGameState* State = GetGameState<APDRaidGameState>())
+		{
+			for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+			{
+				if (IsValid(Participant.PlayerState))
+				{
+					AcknowledgedRaidResults.Add(Participant.PlayerState.Get());
+				}
+			}
+			State->ReleaseRaidDebrief();
+		}
+		UE_LOG(LogPDSession, Error, TEXT("PD.Ending.Server: main menu return unavailable, falling back to station: %s"), *Error);
+		return;
+	}
+	APlayerController* Host = nullptr;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APlayerController* Candidate = It->Get(); Candidate && Candidate->IsLocalController())
+		{
+			Host = Candidate;
+			break;
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("PD.Ending.Server: returning party to main menu Finished=%d Host=%s"),
+		RaidEndingFinishedPlayers.Num(), *GetNameSafe(Host));
+	BeginHostRaidExit(Host, true);
 }
 
 bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError)
@@ -917,6 +1114,11 @@ bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FS
 void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, const bool bExtracted,
 	const EPDRaidResultEndReason EndReason, const FPDPersonalItemSnapshot& BeforeResolutionItems)
 {
+	/** 게임 엔딩에서는 결과 화면 자료를 보내지 않습니다. 저장은 별도 경로(TrySaveProfileCheckpoint 등)로 이미 요청됩니다. */
+	if (ShouldPlayRaidEnding())
+	{
+		return;
+	}
 	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
 	const APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
 	const UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
@@ -1057,14 +1259,34 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 			Player->ClientNotifyRaidResult(bExtracted, bLast, bPlayExtractionCinematic);
 		}
 	};
-	if (!bPlayExtractionCinematic) NotifyResult();
+	/** 게임 엔딩 중에는 결과 알림·결과 미리보기를 보내지 않습니다. 몸 숨김·관전 전환은 그대로 합니다. */
+	const bool bNotifyResult = !ShouldPlayRaidEnding();
+	if (bNotifyResult && !bPlayExtractionCinematic) NotifyResult();
 
 	if (bHidePawn && Pawn)
 	{
 		/** 추출 몸을 파괴하면 HeldItem EndPlay가 물품을 바닥에 다시 만들 수 있어 월드 수명까지만 숨깁니다. */
+		/** 달리던 속도가 다른 화면에 남아 발소리가 이어지지 않게 먼저 멈춥니다. */
+		if (const ACharacter* Character = Cast<ACharacter>(Pawn))
+		{
+			if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+			{
+				Movement->StopMovementImmediately();
+				Movement->DisableMovement();
+			}
+		}
 		Pawn->SetActorHiddenInGame(true);
-		Pawn->SetActorEnableCollision(false);
 		Pawn->SetActorTickEnabled(false);
+		Pawn->ForceNetUpdate();
+		/**
+		 * 숨김과 충돌 끄기를 같은 틱에 하면 엔진 relevancy가 곧바로 이 몸을 빼서 숨김·정지가 다른 클라이언트에
+		 * 전달되지 않습니다. 숨김이 복제될 시간을 둔 뒤 충돌을 끕니다.
+		 */
+		FTimerHandle CollisionHandle;
+		GetWorldTimerManager().SetTimer(CollisionHandle, FTimerDelegate::CreateWeakLambda(Pawn, [Pawn]
+		{
+			Pawn->SetActorEnableCollision(false);
+		}), ExtractedBodyCollisionDelay, false);
 	}
 	if (Pawn)
 	{
@@ -1075,7 +1297,7 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 	Controller->ClientGotoState(NAME_Spectating);
 	RefreshRaidSpectatingTargets();
 	// Apply the initial spectator camera before Sequencer takes over the local view.
-	if (bPlayExtractionCinematic) NotifyResult();
+	if (bNotifyResult && bPlayExtractionCinematic) NotifyResult();
 }
 
 APawn* APDRaidGameMode::GetSpectatingBody(APlayerState* PlayerState) const

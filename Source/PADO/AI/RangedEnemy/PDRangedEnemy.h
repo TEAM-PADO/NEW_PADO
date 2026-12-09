@@ -11,6 +11,7 @@ class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
 class UPDAIWeaponControlComponent;
+class UPDCharacterVoiceComponent;
 struct FPDDamageEvent;
 struct FPDLifeStateChangedMessage;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
@@ -92,6 +93,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FPDRangedHitReactionPlayback GetHitReactionPlayback() const;
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 	UPDAIWeaponControlComponent* GetAIWeaponControl() const { return AIWeaponControl; }
+	/** 피격·사망·발견 목소리. 기본값은 남성 약탈자 목소리다. */
+	UPDCharacterVoiceComponent* GetCharacterVoice() const { return CharacterVoice; }
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 	void NotifyShotFired() { BP_OnShotFired(); }
@@ -145,6 +148,7 @@ protected:
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIWeaponControlComponent> AIWeaponControl;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Audio") TObjectPtr<UPDCharacterVoiceComponent> CharacterVoice;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
 	/** 겨누는 중. 클라이언트의 총 든 자세(ABP)도 이 값을 따른다. */

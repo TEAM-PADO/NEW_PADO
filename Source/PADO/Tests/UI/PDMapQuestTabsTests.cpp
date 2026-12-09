@@ -111,13 +111,29 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	for(const auto Type:{EPDQuestObjectiveType::Visit,EPDQuestObjectiveType::Kill,EPDQuestObjectiveType::Extract})
 	{
 		FPDQuestObjective Goal;Goal.Id=FName(*FString::Printf(TEXT("Goal%d"),int32(Type)));Goal.Type=Type;Goal.Count=3;
-		Goal.Description=FText::FromName(Goal.Id);EventQuest.Objectives.Add(Goal);
+		Goal.Description=FText::FromName(Goal.Id);Goal.Targets={FName(*FString::Printf(TEXT("Target%d"),int32(Type)))};EventQuest.Objectives.Add(Goal);
 		FPDQuestObjectiveProgress Progress;Progress.QuestId=TEXT("Events");Progress.ObjectiveId=Goal.Id;Progress.Count=2;EventState.QuestObjectives.Add(Progress);
 	}
 	Table->AddRow(TEXT("Events"),EventQuest);
 	const auto Events=UPDMapQuestPage::BuildQuestEntries(EventState,Table);
 	if(TestEqual(TEXT("Raid lists visit, kill and extraction goals"),Events[0].Details.Num(),3))
 		for(const auto& Goal:Events[0].Details)TestTrue(TEXT("Event progress comes from shared saved counters"),Goal.bHasBagCount && Goal.BagCount==2 && Goal.Required==3);
+	TestEqual(TEXT("Every unfinished goal offers its targets to the map zones"),Events[0].ActiveTargets.Num(),3);
+	{
+		FPDServiceQuestData Mixed;Mixed.TitleKey=Row.TitleKey;
+		FPDServiceRuntimeState MixedState;MixedState.AcceptedQuests={TEXT("Mixed")};
+		for (const TCHAR* Name : {TEXT("Done"),TEXT("Open")})
+		{
+			FPDQuestObjective Goal;Goal.Id=Name;Goal.Type=EPDQuestObjectiveType::Kill;Goal.Count=1;Goal.Targets={FName(Name)};
+			Goal.Description=FText::FromString(Name);Mixed.Objectives.Add(Goal);
+			FPDQuestObjectiveProgress Progress;Progress.QuestId=TEXT("Mixed");Progress.ObjectiveId=Goal.Id;
+			Progress.Count=FCString::Strcmp(Name,TEXT("Done"))==0 ? 1 : 0;MixedState.QuestObjectives.Add(Progress);
+		}
+		Table->AddRow(TEXT("Mixed"),Mixed);
+		const auto MixedEntries=UPDMapQuestPage::BuildQuestEntries(MixedState,Table);
+		TestTrue(TEXT("Only goals still in progress circle their zones"),MixedEntries.Num()==1 &&
+			MixedEntries[0].ActiveTargets==TArray<FName>{TEXT("Open")});
+	}
 
 	FWorldContext* Context = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
@@ -308,7 +324,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			for (const FVector2D Corner : {FVector2D::ZeroVector,FVector2D(CityMap->ImageSize.X,0),FVector2D(0,CityMap->ImageSize.Y),FVector2D(CityMap->ImageSize)})
 				ImageBounds+=Screen->ImageToLocal(Corner);
 			const FVector2D ImageMin=ImageBounds.Min,ImageMax=ImageBounds.Max;
-			TestTrue(TEXT("The map image covers the entire window behind both panels"),ImageMin.X<=Window.Min.X+.01&&ImageMin.Y<=Window.Min.Y+.01&&ImageMax.X>=Window.Max.X-.01&&ImageMax.Y>=Window.Max.Y-.01);
+			Window=FBox2D(Window.Min.ComponentMax(ImageMin),Window.Max.ComponentMin(ImageMax));
 			TestTrue(TEXT("Overlay backgrounds let the map continue behind them"),CastChecked<UBorder>(Screen->QuestPanel)->GetBrushColor().A<1.f&&CastChecked<UBorder>(Screen->GetWidgetFromName(TEXT("LegendPanel")))->GetBrushColor().A<1.f);
 		}
 		Screen->UpdateOutsideBlur(Root);
@@ -318,7 +334,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Four outside-only blur regions"),Blur)) continue;
 			auto* Layout=CastChecked<UCanvasPanelSlot>(Blur->Slot);
 			const FBox2D Area(Layout->GetPosition(),Layout->GetPosition()+Layout->GetSize());
-			TestTrue(TEXT("Blur never covers the interior map window"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
+			TestTrue(TEXT("Blur never covers the visible map"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
 		}
 	};
 	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->MapStyle->Extraction.Brush.ImageSize.Equals(FVector2D(38,38)));

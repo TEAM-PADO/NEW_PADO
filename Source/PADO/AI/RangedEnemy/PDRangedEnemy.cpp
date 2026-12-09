@@ -7,6 +7,8 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Character/PDCharacterVoiceComponent.h"
+#include "Sound/SoundBase.h"
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -64,6 +66,21 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathMotion(
 		TEXT("/Game/PADO/AI/Animations/Death/UEFN_Death_Front_01.UEFN_Death_Front_01"));
 	GetHealthComponent()->SetDeathAnimation(DeathMotion.Object);
+	// 남성 약탈자 목소리(2026-12-07 연결). 다른 목소리가 필요한 적은 BP에서 바꾼다.
+	CharacterVoice = CreateDefaultSubobject<UPDCharacterVoiceComponent>(TEXT("CharacterVoice"));
+	const auto AddVoice = [](TArray<TObjectPtr<USoundBase>>& Sounds, const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("/Game/PADO/Audio/Voice/Raider/%s.%s"), Name, Name);
+		ConstructorHelpers::FObjectFinder<USoundBase> Sound(*Path);
+		if (Sound.Succeeded()) Sounds.Add(Sound.Object);
+	};
+	AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_MalePain_01"));
+	AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_MalePain_02"));
+	AddVoice(CharacterVoice->DeathSounds, TEXT("SW_VO_Combat_MaleDeath_01"));
+	AddVoice(CharacterVoice->DeathSounds, TEXT("SW_VO_Combat_MaleDeath_02"));
+	AddVoice(CharacterVoice->SpottedSounds, TEXT("SW_VO_Raider_Spotted_01"));
+	AddVoice(CharacterVoice->SpottedSounds, TEXT("SW_VO_Raider_Spotted_02"));
+	AddVoice(CharacterVoice->SpottedSounds, TEXT("SW_VO_Raider_Spotted_03"));
 }
 
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
@@ -205,6 +222,8 @@ void APDRangedEnemy::BeginPlay()
 	PatrolOrigin = GetActorLocation();
 	bPatrolOriginSet = true;
 	Super::BeginPlay();
+	// 레이드가 이미 시작돼 인원 미달로 Super에서 삭제됐으면 EndPlay가 끝났다. 장비·구독을 다시 만들지 않는다.
+	if (IsActorBeingDestroyed()) return;
 	if (HasAuthority() && UGameplayMessageSubsystem::HasInstance(this))
 	{
 		LifeStateMessageHandle = UGameplayMessageSubsystem::Get(this).RegisterListener<FPDLifeStateChangedMessage>(

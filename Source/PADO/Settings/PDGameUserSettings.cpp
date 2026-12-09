@@ -96,11 +96,25 @@ void UPDGameUserSettings::SetToDefaults()
 	bSubtitlesEnabled = true;
 	SubtitleSize = EPDSubtitleSize::Medium;
 	bSubtitleBackground = true;
-	bDamageNumbers = false;
+	bDamageNumbers = true;
+	bEnemyMarkers = true;
 	Culture.Reset();
 	ColorVisionDeficiency = EColorVisionDeficiency::NormalVision;
 	ColorVisionSeverity = DefaultColorVisionSeverity;
 	CameraShakeScale = DefaultCameraShakeScale;
+}
+
+void UPDGameUserSettings::LoadSettings(const bool bForceReload)
+{
+	Super::LoadSettings(bForceReload);
+
+	// 피해 숫자는 처음에 기본 꺼짐이었다. 그때 저장된 꺼짐은 사용자가 고른 값이 아니므로 한 번만 새 기본값(켜짐)으로 옮긴다.
+	constexpr int32 CurrentDisplayOptionsRevision = 1;
+	if (DisplayOptionsRevision < CurrentDisplayOptionsRevision)
+	{
+		bDamageNumbers = true;
+		DisplayOptionsRevision = CurrentDisplayOptionsRevision;
+	}
 }
 
 void UPDGameUserSettings::ApplyNonResolutionSettings()
@@ -403,6 +417,15 @@ void UPDGameUserSettings::RestoreEditorPresentation()
 	FTextLocalizationManager::Get().DisableGameLocalizationPreview();
 }
 #endif
+
+void UPDGameUserSettings::ResetTutorialCompleted()
+{
+	bTutorialCompleted = false;
+	if (IsActiveSettings())
+	{
+		SaveSettings();
+	}
+}
 
 void UPDGameUserSettings::MarkTutorialCompleted()
 {

@@ -52,6 +52,7 @@ FPDSettingsValues FPDSettingsValues::FromSettings(const UPDGameUserSettings& Set
 	Values.PerformanceInfo = Settings.GetPerformanceInfo();
 	Values.bSubtitlesEnabled = Settings.AreSubtitlesEnabled();
 	Values.bDamageNumbers = Settings.IsDamageNumbersEnabled();
+	Values.bEnemyMarkers = Settings.IsEnemyMarkersEnabled();
 
 	Values.ColorVisionDeficiency = Settings.GetColorVisionDeficiency();
 	Values.ColorVisionSeverity = Settings.GetColorVisionSeverity();
@@ -110,6 +111,7 @@ void FPDSettingsValues::ApplyTo(UPDGameUserSettings& Settings) const
 	Settings.SetPerformanceInfo(PerformanceInfo);
 	Settings.SetSubtitlesEnabled(bSubtitlesEnabled);
 	Settings.SetDamageNumbersEnabled(bDamageNumbers);
+	Settings.SetEnemyMarkersEnabled(bEnemyMarkers);
 
 	Settings.SetColorVisionDeficiency(ColorVisionDeficiency);
 	Settings.SetColorVisionSeverity(ColorVisionSeverity);
@@ -124,6 +126,7 @@ void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValue
 		PerformanceInfo = Source.PerformanceInfo;
 		bSubtitlesEnabled = Source.bSubtitlesEnabled;
 		bDamageNumbers = Source.bDamageNumbers;
+		bEnemyMarkers = Source.bEnemyMarkers;
 		break;
 
 	case EPDSettingsTab::Display:
@@ -232,6 +235,7 @@ bool FPDSettingsValues::operator==(const FPDSettingsValues& Other) const
 		|| PerformanceInfo != Other.PerformanceInfo
 		|| bSubtitlesEnabled != Other.bSubtitlesEnabled
 		|| bDamageNumbers != Other.bDamageNumbers
+		|| bEnemyMarkers != Other.bEnemyMarkers
 		|| ColorVisionDeficiency != Other.ColorVisionDeficiency
 		|| ColorVisionSeverity != Other.ColorVisionSeverity)
 	{

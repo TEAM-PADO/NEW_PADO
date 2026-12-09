@@ -35,6 +35,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Loot|Crate")
 	TSoftClassPtr<APDLootBoxActor> BoxClass;
 
+	/** What kind of spot this is (Entrance, Room, Kitchen, Workshop, ...). Design note used to pick a fitting box; not read at runtime. */
+	UPROPERTY(EditInstanceOnly, Category = "Loot|Crate")
+	FName PlaceType;
+
+	/** When the zone caps its box count, guaranteed points are taken before the random draw. */
+	UPROPERTY(EditInstanceOnly, Category = "Loot|Crate")
+	bool bGuaranteed = false;
+
+#if WITH_EDITOR
+	virtual void OnConstruction(const FTransform& Transform) override;
+#endif
+
 	/** Deterministic per raid and point, so duplicate start notifications agree. */
 	bool ShouldSpawn(const FGuid& RaidId, int32 StartingPlayers) const;
 
@@ -43,4 +55,10 @@ public:
 private:
 	UPROPERTY(VisibleAnywhere, Category = "Loot|Crate")
 	TObjectPtr<USceneComponent> Placement;
+
+#if WITH_EDITORONLY_DATA
+	/** Editor-only ghost of the box that would spawn here. Never exists in game. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> Preview;
+#endif
 };

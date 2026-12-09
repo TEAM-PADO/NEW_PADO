@@ -7,6 +7,9 @@
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDUISettings.h"
+#include "UI/Inventory/PDItemPresentationData.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "Item/Struct/PDItemInstance.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
 #include "CommonInputSettings.h"
@@ -130,6 +133,12 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	State.Offers[1].UnitPrice = 600;
 	State.Offers[1].DisplayName = FText::FromString(TEXT("라이플 일반탄"));
 	State.Offers[1].ItemId = TEXT("Item.Id.Ammo.Rifle.Basic");
+	{
+		// Fill text the way the service binding does, so the capture shows the real ammo detail.
+		const auto AmmoItem = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"), false), 1);
+		State.Offers[1].Description = PDItemPresentation::MakeTooltip(Screen, AmmoItem).Description;
+		State.Offers[1].Category = PDItemPresentation::MakeCategory(PDInventoryUI::FindDefinition(Screen, AmmoItem));
+	}
 	VM->SetSnapshot(State);
 	auto* Plus = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("PlusButton")));
 	auto* QuantityLabel = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(Screen, TEXT("QuantityLabel")));
@@ -142,6 +151,12 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	TestEqual(TEXT("Actual shop increment counts bundles"), VM->BuyQuantity, 2);
 	TestTrue(TEXT("Actual controls expose rounds and bundle count"),
 		QuantityLabel->GetText().EqualTo(UPDTradeViewModel::DescribeQuantity(&State.Offers[1], 2)));
+	for (const TCHAR* Repeat : {TEXT("TradeTagsText"), TEXT("ItemDescriptionHost")})
+	{
+		const UWidget* Part = PDNPCDesigner::FindWidget(Screen, Repeat);
+		TestTrue(FString::Printf(TEXT("Ammo detail does not repeat %s beside its stat bars"), Repeat),
+			!Part || Part->GetVisibility() == ESlateVisibility::Collapsed);
+	}
 	Capture(TEXT("Station-AmmoBundles.png"));
 
 	// 분류된 상점: 무기·탄약·장비·소모품 탭으로 나뉘고 고른 탭의 품목만 보인다. 분류 없는 상점(위)은 탭 없이 모두 보인다.

@@ -7,6 +7,11 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 
 #define LOCTEXT_NAMESPACE "PDCorpseLoot"
 
@@ -18,6 +23,11 @@ UPDCorpseLootComponent::UPDCorpseLootComponent()
 
 	// 내용물은 시체가 될 때 굴린다. 살아 있는 몸의 전리품은 미리 만들지 않는다.
 	bRollLootAtBeginPlay = false;
+
+	// 시체 뒤지기 소리(2026-12-07 연결). 상자는 이 컴포넌트를 쓰지 않는다.
+	static ConstructorHelpers::FObjectFinder<USoundBase> SearchAudio(
+		TEXT("/Game/PADO/Audio/Loot/SW_Loot_SearchBody.SW_Loot_SearchBody"));
+	SearchSound = SearchAudio.Object;
 }
 
 void UPDCorpseLootComponent::BeginPlay()
@@ -49,7 +59,7 @@ void UPDCorpseLootComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 
 bool UPDCorpseLootComponent::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
 {
-	return bCorpse && Context.Instigator && Context.Instigator->IsAlive() &&
+	return bCorpse && bLootable && Context.Instigator && Context.Instigator->IsAlive() &&
 		UPDInventoryCommandComponent::FindForPawn(Context.Instigator) != nullptr;
 }
 
@@ -58,7 +68,39 @@ bool UPDCorpseLootComponent::Interact_Implementation(const FPDInteractionContext
 	UPDInventoryCommandComponent* Commands = Context.Instigator
 		? UPDInventoryCommandComponent::FindForPawn(Context.Instigator)
 		: nullptr;
-	return bCorpse && HasServerAuthority() && Commands && Commands->ServerOpenContainer(this);
+	if (!bCorpse || !HasServerAuthority() || !Commands || !Commands->ServerOpenContainer(this))
+	{
+		return false;
+	}
+	// 뒤지기 시작하는 소리. 여러 명이 연달아 열어도 SearchSoundCooldown 안에는 한 번만 낸다.
+	const UWorld* World = GetWorld();
+	if (SearchSound && World && World->GetTimeSeconds() >= NextSearchSoundTime)
+	{
+		NextSearchSoundTime = World->GetTimeSeconds() + SearchSoundCooldown;
+		MulticastPlaySearchSound(GetAccessLocation());
+	}
+	return true;
+}
+
+void UPDCorpseLootComponent::MulticastPlaySearchSound_Implementation(const FVector_NetQuantize Location)
+{
+	if (!SearchSound || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	if (!SearchSoundAttenuation)
+	{
+		SearchSoundAttenuation = NewObject<USoundAttenuation>(this);
+		FSoundAttenuationSettings& Settings = SearchSoundAttenuation->Attenuation;
+		Settings.bAttenuate = true;
+		Settings.bSpatialize = true;
+		Settings.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
+		Settings.AttenuationShape = EAttenuationShape::Sphere;
+		Settings.AttenuationShapeExtents = FVector(FMath::Max(0.0f, SearchSoundInnerRadius), 0.0f, 0.0f);
+		Settings.FalloffDistance = FMath::Max(1.0f, SearchSoundFalloffDistance);
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, SearchSound, Location, FRotator::ZeroRotator,
+		1.0f, 1.0f, 0.0f, SearchSoundAttenuation);
 }
 
 FVector UPDCorpseLootComponent::GetAccessLocation() const

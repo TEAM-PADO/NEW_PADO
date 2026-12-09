@@ -24,7 +24,8 @@ FPDServiceCraftRecipe FPDServiceCraftRecipe::Evaluate(const FPDServiceItemData& 
 		Seen.Add(Ingredient.ItemId);
 
 		const FMaterial& Material = Recipe.Materials.Add_GetRef({Ingredient.ItemId, Definition, Ingredient.Count,
-			Inventory.CountByItemId(Ingredient.ItemId), Inventory.CountInStash(Ingredient.ItemId)});
+			Inventory.CountByItemId(Ingredient.ItemId), Inventory.CountInStash(Ingredient.ItemId),
+			Inventory.GetSafePocket().CountByItemId(Ingredient.ItemId)});
 		Recipe.MaterialBatchLimit = FMath::Min(Recipe.MaterialBatchLimit, MAX_int32 / Material.PerBatch);
 		Recipe.AvailableMaterialBatches = FMath::Min<int64>(Recipe.AvailableMaterialBatches, Material.Owned() / Material.PerBatch);
 	}

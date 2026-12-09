@@ -19,6 +19,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "HAL/PlatformTime.h"
 #include "Map/PDMapData.h"
 #include "Map/PDMapPingComponent.h"
 #include "Map/PDMapPingState.h"
@@ -28,12 +29,15 @@
 #include "UI/Map/PDMapMarkerDrawing.h"
 #include "UI/Map/PDMapUIUtils.h"
 #include "UI/PDUISettings.h"
-#include "UI/Raid/PDAllyMarkerDrawing.h"
 
 namespace PDMapScreen
 {
 	/** Vertical reach of the ground trace around the viewer, in cm. */
 	constexpr float GroundTraceReach = 100000.f;
+	/** How long the opening ring around my arrow shows, and one ring's expansion time, in seconds. */
+	constexpr double PlayerHighlightSeconds = 2.4;
+	constexpr double PlayerRingPeriod = 1.2;
+	constexpr int32 PlayerRingSegments = 40;
 }
 
 const UPDMapScreenWidget& UPDMapViewport::Screen() const
@@ -185,14 +189,15 @@ bool UPDMapViewport::ProjectTeammate(const FPDRaidMapPosition& Position, const A
 void UPDMapViewport::ClampView() const
 {
 	if (!Map) return;
-	// Clamp in the displayed axes, then return to calibrated texture pixels.
-	const FVector2D Half = ViewSize * .5f / GetScale();
+	// Any map pixel, edges included, may sit at the view centre; the uncovered window is blurred.
+	// The entire-map view follows the same rule, so the map can be dragged past its edges right after opening.
+	// Clamp in displayed axes, then return to texture pixels.
 	const FVector2D Image2D = GetDisplayImageSize();
 	const FVector2D TextureMiddle = FVector2D(Map->ImageSize)*.5;
 	FVector2D Center = RotateToDisplay(ViewCenter-TextureMiddle)+Image2D*.5;
 	for (int32 Axis = 0; Axis < 2; ++Axis)
 	{
-		Center[Axis] = Half[Axis] * 2.f >= Image2D[Axis] ? Image2D[Axis] * .5f : FMath::Clamp(Center[Axis], Half[Axis], Image2D[Axis] - Half[Axis]);
+		Center[Axis] = FMath::Clamp(Center[Axis], 0., Image2D[Axis]);
 	}
 	ViewCenter = TextureMiddle+RotateFromDisplay(Center-Image2D*.5);
 }
@@ -241,6 +246,32 @@ void UPDMapViewport::ShowEntireMap()
 	Zoom = 1.f;
 	ViewCenter = FVector2D(Map->ImageSize) * .5f;
 	ClampView();
+}
+
+void UPDMapViewport::SaveView()
+{
+	if (!Map) return;
+	SavedView = FSavedView{Screen().GetWorld(), Map.Get(), ViewCenter, Zoom, bFitWholeMap};
+}
+
+bool UPDMapViewport::RestoreView()
+{
+	if (!Map || !SavedView.IsSet() || SavedView->Map.Get() != Map || SavedView->World.Get() != Screen().GetWorld())
+	{
+		SavedView.Reset();
+		return false;
+	}
+	CancelDrag();
+	ViewCenter = SavedView->Center;
+	Zoom = SavedView->Zoom;
+	bFitWholeMap = SavedView->bFitWholeMap;
+	ClampView();
+	return true;
+}
+
+void UPDMapViewport::StartPlayerHighlight()
+{
+	PlayerHighlightStart = FPlatformTime::Seconds();
 }
 
 float UPDMapViewport::FindGroundZ(const FVector2D& World, const float FallbackZ) const
@@ -376,6 +407,66 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		for(float Step=0.f;Step<=Map->ImageSize.Y;Step+=Visuals->GridSpacing) Line({0.f,Step},{float(Map->ImageSize.X),Step});
 	}
 	Layer+=2;
+	if (!Map->Zones.IsEmpty())
+	{
+		// 진행 중인 의뢰 대상이 있는 구역은 원으로, 모든 구역은 이름으로 그린다. 표식보다 아래 층이다.
+		TSet<FName> ActiveTargets;
+		if (const UPDMapQuestPage* Quests=Screen().QuestPage)
+			for (const FPDMapQuestEntry& Entry : Quests->GetQuestEntries()) ActiveTargets.Append(Entry.ActiveTargets);
+		FVector2D PixelA,PixelB;
+		const float PixelsPerCm=Map->WorldToImage({0.,0.},PixelA) && Map->WorldToImage({10000.,0.},PixelB)
+			? static_cast<float>(FVector2D::Distance(PixelA,PixelB)/10000.) : 0.f;
+		const FLinearColor Tint=InWidgetStyle.GetColorAndOpacityTint();
+		for (const FPDMapZone& Zone : Map->Zones)
+		{
+			FVector2D Center;
+			if (Zone.Radius<=0.f || PixelsPerCm<=0.f || !Zone.QuestTargets.ContainsByPredicate([&](FName Target){ return ActiveTargets.Contains(Target); })
+				|| !WorldToLocal(Zone.Center,Center)) continue;
+			const float Radius=Zone.Radius*PixelsPerCm*GetScale();
+			const auto Circle=[&](float RingRadius,const FLinearColor& Color,float Thickness)
+			{
+				TArray<FVector2f> Points;
+				constexpr int32 Segments=64;
+				Points.Reserve(Segments+1);
+				for (int32 Index=0;Index<=Segments;++Index)
+				{
+					float Sin,Cos;
+					FMath::SinCos(&Sin,&Cos,UE_TWO_PI*Index/Segments);
+					Points.Add(FVector2f(Center)+FVector2f(Cos,Sin)*RingRadius);
+				}
+				FSlateDrawElement::MakeLines(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Color,true,Thickness);
+			};
+			if (Visuals->QuestZoneFillAlpha>0.f)
+			{
+				FLinearColor Fill=Visuals->QuestZoneColor*Tint;
+				Fill.A=Visuals->QuestZoneFillAlpha*Tint.A;
+				const FVector2D Size(Radius*2.f);
+				FSlateDrawElement::MakeBox(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(Size,FSlateLayoutTransform(Center-Size*.5)),
+					&ZoneFillBrush,ESlateDrawEffect::None,Fill);
+			}
+			Circle(Radius,Visuals->QuestZoneColor*Tint,FMath::Max(1.f,Visuals->QuestZoneThickness*Scale));
+		}
+		const FPDMapLabelStyle& LabelStyle=Visuals->ZoneLabel;
+		FSlateFontInfo Font=LabelStyle.Font.FontObject ? LabelStyle.Font : Visuals->Extraction.Label.Font;
+		if (LabelStyle.bVisible && Font.FontObject && FSlateApplication::IsInitialized())
+		{
+			Font.Size*=Scale;
+			const auto Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			for (const FPDMapZone& Zone : Map->Zones)
+			{
+				FVector2D Center;
+				if (Zone.Name.IsEmpty() || !WorldToLocal(Zone.Center,Center)) continue;
+				const FVector2D TextSize=Measure->Measure(Zone.Name,Font);
+				const FVector2D Position=Center+LabelStyle.Offset*Scale-TextSize*LabelStyle.Alignment;
+				if (LabelStyle.ShadowColor.A>0.f)
+					FSlateDrawElement::MakeText(OutDrawElements,Layer+1,AllottedGeometry.ToPaintGeometry(FVector2D(1),
+						FSlateLayoutTransform(Position+LabelStyle.ShadowOffset*Scale)),Zone.Name,Font,ESlateDrawEffect::None,LabelStyle.ShadowColor*Tint);
+				FSlateDrawElement::MakeText(OutDrawElements,Layer+2,AllottedGeometry.ToPaintGeometry(FVector2D(1),
+					FSlateLayoutTransform(Position)),Zone.Name,Font,ESlateDrawEffect::None,LabelStyle.Color*Tint);
+			}
+		}
+		Layer+=3;
+	}
 	const UWorld* World=Screen().GetWorld();
 	const APlayerController* Controller=Screen().GetOwningPlayer();
 	const APlayerState* Viewer=Controller ? Controller->PlayerState.Get() : nullptr;
@@ -389,8 +480,8 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 			if (Position.LifeState == EPDLifeState::Alive)
 				DrawMarker(Layer,Visuals->Teammate,Center,PDMapUI::Initial(Position.PlayerState),PDMapUI::PingColor(World,Position.PlayerState),false);
 			else
-				PDAllyMarkerDrawing::Paint(AllottedGeometry, OutDrawElements, Layer + 2, Center, Position.LifeState,
-					InWidgetStyle.GetColorAndOpacityTint(), Scale, true);
+				DrawMarker(Layer,Position.LifeState == EPDLifeState::Dead ? Visuals->DeadTeammate : Visuals->DownedTeammate,Center,
+					FText::GetEmpty(),PDMapUI::PingColor(World,Position.PlayerState),false);
 		}
 	Layer+=4;
 	for (const auto& WeakPoint : ExtractionPoints)
@@ -422,6 +513,29 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		DrawMarker(Layer,Visuals->Player,PlayerCenter,PDMapUI::Initial(Viewer),LocalColor,true,FMath::Atan2(Forward.Y,Forward.X));
 		Layer+=4;
 		DrawMarker(Layer,Visuals->PlayerCenter,PlayerCenter,FText::GetEmpty(),LocalColor,true);
+		// Two expanding rings around my arrow when the map opens, so I find myself on the overview at a glance.
+		const double RingAge=PlayerHighlightStart>=0.0 ? FPlatformTime::Seconds()-PlayerHighlightStart : -1.0;
+		if (RingAge>=0.0 && RingAge<PDMapScreen::PlayerHighlightSeconds)
+		{
+			for (int32 Ring=0;Ring<2;++Ring)
+			{
+				const float Phase=FMath::Frac(static_cast<float>(RingAge/PDMapScreen::PlayerRingPeriod)+Ring*.5f);
+				const float Radius=FMath::Lerp(14.f,58.f,Phase)*Scale;
+				const float Fade=1.f-FMath::Clamp(static_cast<float>(RingAge/PDMapScreen::PlayerHighlightSeconds),0.f,1.f);
+				FLinearColor Color=LocalColor*InWidgetStyle.GetColorAndOpacityTint();
+				Color.A*=(1.f-Phase)*FMath::Min(1.f,Fade*3.f);
+				TArray<FVector2f> Points;
+				Points.Reserve(PDMapScreen::PlayerRingSegments+1);
+				for (int32 Index=0;Index<=PDMapScreen::PlayerRingSegments;++Index)
+				{
+					float Sin,Cos;
+					FMath::SinCos(&Sin,&Cos,UE_TWO_PI*Index/PDMapScreen::PlayerRingSegments);
+					Points.Add(FVector2f(PlayerCenter)+FVector2f(Cos,Sin)*Radius);
+				}
+				FSlateDrawElement::MakeLines(OutDrawElements,Layer+1,AllottedGeometry.ToPaintGeometry(),MoveTemp(Points),
+					ESlateDrawEffect::None,Color,true,2.5f*Scale);
+			}
+		}
 	}
 	Layer+=4;
 	if (Raid && Viewer && Raid->HasMatchStarted() && !Raid->HasMatchEnded())

@@ -41,6 +41,12 @@ public:
 	/** Center on the player, preserving the current scale unless an opening zoom is supplied. */
 	bool FocusOnPlayer(TOptional<float> OpeningZoom = {});
 	void ShowEntireMap();
+	/** Remember the current view so the next opening in the same raid continues from it. */
+	void SaveView();
+	/** Restore the view saved earlier in this raid on this map. False on the first opening. */
+	bool RestoreView();
+	/** Ring the player arrow for a moment so it stands out when the map opens. */
+	void StartPlayerHighlight();
 	FReply OnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
 	FReply OnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
 	FReply OnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
@@ -67,6 +73,15 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Image;
 	FSlateBrush ImageBrush;
+	/** Solid disc for the inside of quest zone circles. */
+	FSlateBrush ZoneFillBrush = []
+	{
+		FSlateBrush Brush;
+		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::HalfHeightRadius;
+		Brush.OutlineSettings.Width = 0.f;
+		return Brush;
+	}();
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> ExtractionPoints;
 	float Zoom = 1.f;
 	bool bFitWholeMap = false;
@@ -81,4 +96,16 @@ private:
 	bool bDragging = false;
 	int32 DragUserIndex = INDEX_NONE;
 	FVector2D LastDragPosition = FVector2D::ZeroVector;
+	struct FSavedView
+	{
+		TWeakObjectPtr<const UWorld> World;
+		TWeakObjectPtr<const UPDMapData> Map;
+		FVector2D Center = FVector2D::ZeroVector;
+		float Zoom = 1.f;
+		bool bFitWholeMap = false;
+	};
+	/** CommonUI reuses the screen instance, so the last view survives closing within a raid. A new world forgets it. */
+	TOptional<FSavedView> SavedView;
+	/** FPlatformTime seconds when the player ring started. Negative when no ring is showing. */
+	double PlayerHighlightStart = -1.0;
 };

@@ -11,7 +11,7 @@ Station.Region.ProfileNotReady,개인 프로필·진행 복원을 기다리는 �
 Station.Region.Locked,지역 해금이 필요한 참가자가 있습니다.
 Station.Region.InvalidState,지금은 지역을 변경할 수 없습니다.
 Station.Region.BlockedPlayers,{0} 대상: {1}
-Station.Prep.Header,PADO / 출격 준비
+Station.Prep.Header,PATHFINDER: DEAD SECTOR / 출격 준비
 Station.Button.Depart,출격
 Station.Team.Title,팀원
 Station.Team.Count,팀원 {0}명 · 준비 {1}명

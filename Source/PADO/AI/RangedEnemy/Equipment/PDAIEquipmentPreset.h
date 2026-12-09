@@ -6,10 +6,13 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "GameplayTagContainer.h"
 #include "PDAIEquipmentPreset.generated.h"
 
 class UPDItemDefinition;
 class UPDAIAmmoSupplyPolicy;
+class UPDItemCatalog;
+class UPDItemMagazineTrait;
 
 /** 스폰 시 인벤토리에 한 번 지급할 탄약·소모품이다. 장착 장비는 아래 전용 슬롯에 지정한다. */
 USTRUCT(BlueprintType)
@@ -50,6 +53,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
 	TObjectPtr<UPDItemDefinition> SecondaryWeapon;
 
+	/**
+	 * 새로 지급하는 무기를 처음 장전할 탄. 비우면 무기의 시작 탄종(보통 일반탄)이다.
+	 * 이 탄을 쓸 수 있는 무기에만 적용한다. 재장전은 장전된 탄종만 다시 채우므로 예비탄도 같은 탄을 StartingItems에 넣는다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
+	TObjectPtr<UPDItemDefinition> StartingLoadedAmmo;
+
+	/** 새로 지급하는 무기를 장전할 탄종이다. StartingLoadedAmmo가 이 탄창에 맞지 않으면 탄창의 시작 탄종이다. */
+	FGameplayTag ResolveStartingLoadedAmmo(const UPDItemMagazineTrait& Magazine, const UPDItemCatalog& Catalog) const;
+
 	/** 스폰 후 최초 프리셋 적용 때 한 번 지급한다. 이후 추가 탄약 보급은 선택적인 AmmoSupplyPolicy가 담당한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Inventory")
 	TArray<FPDAIStartingItem> StartingItems;
@@ -60,6 +73,17 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, Instanced, BlueprintReadOnly, Category="PADO|AI|Inventory")
 	TObjectPtr<UPDAIAmmoSupplyPolicy> AmmoSupplyPolicy;
+
+	/**
+	 * 시체에 남길 때 바꿔 넣을 무기다. 키는 적 전용 무기(플레이어용 손 자세·조준 데이터가 없는 것), 값은 대신 남길 플레이어용 무기다.
+	 * 값을 비우면 그 무기는 시체에 남기지 않는다. 예: 사냥꾼 스나이퍼 → 플레이어 스나이퍼, 사냥꾼 샷건 → 남기지 않음.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Corpse")
+	TMap<TObjectPtr<UPDItemDefinition>, TObjectPtr<UPDItemDefinition>> CorpseWeaponReplacements;
+
+	/** 죽었을 때 시체에 더 넣는 물품이다(예: 바꿔 넣은 무기의 탄). 퀵슬롯 번호는 쓰지 않는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Corpse")
+	TArray<FPDAIStartingItem> CorpseBonusItems;
 
 	/** 비우면 헬멧을 쓰지 않는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")

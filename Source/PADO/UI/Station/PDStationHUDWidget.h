@@ -108,6 +108,13 @@ private:
 
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UVerticalBox> MemberList;
+	/** 원정대 제목 오른쪽의 준비 칸 줄(선택). 안의 ReadySegmentTemplate(Image_On·Image_Off)을 멤버 수만큼 복제한다. */
+	UPROPERTY(Transient) TObjectPtr<class UHorizontalBox> ReadySegmentList;
+	UPROPERTY(Transient) TObjectPtr<class UWidget> ReadySegmentTemplate;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UWidget>> ReadySegments;
+	void RefreshReadySegments();
+	/** 정거장 대기 중 StatusText에 넣을 문구: 아직 준비하지 않은 사람 이름, 모두 준비했으면 출격 안내. */
+	FText MakeReadyWaitingText() const;
 
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UBorder> Banner;

@@ -1,9 +1,11 @@
 #include "UI/FrontEnd/PDFrontEndWidget.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
+#include "UI/FrontEnd/PDFrontEndGateScene.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDConfirmDialogWidget.h"
 #include "UI/PDUISubsystem.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "CommonTextBlock.h"
@@ -104,6 +106,8 @@ void UPDFrontEndWidget::BindControls()
 	}
 	bControlsBound = true;
 	BindButton(TEXT("Button_MainStart"), [this] { ShowStartGame(); });
+	// 튜토리얼 버튼은 메인 메뉴 WBP에만 있다. 같은 위젯을 쓰는 다른 화면에서는 없어도 된다.
+	if (FindButton(TEXT("Button_MainTutorial"))) BindButton(TEXT("Button_MainTutorial"), [this] { ShowTutorialDialog(); });
 	BindButton(TEXT("Button_MainOptions"), [this] { OpenSettings(); });
 	BindButton(TEXT("Button_MainQuit"), [this] { UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false); });
 	for (int32 Index=0; Index<UPDFrontEndViewModel::MaxSlots; ++Index)
@@ -214,7 +218,9 @@ void UPDFrontEndWidget::Render()
 	int32 Index=0;
 	for (int32 I=0; I<UE_ARRAY_COUNT(FrontEndPages); ++I) if (FrontEndPages[I]==VisiblePage) Index=I;
 	Switcher_Pages->SetActiveWidgetIndex(Index);
-	Show(Image_Background, bUseMenuBackground);
+	// 메인 메뉴 맵에 3D 장면이 있으면 배경 이미지 대신 그 장면을 보여 주고, 페이지에 맞춰 차원문을 가동한다.
+	const bool bSceneBackground=bUseMenuBackground && APDFrontEndGateScene::NotifyMenuPage(this, VisiblePage);
+	Show(Image_Background, bUseMenuBackground && !bSceneBackground);
 	Show(Image_InGameDim, !bUseMenuBackground);
 	for (const auto& Button : BoundButtons) Button->SetIsEnabled(!bBusy);
 	Password=Page==TEXT("Create") && bFriendsOnly ? CreatePassword.Get() : Page==TEXT("Password") ? JoinPassword.Get() : nullptr;
@@ -412,6 +418,25 @@ void UPDFrontEndWidget::ShowDeleteDialog(const int32 DeleteIndex, const bool bFi
 		if (!Self || Result!=EPDConfirmDialogResult::Confirmed || !Self->ViewModel) return;
 		if (!bFinalWarning) {Self->ShowDeleteDialog(DeleteIndex,true);return;}
 		FPDFrontEndRequest Request;Request.Operation=EPDFrontEndOperation::DeleteSlot;Request.SlotIndex=DeleteIndex;Self->ViewModel->Request(Request);
+	};
+	Dialog->Setup(MoveTemp(Args));
+}
+
+void UPDFrontEndWidget::ShowTutorialDialog()
+{
+	const auto Class=LoadClass<UPDConfirmDialogWidget>(nullptr,TEXT("/Game/PADO/UI/Common/WBP_ConfirmDialog.WBP_ConfirmDialog_C"));
+	auto* UI=GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+	auto* Dialog=Class && UI ? Cast<UPDConfirmDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,Class)) : nullptr;
+	if (!Dialog) return;
+	// 버튼을 잘못 눌러 맵이 바로 바뀌지 않도록 한 번 묻는다. 기본 초점·Esc는 취소다.
+	FPDConfirmDialogArgs Args;
+	Args.Title=FrontEndText(TEXT("Tutorial.ConfirmTitle"));
+	Args.Body=FrontEndText(TEXT("Tutorial.ConfirmBody"));
+	Args.ConfirmText=FrontEndText(TEXT("Tutorial.ConfirmStart"));
+	Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
+	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this)](EPDConfirmDialogResult Result)
+	{
+		if (UPDFrontEndWidget* Self=Weak.Get(); Self && Result==EPDConfirmDialogResult::Confirmed) UPDTutorialSubsystem::StartTutorialFromMenu(Self);
 	};
 	Dialog->Setup(MoveTemp(Args));
 }

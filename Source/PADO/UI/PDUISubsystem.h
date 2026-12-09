@@ -71,11 +71,15 @@ public:
 	bool IsGameplayWorld() const;
 	/** HUD 이외 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. */
 	bool IsWindowOpen() const;
+	/** 전체 메뉴(Menu·Overlay·Modal 레이어: ESC·설정·지도·확인창 등)가 열려 있는지다. 가방 같은 플레이 중 창(GameMenu)은 세지 않는다. */
+	bool IsFullMenuOpen() const;
 	/** HUD 목록은 게임 입력을 유지한다. Esc는 목록 하나를 닫고 같은 입력으로 메뉴를 열지 않는다. */
 	bool HandleRaidHUDKey(FKey Key);
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
 	bool NotifyDamageDirection(const FVector2D& WorldDirection);
+	/** 나를 맞힌 적을 레이드 HUD에 잠깐 표시한다. 레이드 HUD가 없으면 false다. */
+	bool NotifyAttacker(const AActor* Attacker);
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
 	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */
@@ -93,6 +97,10 @@ public:
 	void AcknowledgeRaidResult();
 	bool PresentStationRaidResult(bool bExtracted);
 	void DismissRaidResult();
+	/** 최종 보스 엔딩 화면을 레이드 종료 화면·메뉴를 모두 닫은 뒤 가장 위(Modal)에 띄운다. 레이아웃이 없으면 null이다. */
+	class UPDEndingWidget* PresentRaidEnding();
+	/** 지금 떠 있는 엔딩 화면이다. UI 입력 전처리기가 엔딩 중 입력(ESC 포함)을 건너뛰기로 보낼 때 쓴다. */
+	class UPDEndingWidget* GetActiveRaidEnding() const { return ActiveRaidEnding.Get(); }
 	/** 정거장·레이드에서는 나가기만 된다(정거장 방장은 종료 투표 시작). 게임 종료는 먼저 나간 뒤에 한다. */
 	bool CanRequestGameExit(bool bQuitApplication = false) const;
 	bool RequestGameExit(bool bQuitApplication);
@@ -175,6 +183,7 @@ private:
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
 	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;
+	TWeakObjectPtr<class UPDEndingWidget> ActiveRaidEnding;
 	TOptional<ESlateVisibility> PreRaidCinematicVisibility;
 
 	FDelegateHandle PostLoadMapHandle;

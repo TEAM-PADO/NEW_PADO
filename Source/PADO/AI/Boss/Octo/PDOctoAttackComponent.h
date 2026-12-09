@@ -25,6 +25,9 @@ class UAnimMontage;
 class UFXSystemAsset;
 class UFXSystemComponent;
 class APDOctoRock;
+class APDOctoZombieDropPoint;
+class APDZombie;
+class UAnimSequence;
 class UPDOctoConfigData;
 
 UCLASS(ClassGroup=(PADO), meta=(BlueprintSpawnableComponent))
@@ -98,6 +101,27 @@ public:
 	/** 바닥·손·비행·꽂힌 돌을 모두 FX와 함께 없앤다(사망·레이드 종료·귀환 초기화·상태 이탈·페이즈 전환). */
 	void ClearRocks();
 
+	/**
+	 * 천장 좀비 낙하를 시작한다(서버, 돌 투척 내려찍는 순간). 구역 안 낙하 지점을 골라 예고 FX를 띄우고, 예고 시간 뒤 좀비를 떨어뜨린다.
+	 * 떨어뜨리기로 한 수(상한 적용)를 돌려준다. 좀비 클래스·낙하 지점이 없으면 0.
+	 */
+	int32 BeginZombieDrop();
+	/** 레이드 시작 인원별 한 번에 떨어뜨리는 좀비 수(DA). */
+	int32 GetZombieDropCount() const;
+	/** 살아 있는 낙하 좀비 수 + 예고 중인 수. 동시 상한에 쓴다. */
+	int32 GetActiveDroppedZombieCount() const;
+	/**
+	 * 천장 좀비 낙하 정리(서버, 보스 정지). 예고 중인 낙하는 언제나 취소한다(정지 뒤 좀비가 생기지 않게).
+	 * bKillDropped면 이미 떨어진 좀비도 살아 있는 것은 즉시 사망 처리한다(옥토 사망, O6). 처치 기록은 남기지 않는다.
+	 */
+	void ClearZombieDrop(bool bKillDropped);
+	/**
+	 * 공중에 좀비 하나를 만들어 낙하를 시작한다(서버). 캡슐 위쪽이 TopLocation에 온다. 방해 역할로 Target을 쫓는다.
+	 * 일어서기·비행 동작은 UPDZombieThrownComponent::StartFall로 넘긴다. 만들지 못하면 nullptr. 시험 명령도 쓴다.
+	 */
+	static APDZombie* SpawnFallingZombie(UWorld& World, TSubclassOf<APDZombie> ZombieClass, const FVector& TopLocation, float Yaw, AActor* Target,
+		UAnimSequence* GetUpAnimation, float GetUpPlayRate, UAnimSequence* FlightAnimation);
+
 	/** 2페이즈 변신을 공격 틀의 한 단계로 시작한다(서버, 페이즈 컴포넌트가 부른다). 변신 시간 동안 Windup 한 단계, 끝나면 Completed. 표적·판정 없음. */
 	bool StartTransform();
 	/** 변신 중 플레이어 겹침 허용(true) / 겹친 플레이어가 빠지면 복원(false). */
@@ -128,6 +152,7 @@ protected:
 	friend class FPDOctoThrowTest;
 	friend class FPDOctoSelectionTest;
 	friend class FPDOctoPhaseTest;
+	friend class FPDOctoZombieDropTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -263,6 +288,11 @@ private:
 	FVector GetThrowReleasePoint() const;
 	/** 표적 발밑 바닥(없으면 표적 발 높이). */
 	bool FindThrowGoal(const AActor& Target, FVector& OutGoal) const;
+	/**
+	 * 예측 조준: 발밑 FootGoal에서 표적 수평 속도 × (남은 조준 시간 + 비행 시간) × ThrowLeadRatio만큼(최대 ThrowLeadMaxDistance) 앞당긴 지점.
+	 * 표적에서 그 지점까지 막히면 막힌 곳 앞까지만 당기고, 그 아래 걸을 수 있는 바닥이 없으면 발 높이를 그대로 쓴다.
+	 */
+	FVector PredictThrowGoal(const AActor& Target, const FVector& FootGoal) const;
 	bool IsThrowPathClear(const FVector& Start, const FVector& Goal, const AActor* Target) const;
 	bool IsThrowPathClearCached(const AActor& Target) const;
 	/** 내려찍는 순간: 옥토 둘레 고리에 돌을 솟게 한다. 놓을 수 없는 자리는 옆으로 옮기고, 끝내 없으면 건너뛴다. */
@@ -493,4 +523,20 @@ private:
 	bool bPawnOverlapGrace = false;
 	TEnumAsByte<ECollisionResponse> DefaultPawnResponse = ECR_Block;
 	FTimerHandle OverlapGraceTimer;
+
+	// ---- 천장 좀비 낙하 ----
+	/**
+	 * 낙하 지점 Count개(같은 지점 중복 허용): 구역 안 지점을 가장 가까운 유효 플레이어까지 수평 거리순으로 세워
+	 * 가까운 쪽 ZombieDropNearPointRatio(최소 Count개) 안에서 무작위로 고른다. 지점보다 많으면 다시 처음부터 돈다.
+	 */
+	void ChooseZombieDropPoints(int32 Count, TArray<APDOctoZombieDropPoint*>& OutPoints) const;
+	/** 유효 플레이어 중 Location에서 수평으로 가장 가까운 사람. 없으면 nullptr. */
+	AActor* FindNearestEligiblePlayer(const FVector& Location) const;
+	/** 예고 시간이 지났다: 예약한 지점마다 좀비를 떨어뜨린다. 옥토가 죽었으면 떨어뜨리지 않는다. */
+	void SpawnPendingDroppedZombies();
+	/** 예고 중인 낙하(지점마다 한 마리, 같은 지점 여러 번이면 둘레로 나눔). */
+	TArray<TWeakObjectPtr<APDOctoZombieDropPoint>> PendingZombieDrops;
+	/** 떨어뜨린 좀비. 동시 상한과 옥토 사망 시 정리에 쓴다. */
+	TArray<TWeakObjectPtr<APDZombie>> DroppedZombies;
+	FTimerHandle ZombieDropTimer;
 };

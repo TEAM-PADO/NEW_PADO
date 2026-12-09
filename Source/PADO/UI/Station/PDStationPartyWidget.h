@@ -40,6 +40,10 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UImage> Image_Avatar;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_MemberName;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_MemberReady;
+	/** 준비한 멤버에게 보이는 체크 표시. 없으면 예전처럼 상태를 글자로 적는다. */
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> Image_ReadyOn;
+	/** 아직 준비하지 않은 멤버에게 보이는 빈 동그라미. */
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> Image_ReadyOff;
 	float PortraitRetry=0.f;
 };
 

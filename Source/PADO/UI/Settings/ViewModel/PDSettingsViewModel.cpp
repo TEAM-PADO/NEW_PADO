@@ -402,10 +402,15 @@ void UPDSettingsViewModel::BuildGeneralItems()
 			}
 		});
 
-	// 레이드에서 내 명중 피해 숫자를 띄운다(기본 꺼짐, 기획 15번 5-4).
+	// 레이드에서 내 명중 피해 숫자를 띄운다(기본 켜짐).
 	AddToggle(Tab, GeneralDamageNumbers,
 		[this]() { return PendingValues.bDamageNumbers; },
 		[this](const bool bIsOn) { PendingValues.bDamageNumbers = bIsOn; });
+
+	// 레이드 HUD에서 보이는 적과 나를 쏜 적 머리 위 표식을 띄운다(기본 켜짐).
+	AddToggle(Tab, GeneralEnemyMarkers,
+		[this]() { return PendingValues.bEnemyMarkers; },
+		[this](const bool bIsOn) { PendingValues.bEnemyMarkers = bIsOn; });
 
 	AddItem<UPDSettingHeaderViewModel>(Tab, GeneralSubtitlesHeader);
 

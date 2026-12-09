@@ -52,6 +52,8 @@ namespace PDThrownZombie
     constexpr float MaxFlightSeconds = 5.0f;
     /** ...slower than this it is caught on something it cannot stand on, and goes back to its AI where it is. */
     constexpr float StuckFallSpeed = 10.0f;
+    /** StartFall looks this far down for the floor it will land on (flip timing). */
+    constexpr float FallFloorSearchDepth = 5000.0f;
     const FName HandBones[] = { TEXT("hand_l"), TEXT("hand_r") };
     const FName FootBones[] = { TEXT("foot_l"), TEXT("foot_r") };
 
@@ -267,6 +269,46 @@ bool UPDZombieThrownComponent::Launch(const FVector& Velocity, float Damage, flo
     return true;
 }
 
+bool UPDZombieThrownComponent::StartFall(UAnimSequence* GetUpAnimation, const float GetUpPlayRate, UAnimSequence* FlightAnimation,
+    AActor* InChaseTarget)
+{
+    APDZombie* Zombie = Body();
+    if (!Zombie || !Zombie->HasAuthority() || !Zombie->IsAlive() || IsReserved()) return false;
+    Carrier = nullptr;
+    ChaseTarget = InChaseTarget;
+    FallGetUpAnimation = GetUpAnimation;
+    FallFlightAnimation = FlightAnimation;
+    FallGetUpPlayRate = FMath::Max(0.1f, GetUpPlayRate);
+    // A drop from a ceiling lands well past the safe landing speed: no fall damage until it is back to its AI.
+    bSavedFallDamage = Zombie->IsFallDamageEnabled();
+    bFallDamageSuppressed = true;
+    Zombie->SetFallDamageEnabled(false);
+    PauseAI(*Zombie);
+    Zombie->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+    Zombie->GetCharacterMovement()->bOrientRotationToMovement = false;
+    Zombie->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    // Nothing hurts a player it falls on, or the zombie itself.
+    ImpactDamage = 0.0f;
+    ImpactPenetration = 0.0f;
+    LandingSelfDamage = 0.0f;
+    bHitApplied = false;
+    // Time the flip to the fall down to the floor below (players are not the floor). None found: the default flip time.
+    const FVector Start = Zombie->GetActorLocation();
+    FCollisionObjectQueryParams Floors;
+    Floors.AddObjectTypesToQuery(ECC_WorldStatic);
+    Floors.AddObjectTypesToQuery(ECC_WorldDynamic);
+    FHitResult Floor;
+    const float HalfHeight = Zombie->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    ExpectedFlightSeconds = GetWorld()->LineTraceSingleByObjectType(Floor, Start, Start - FVector(0.0f, 0.0f, PDThrownZombie::FallFloorSearchDepth),
+        Floors, FCollisionQueryParams(SCENE_QUERY_STAT(PDZombieFall), false, Zombie))
+        ? ComputeFlightSeconds(Start.Z, Zombie->GetVelocity().Z, Floor.ImpactPoint.Z + HalfHeight, FMath::Abs(Zombie->GetCharacterMovement()->GetGravityZ()))
+        : 0.0f;
+    Zombie->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    PreviousLocation = Start;
+    SetPhase(EPDZombieThrownPhase::Flying);
+    return true;
+}
+
 void UPDZombieThrownComponent::SetPhase(EPDZombieThrownPhase NewPhase)
 {
     Phase = NewPhase;
@@ -418,6 +460,33 @@ void UPDZombieThrownComponent::StopBodyPhysics(APDZombie& Zombie)
     }
 }
 
+UAnimSequence* UPDZombieThrownComponent::GetGetUpAnimation() const
+{
+    const auto* Elite = Cast<APDZombieElite>(Carrier);
+    return Elite ? Elite->GetThrownGetUpAnimation() : FallGetUpAnimation.Get();
+}
+
+float UPDZombieThrownComponent::GetGetUpPlayRate() const
+{
+    const auto* Elite = Cast<APDZombieElite>(Carrier);
+    return Elite ? Elite->GetThrownGetUpPlayRate() : FallGetUpPlayRate;
+}
+
+UAnimSequence* UPDZombieThrownComponent::GetFlightAnimation() const
+{
+    const auto* Elite = Cast<APDZombieElite>(Carrier);
+    return Elite ? Elite->GetThrownFlightAnimation() : FallFlightAnimation.Get();
+}
+
+float UPDZombieThrownComponent::GetRecoverySeconds() const
+{
+    if (const auto* Elite = Cast<APDZombieElite>(Carrier)) return Elite->GetThrownRecoverySeconds();
+    // Same as the elite's: settle, blend into the clip, then the clip. No clip: the old fixed time.
+    const UAnimSequence* GetUp = FallGetUpAnimation.Get();
+    return GetUp ? GetSettleSeconds() + GetGetUpBlendSeconds() + GetUp->GetPlayLength() / FMath::Max(0.1f, FallGetUpPlayRate)
+                 : PDThrownZombie::FallbackRecoverySeconds + GetResumeLeadSeconds();
+}
+
 float UPDZombieThrownComponent::GetSettleSeconds() const
 {
     const auto* Elite = Cast<APDZombieElite>(Carrier);
@@ -524,14 +593,13 @@ void UPDZombieThrownComponent::BeginGetUp(APDZombie& Zombie)
     UAnimInstance* Anim = Mesh->GetAnimInstance();
     if (Anim && FlightMontage) Anim->Montage_Stop(0.0f, FlightMontage);
     FlightMontage = nullptr;
-    const auto* Elite = Cast<APDZombieElite>(Carrier);
-    UAnimSequence* Sequence = Elite ? Elite->GetThrownGetUpAnimation() : nullptr;
+    UAnimSequence* Sequence = GetGetUpAnimation();
     if (Anim && Sequence)
     {
         // The clip holds its first frame (lying prone) while the lying pose eases into it, then plays (UpdateVisualPose).
         const bool bHoldFirstFrame = bUseSnapshot || bBodyPhysics;
         GetUpMontage = Anim->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"),
-            bHoldFirstFrame ? 0.0f : 0.15f, 0.25f, Elite->GetThrownGetUpPlayRate(), 1, -1.0f, 0.0f);
+            bHoldFirstFrame ? 0.0f : 0.15f, 0.25f, GetGetUpPlayRate(), 1, -1.0f, 0.0f);
         if (GetUpMontage && bHoldFirstFrame)
         {
             Anim->Montage_Pause(GetUpMontage);
@@ -637,6 +705,13 @@ void UPDZombieThrownComponent::Release(const AActor* By)
             if (auto* ZombieAI = Cast<APDZombieController>(AI); ZombieAI && ChaseTarget.IsValid()) ZombieAI->NoticeDamageSource(*ChaseTarget);
         }
     }
+    if (bFallDamageSuppressed)
+    {
+        Zombie->SetFallDamageEnabled(bSavedFallDamage);
+        bFallDamageSuppressed = false;
+    }
+    FallGetUpAnimation = nullptr;
+    FallFlightAnimation = nullptr;
     ChaseTarget.Reset();
     LandingSelfDamage = 0.0f;
     ImpactDamage = 0.0f;
@@ -724,9 +799,7 @@ void UPDZombieThrownComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
             const UCharacterMovementComponent* Movement = Zombie->GetCharacterMovement();
             if (bSliding && Movement->IsMovingOnGround() && (Movement->Velocity.SizeSquared2D() < FMath::Square(PDThrownZombie::SlideStopSpeed) ||
                 StateSeconds >= GetSettleSeconds())) EndSlide(*Zombie);
-            const auto* Elite = Cast<APDZombieElite>(Carrier);
-            const float Recovery = Elite ? Elite->GetThrownRecoverySeconds() - GetResumeLeadSeconds()
-                                         : PDThrownZombie::FallbackRecoverySeconds;
+            const float Recovery = GetRecoverySeconds() - GetResumeLeadSeconds();
             if (StateSeconds >= Recovery) { Release(); return; }
         }
     }
@@ -740,9 +813,8 @@ void UPDZombieThrownComponent::UpdateVisualPose(APDZombie& Zombie)
     const bool bRecovering = Phase == EPDZombieThrownPhase::Recovering;
     if (bFlying && !FlightMontage)
     {
-        const auto* Elite = Cast<APDZombieElite>(Carrier);
         auto* Anim = Mesh->GetAnimInstance();
-        UAnimSequence* Sequence = Elite ? Elite->GetThrownFlightAnimation() : nullptr;
+        UAnimSequence* Sequence = GetFlightAnimation();
         if (Anim && Sequence && StateSeconds < Sequence->GetPlayLength())
             FlightMontage = Anim->PlaySlotAnimationAsDynamicMontage(Sequence, TEXT("DefaultSlot"),
                 0.08f, 0.24f, 1.0f, 1, -1.0f, StateSeconds);
@@ -877,4 +949,7 @@ void UPDZombieThrownComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
     DOREPLIFETIME(UPDZombieThrownComponent, Phase);
     DOREPLIFETIME(UPDZombieThrownComponent, Carrier);
     DOREPLIFETIME(UPDZombieThrownComponent, ExpectedFlightSeconds);
+    DOREPLIFETIME(UPDZombieThrownComponent, FallGetUpAnimation);
+    DOREPLIFETIME(UPDZombieThrownComponent, FallFlightAnimation);
+    DOREPLIFETIME(UPDZombieThrownComponent, FallGetUpPlayRate);
 }

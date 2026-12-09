@@ -22,6 +22,8 @@ enum class EPDInventoryLocation : uint8;
  *   Text_QuantityValue·Text_WeightValue : 수량과 총 무게
  *   Text_EquipmentStats : 장비·가방의 실제 효과
  *   Text_Enchants·Text_Buy·Text_Sell (선택) : 쓰지 않아 숨긴다
+ *   Text_Tags      (TextBlock, 선택) : 사격 방식·탄 규격 같은 짧은 꼬리표
+ *   TooltipStatList (패널, 선택)     : 능력치 막대 줄(StatRowClass)을 채운다. 있으면 회복·사용 시간·장비 효과 글 줄은 숨는다
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDItemTooltipWidget : public UPDInventoryPartWidget
@@ -41,6 +43,10 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float DeltaSeconds) override;
+
+	/** 능력치 막대 한 줄 WBP다. 비우면 막대 없이 기존 글 줄을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Tooltip")
+	TSubclassOf<class UPDItemStatRowWidget> StatRowClass;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Text_Name;

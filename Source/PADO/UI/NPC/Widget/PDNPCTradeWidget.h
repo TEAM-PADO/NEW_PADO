@@ -73,6 +73,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> TextRowClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDNPCServiceItemWidget> ServiceItemClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDTradeItemButton> TradeItemClass;
+	/** 상점·제작 상세의 능력치 막대 한 줄 WBP다. TradeStatList·CraftStatList를 채운다. 비우면 기존 글 줄을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDItemStatRowWidget> StatRowClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
 	/** Responsive catalog column cap; individual station WBPs choose their visual density. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "2", ClampMax = "5")) int32 MaxOfferColumns = 5;

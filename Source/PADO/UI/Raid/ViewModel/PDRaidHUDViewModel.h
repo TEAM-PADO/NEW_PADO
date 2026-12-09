@@ -67,8 +67,22 @@ public:
 	UPROPERTY(BlueprintReadOnly) float ExtractionRemaining = 0.f;
 	UPROPERTY(BlueprintReadOnly) float ExtractionDuration = 0.f;
 
+	/** 무기 HUD 위 키 안내(지도·플래시라이트 등)다. 키는 입력 설정에서 실제로 묶인 키다. */
+	UPROPERTY(BlueprintReadOnly) TArray<FPDRaidHUDKeyHint> KeyHints;
+
+	/** 숨 참기(정조준 중 달리기 키)를 쓸 수 있는 조준 상태인지다. 게이지는 이때만 보인다. */
+	UPROPERTY(BlueprintReadOnly) bool bShowBreath = false;
+	UPROPERTY(BlueprintReadOnly) bool bHoldingBreath = false;
+	/** 숨을 다 써서 잠깐 다시 참을 수 없는 동안이다. */
+	UPROPERTY(BlueprintReadOnly) bool bBreathExhausted = false;
+	/** 남은 숨(0~1)이다. */
+	UPROPERTY(BlueprintReadOnly) float BreathLeft = 1.f;
+	UPROPERTY(BlueprintReadOnly) FKey BreathKey;
+
 	/** 표시용 상태만 읽는다. 위젯은 0.1초마다, 탄종 확정은 요청 직전에 다시 읽는다. */
 	void Refresh();
+	/** 숨 참기 게이지는 매 프레임 읽는다. */
+	void RefreshBreath();
 	struct FReticle
 	{
 		float DisplayHalfAngleDegrees = 0.f;

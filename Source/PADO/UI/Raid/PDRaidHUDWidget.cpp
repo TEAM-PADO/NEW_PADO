@@ -8,6 +8,7 @@
 #include "UI/Common/PDUIAudio.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Raid/PDHUDContrast.h"
+#include "UI/Common/PDKeyHintWidget.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
@@ -40,6 +41,8 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 	TextTable = Table.Object;
 	static ConstructorHelpers::FClassFinder<UUserWidget> DefaultLootPrompt(TEXT("/Game/PADO/UI/Raid/WBP_RaidLootPrompt"));
 	LootPromptLayoutClass = DefaultLootPrompt.Class;
+	static ConstructorHelpers::FClassFinder<UPDKeyHintWidget> DefaultKeyHint(TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD_KeyHint"));
+	KeyHintClass = DefaultKeyHint.Succeeded() ? DefaultKeyHint.Class.Get() : UPDKeyHintWidget::StaticClass();
 	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHit(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Normal.SW_Hit_Normal"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHead(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Headshot.SW_Hit_Headshot"));
@@ -96,10 +99,12 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
 	}
 	BindCompassDownedMarkerAnchor();
+	BindFieldExitStatusAnchor();
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	TeammateName = Cast<UTextBlock>(GetWidgetFromName(TEXT("TeammateName")));
 	BindMemberRows();
 	BindEquipmentAndLists();
+	BindKeyHints();
 	BindReticleWidgets();
 	return Slate;
 }
@@ -142,6 +147,10 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	Super::NativeTick(Geometry, DeltaSeconds);
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	AdvanceDamageDirections(DeltaSeconds);
+	RefreshDamageDirectionWidgets(Geometry);
+	AdvanceAttackerMarkers(DeltaSeconds, GetDamageDirectionPawn());
+	RefreshFieldExitStatus(GetDamageDirectionPawn());
+	RefreshFieldExitStatusWidget();
 	RefreshWorldPrompts(Geometry, DeltaSeconds);
 	if (!ViewModel) return;
 	ViewModel->DamageNumberDuration=DamageNumberDuration;
@@ -155,6 +164,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	}
 	ViewModel->RefreshTimedAction();
 	ViewModel->RefreshExtraction();
+	ViewModel->RefreshBreath();
 	if (const ULocalPlayer* Player = GetOwningLocalPlayer())
 	{
 		if (const auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI && UI->IsWindowOpen()) ViewModel->CancelLists();

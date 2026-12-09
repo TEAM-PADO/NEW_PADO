@@ -105,6 +105,12 @@ protected:
 	/** 최대 체력. 서버가 처음 한 번 넣고 체력을 가득 채운다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|AI|Gun", meta=(ClampMin="1.0"))
 	float MaxHealth = 100.0f;
+	/**
+	 * 한 발 피해에 더하는 공격력(AttackPower)이다. 무기 DA를 레이드와 함께 쓰면서 이 적만 더 아프게 쏘게 할 때 쓴다.
+	 * 한 발 피해 = (무기 피해 + 이 값) × 탄약 배율. 기본 0이라 다른 적은 그대로다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|AI|Gun", meta=(ClampMin="0.0"))
+	float AttackPowerBonus = 0.0f;
 	/** 시야(감지 시작점·사격 판정 시작점·탐조등) 소켓. 비우거나 메시에 없으면 캡슐 중심을 쓴다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|AI|Gun")
 	FName EyeSocketName = NAME_None;

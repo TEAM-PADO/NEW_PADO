@@ -2,6 +2,8 @@
 
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "CollisionQueryParams.h"
+#include "Engine/World.h"
 
 const FName UPDSearchLightComponent::BeamColorParameter(TEXT("BeamColor"));
 const FName UPDSearchLightComponent::BeamIntensityParameter(TEXT("BeamIntensity"));
@@ -58,10 +60,36 @@ UStaticMeshComponent* UPDSearchLightComponent::GetBeam() const
 
 void UPDSearchLightComponent::UpdateBeamShape()
 {
+	if (bClipBeamToWalls)
+	{
+		UpdateClippedBeam();
+		return;
+	}
 	if (UStaticMeshComponent* Beam = GetBeam())
 	{
 		Beam->SetRelativeTransform(ComputeBeamTransform(OuterConeAngle, BeamLength, BeamWidthScale));
 	}
+}
+
+void UPDSearchLightComponent::UpdateClippedBeam()
+{
+	UStaticMeshComponent* Beam = GetBeam();
+	if (!Beam) return;
+	// 빛줄기는 조명의 크기(액터 스케일)를 따라 커지므로, 월드 길이를 로컬 길이로 바꿔 넣는다.
+	const float Scale = FMath::Max(GetComponentScale().X, KINDA_SMALL_NUMBER);
+	float WorldLength = BeamLength;
+	if (const UWorld* World = GetWorld(); World && World->IsGameWorld())
+	{
+		const FVector Start = GetComponentLocation();
+		const FVector End = Start + GetForwardVector() * BeamLength;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDSearchBeamClip), false, GetOwner());
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+		{
+			WorldLength = FMath::Max(Hit.Distance, 10.0f);
+		}
+	}
+	Beam->SetRelativeTransform(ComputeBeamTransform(OuterConeAngle, WorldLength / Scale, BeamWidthScale));
 }
 
 void UPDSearchLightComponent::ApplyColor(const FLinearColor& Color)
@@ -111,6 +139,7 @@ void UPDSearchLightComponent::UpdateSearchLight(const float DeltaSeconds, const 
 	AimRotation = !bAimInitialized || TurnSpeed <= 0.0f ? Target : FMath::RInterpTo(AimRotation, Target, DeltaSeconds, TurnSpeed);
 	bAimInitialized = true;
 	SetWorldRotation(AimRotation);
+	if (bClipBeamToWalls && bBeamOn) UpdateClippedBeam();
 
 	const FLinearColor TargetColor = bAlert ? AlertColor : NormalColor;
 	const FLinearColor NextColor = ColorInterpSpeed <= 0.0f

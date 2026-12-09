@@ -10,6 +10,8 @@
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Ending/PDEndingSettings.h"
 #include "NPC/Service/PDServiceComponent.h"
 
 APDBossCharacterBase::APDBossCharacterBase(const FObjectInitializer& ObjectInitializer)
@@ -150,9 +152,31 @@ void APDBossCharacterBase::HandleDamaged(const FPDDamageEvent& Event)
 	}
 }
 
+bool APDBossCharacterBase::ShouldSkipDeathPresentation() const
+{
+	if (!bEndsRaidOnDeath || !GetDefault<UPDEndingSettings>()->bPlayEndingOnFinalBossClear) return false;
+	const UWorld* World = GetWorld();
+	if (!World) return false;
+	if (HasAuthority())
+	{
+		const APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>();
+		return Mode && Mode->WillPlayRaidEndingForBoss(this);
+	}
+	const APDRaidGameState* Raid = World->GetGameState<APDRaidGameState>();
+	return Raid && !Raid->IsRaidClosing();
+}
+
 void APDBossCharacterBase::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
 {
 	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
+	/** 체력 0이 된 같은 프레임에 엔딩 화면을 시작한다. 퀘스트 처치 기록·탈출 확정은 아래 다음 Tick 흐름이 그대로 한다. */
+	if (bEndsRaidOnDeath)
+	{
+		if (APDRaidGameMode* Mode = GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+		{
+			Mode->HandleRaidBossLethal(this);
+		}
+	}
 	// HealthComponent가 OnDamaged를 먼저 구독한다. 같은 피해의 참여 기록까지 받은 뒤 처치를 알린다.
 	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::FinalizeDeath);
 }

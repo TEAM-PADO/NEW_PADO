@@ -46,13 +46,17 @@ def import_items():
         shared_unlock = unlock.removeprefix('SharedItem:') if unlock.startswith('SharedItem:') else ''
         if shared_unlock and shared_unlock not in definitions:
             raise ValueError(f"{row['Name']}: unknown shared unlock {shared_unlock}")
-        # AP ammo also needs its caliber opened first: the quest grant alone must not open a caliber the player lacks.
+        # Advanced/AP ammo also needs its caliber opened first: one quest grants every caliber's tier, and that
+        # grant alone must not open a caliber the player lacks. A caliber whose basic ammo is open from the start
+        # adds no condition (initially unlocked items are never written to the unlocked set).
         required_unlock = ''
-        if row['Category'] == 'Ammo' and row['Name'].endswith('_ArmorPiercing'):
-            basic = by_name.get(row['Name'].removesuffix('_ArmorPiercing') + '_Basic')
+        tier = next((s for s in ('_ArmorPiercing', '_Advanced') if row['Name'].endswith(s)), '')
+        if row['Category'] == 'Ammo' and tier:
+            basic = by_name.get(row['Name'].removesuffix(tier) + '_Basic')
             if not basic or basic['ItemId'] not in definitions:
                 raise ValueError(f"{row['Name']}: missing basic ammo row for its caliber unlock")
-            required_unlock = basic['ItemId']
+            if basic['Unlock'] != '처음부터':
+                required_unlock = basic['ItemId']
         imported.append({
             'Name': row['Name'], 'ItemId': {'TagName': row['ItemId']},
             'bBuyable': row['Buyable'].lower() == 'true', 'BuyPrice': int(row['BuyPrice']),

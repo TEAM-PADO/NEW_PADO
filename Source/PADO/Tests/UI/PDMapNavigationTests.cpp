@@ -94,14 +94,20 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		TestTrue(TEXT("Navigation preview exported"),FImageUtils::CompressImage(Bytes,TEXT("png"),Image) &&
 			FFileHelper::SaveArrayToFile(Bytes,*(Directory/(FString(Name)+TEXT(".png")))));
 	};
-	Capture(TEXT("PlayerFocus-1920"),{1920,1080});
+	Capture(TEXT("Opening-1920"),{1920,1080});
 	const auto CenterPixel = [&]
 	{
 		return Screen->LocalToImage(Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5);
 	};
-	TestTrue(TEXT("Opening centres on the owning pawn's neighbourhood"),
-		CenterPixel().Equals(InitialPlayerPixel,.01));
-	TestEqual(TEXT("The authored map opens at the wider 1.25x zoom"),Screen->GetZoom(),1.25f);
+	TestTrue(TEXT("The first opening shows the entire map"),Screen->Viewport->bFitWholeMap && Screen->GetZoom()==1.f);
+	{
+		const FVector2D PlayerLocal = Screen->ImageToLocal(InitialPlayerPixel);
+		TestTrue(TEXT("My position is inside the opening view"),
+			FBox2D(Screen->Viewport->ViewOrigin,Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize).IsInsideOrOn(PlayerLocal));
+		TestTrue(TEXT("Opening rings my position"),Screen->Viewport->PlayerHighlightStart>=0.0);
+	}
+	Screen->Viewport->bFitWholeMap = false;
+	Screen->Viewport->FocusOnPlayer(1.25f);
 	FVector2D NorthPixel,EastPixel,HerePixel;
 	Map->WorldToImage(PlayerWorld,HerePixel);
 	Map->WorldToImage(PlayerWorld+FVector2D(100,0),NorthPixel);
@@ -156,6 +162,15 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	TestEqual(TEXT("My Location preserves the overview scale"),Screen->Viewport->GetScale(),OverviewScale);
 	Capture(TEXT("EntireMap-1920"),{1920,1080});
 	Capture(TEXT("EntireMap-1280"),{1280,720});
+	// 전체 지도 화면에서도 지도 모서리가 화면 가운데에 올 때까지 끌 수 있다.
+	Screen->Button_ShowEntireMap->OnClicked.Broadcast();
+	Screen->PanBy({-100000,-100000});
+	{
+		const FVector2D Moved = Screen->Viewport->ViewCenter-FVector2D(Map->ImageSize)*.5;
+		TestTrue(TEXT("The entire-map view can be dragged far from the map centre"),
+			FMath::Abs(Moved.X)>Map->ImageSize.X*.3 || FMath::Abs(Moved.Y)>Map->ImageSize.Y*.3);
+	}
+	Screen->Button_ShowEntireMap->OnClicked.Broadcast();
 	for (const FVector2D Size : {FVector2D(1600,900),FVector2D(900,1600),FVector2D(2560,1080)})
 	{
 		Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(Size,FSlateLayoutTransform()));
@@ -170,14 +185,26 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	}
 	Screen->Viewport->UpdateMapGeometry(Geometry);
 	Screen->Button_ToggleQuests->OnClicked.Broadcast();
-	Screen->DeactivateWidget();Screen->ActivateWidget();Screen->NativeTick(Geometry,1.f/60.f);
-	TestTrue(TEXT("Reopening restores player focus and folded panels"),!Screen->QuestPanel->IsVisible() && !Screen->LegendPanel->IsVisible() &&
-		CenterPixel().Equals(MovedPlayerPixel,.01));
-	TestEqual(TEXT("Reopening restores the default 1.25x zoom"),Screen->GetZoom(),1.25f);
+	Screen->ZoomAt(Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5,2.f);
+	const FVector2D ClosedCenter = Screen->Viewport->ViewCenter;
+	const float ClosedZoom = Screen->GetZoom();
+	const bool bClosedFit = Screen->Viewport->bFitWholeMap;
+	Screen->DeactivateWidget();
+	Screen->Viewport->SetMap(Map);
+	Screen->ActivateWidget();Screen->NativeTick(Geometry,1.f/60.f);
+	TestTrue(TEXT("Reopening folds both panels"),!Screen->QuestPanel->IsVisible() && !Screen->LegendPanel->IsVisible());
+	TestTrue(TEXT("Reopening continues from the last view"),Screen->Viewport->ViewCenter.Equals(ClosedCenter,.01) &&
+		Screen->GetZoom()==ClosedZoom && Screen->Viewport->bFitWholeMap==bClosedFit);
+	Screen->DeactivateWidget();
+	if (TestTrue(TEXT("Closing saves the view"),Screen->Viewport->SavedView.IsSet())) Screen->Viewport->SavedView->World = nullptr;
+	Screen->ActivateWidget();Screen->NativeTick(Geometry,1.f/60.f);
+	TestTrue(TEXT("A new raid opens on the entire map again"),Screen->Viewport->bFitWholeMap && Screen->GetZoom()==1.f);
+	Screen->Viewport->bFitWholeMap = false;
+	Screen->Viewport->FocusOnPlayer(1.25f);
 	Map->ImageToWorld({2.,2.},PlayerWorld);Pawn->SetActorLocation(FVector(PlayerWorld,100));
 	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
 	const FVector2D Marker = Screen->ImageToLocal({2.,2.});
-	TestTrue(TEXT("Player near the map edge stays visible"),FBox2D(Screen->Viewport->ViewOrigin,Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize).IsInsideOrOn(Marker));
+	TestTrue(TEXT("Player near the map edge is centred"),Marker.Equals(Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5f,.01));
 	Screen->Viewport->SetMap(nullptr);Screen->RefreshPanelControls();
 	TestFalse(TEXT("My Location is disabled without a map"),Screen->Button_CenterOnPlayer->GetIsEnabled());
 	TestFalse(TEXT("Entire Map is disabled without a map"),Screen->Button_ShowEntireMap->GetIsEnabled());

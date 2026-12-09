@@ -85,12 +85,15 @@ public:
 
 	/** Start에서 Goal에 닿는 출발 속도. 꼭대기는 둘 중 높은 쪽보다 ArcHeight 위다. */
 	static FVector ComputeLaunchVelocity(const FVector& Start, const FVector& Goal, float ArcHeight, float Gravity);
+	/** Start에서 Goal 높이까지 같은 포물선(ComputeLaunchVelocity)으로 나는 시간. */
+	static float ComputeFlightTime(const FVector& Start, const FVector& Goal, float ArcHeight, float Gravity);
 	/** 출발 뒤 Time초의 포물선 위치. */
 	static FVector GetArcPoint(const FVector& Start, const FVector& Velocity, float Gravity, float Time);
 
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoThrowTest;
+	friend class FPDOctoZombieDropTest;
 #endif
 	virtual void PostInitializeComponents() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -114,6 +117,8 @@ private:
 	/** 상태에 맞춰 위치·부착·충돌·보이기·FX를 맞춘다(모든 기기). */
 	void ApplyState(const FPDOctoRockState& PreviousState);
 	void UpdateFlightServer(float DeltaSeconds);
+	/** 비행 한 구간을 돌 반경으로 검사한다. 옥토·놓을 때 무시한 액터·좀비는 통과한다. 막히면 참. */
+	bool SweepFlight(const FVector& From, const FVector& To, FHitResult& OutHit) const;
 	/** 서버: 꽂힌다. Impact는 막힌 순간 돌 중심, 꽂힌 돌은 그 아래 바닥에 놓는다. */
 	void Embed(const FVector& Impact);
 	void StopAttachedFX();

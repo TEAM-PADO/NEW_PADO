@@ -188,9 +188,16 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };
 	const APlayerController* Viewer = Data.GetOwningPlayerController();
 	const bool bSpectating = !bPreview && State && Viewer && Viewer->IsInState(NAME_Spectating);
+	// 결과 RPC와 참가자 복제 도착 순서가 달라도 마지막 탈출자의 HUD에 관전 안내를 띄우지 않는다.
+	const bool bHasRemainingTeammate = bSpectating && State->GetRaidParticipants().ContainsByPredicate(
+		[Viewer](const FPDRaidParticipant& Participant)
+		{
+			return IsValid(Participant.PlayerState) && Participant.PlayerState != Viewer->PlayerState
+				&& !Participant.bLeaving && Participant.IsUnresolved();
+		});
 	auto* SpectatingGroup = Find<UVerticalBox>(this, TEXT("Group_Spectating"));
-	Show(SpectatingGroup, bSpectating);
-	if (bSpectating && SpectatingGroup)
+	Show(SpectatingGroup, bHasRemainingTeammate);
+	if (bHasRemainingTeammate && SpectatingGroup)
 	{
 		const auto* ViewedPawn = Cast<APawn>(Viewer->GetViewTarget());
 		const auto* ViewedPlayer = IsValid(ViewedPawn) ? ViewedPawn->GetPlayerState() : nullptr;
@@ -255,6 +262,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	if (!bPreview && State && Viewer && IsValid(Viewer->PlayerState))
 		RefreshCompassDownedMarkers(State->GetRaidMapPositions(), *Viewer->PlayerState, ViewLocation, Yaw);
 	else CompassDownedMarkers.Reset();
+	RefreshCompassDownedMarkerWidgets();
 
 	const bool bAction = Data.bTimedAction && (!Data.bDowned || Data.bTimedActionIsBeingRevived) && Data.TimedActionDuration > 0.f;
 	const bool bRevive = !bAction && Data.bShowRevivePrompt && !Data.bDowned;
@@ -264,7 +272,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	FNumberFormattingOptions Decimal; Decimal.MinimumFractionalDigits = Decimal.MaximumFractionalDigits = 1;
 	Text(this, TEXT("Text_Action"), Data.TimedActionLabel);
 	Text(this, TEXT("Text_ActionSeconds"), FText::Format(ST(TEXT("Gauge.Seconds")), FText::AsNumber(Data.TimedActionRemaining, &Decimal)));
-	if (auto* Bar = Find<UProgressBar>(this, TEXT("Bar_Action"))) Bar->SetPercent(bAction ? FMath::Clamp(1.f - Data.TimedActionRemaining / Data.TimedActionDuration, 0.f, 1.f) : 0.f);
+	PDRaidHUDUMG::Percent(GetWidgetFromName(TEXT("Bar_Action")), bAction ? FMath::Clamp(1.f - Data.TimedActionRemaining / Data.TimedActionDuration, 0.f, 1.f) : 0.f);
 	Text(this, TEXT("Text_Revive"), FText::Format(ST(TEXT("Hint.ReviveHold")), Data.ReviveTargetName));
 	if (auto* Key = Find<UPDInputKeyWidget>(this, TEXT("Key_Revive"))) Key->SetKey(Data.ReviveInteractKey.IsValid() ? Data.ReviveInteractKey : EKeys::E);
 	Text(this, TEXT("Text_UseSelf"), ST(TEXT("Hint.UseSelf")));
@@ -295,6 +303,10 @@ void UPDRaidHUDWidget::RefreshDesignerPreview()
 		Member.Health = 78.f - I * 26.f; Member.MaxHealth = 100.f; Member.Status = EPDRaidHUDMemberStatus::Alive;
 	}
 	Data->Weapons.SetNum(2); Data->Quickslots.SetNum(4);
+	Data->KeyHints.Emplace(EKeys::M, UPDRaidHUDViewModel::Text(TEXT("Hint.Map")));
+	Data->KeyHints.Emplace(EKeys::F, UPDRaidHUDViewModel::Text(TEXT("Hint.Flashlight")));
+	Data->bShowBreath = Data->bHoldingBreath = PreviewState == EPDRaidHUDPreview::HoldBreath;
+	Data->BreathLeft = .62f; Data->BreathKey = EKeys::LeftShift;
 	if (PreviewState != EPDRaidHUDPreview::Empty)
 	{
 		const auto Bandage = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));

@@ -151,6 +151,12 @@ protected:
 	/** 속박 발동 순간 덫 위치에서 한 번 재생한다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Audio")
 	TObjectPtr<USoundBase> CatchSound;
+	/** 총격으로 부서질 때 덫 위치에서 한 번 재생한다. 감쇠는 잡힘 소리와 같은 반경을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Audio")
+	TObjectPtr<USoundBase> BreakSound;
+	/** 바닥에 착지해 활성화 대기(Arming)에 들어갈 때 덫 위치에서 한 번 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Audio")
+	TObjectPtr<USoundBase> LandSound;
 	/** 이 거리까지 원래 음량으로 재생한다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Audio", meta=(ClampMin="0.0", Units="cm"))
 	float CatchSoundInnerRadius = 200.0f;
@@ -208,6 +214,9 @@ private:
 	void Capture(APDCharacterBase& Player, UAbilitySystemComponent& PlayerAbilitySystem);
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastPlayCatchSound(FVector Location);
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayBreakSound(FVector Location);
+	void PlayTrapSound(USoundBase* Sound, const FVector& Location);
 	UPROPERTY(Transient)
 	TObjectPtr<USoundAttenuation> CatchSoundAttenuation;
 	/** 속박 효과를 이 덫의 핸들로만 지우고 보호를 준다. 여러 번 불려도 한 번만 처리한다. */

@@ -8,6 +8,7 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/AbilitySystem/Task/PDAbilityTask_PlayActionMontage.h"
+#include "PADO/Character/PDCharacterBase.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDSingleAction, Log, All);
 
@@ -51,6 +52,12 @@ void UPDGA_Action::ActivateAbility(
 	if (!IsActive())
 	{
 		return;
+	}
+
+	// 투척 같은 다른 행동을 시작하면 소생·회복품 사용을 끝낸다. 서버에서만 효과가 있다(2026-12-07).
+	if (APDCharacterBase* Body = Cast<APDCharacterBase>(GetAvatarActorFromActorInfo()))
+	{
+		Body->CancelTimedActionAbilities();
 	}
 
 	SetActionTag(TAG_PD_State_Action_Preparing, bPreparingTagged, true);

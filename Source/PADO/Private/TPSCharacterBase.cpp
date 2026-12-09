@@ -25,6 +25,8 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Character/PDClothingMaterialComponent.h"
+#include "PADO/Character/PDCharacterVoiceComponent.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -118,6 +120,19 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
     ClothingMaterialComponent = CreateDefaultSubobject<UPDClothingMaterialComponent>(TEXT("ClothingMaterials"));
+    // 여성 플레이어 목소리(2026-12-07 연결). 사망은 1순위 01만 쓴다. 기절 소리는 파일이 이미 -6dB라 음량을 따로 줄이지 않는다.
+    CharacterVoice = CreateDefaultSubobject<UPDCharacterVoiceComponent>(TEXT("CharacterVoice"));
+    const auto AddVoice = [](TArray<TObjectPtr<USoundBase>>& Sounds, const TCHAR* Name)
+    {
+        const FString Path = FString::Printf(TEXT("/Game/PADO/Audio/Voice/Player/%s.%s"), Name, Name);
+        ConstructorHelpers::FObjectFinder<USoundBase> Sound(*Path);
+        if (Sound.Succeeded()) Sounds.Add(Sound.Object);
+    };
+    AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_FemalePain_01"));
+    AddVoice(CharacterVoice->PainSounds, TEXT("SW_VO_Combat_FemalePain_02"));
+    AddVoice(CharacterVoice->DeathSounds, TEXT("SW_VO_Combat_FemaleDeath_01"));
+    AddVoice(CharacterVoice->DownedSounds, TEXT("SW_Player_Downed"));
+    AddVoice(CharacterVoice->RevivedSounds, TEXT("SW_Player_Revived"));
 }
 
 void ATPSCharacterBase::PostInitializeComponents()
@@ -660,7 +675,12 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
     AimState = NewAimState;
     if (bChanged)
     {
-        if (HasAuthority()) ForceNetUpdate();
+        if (HasAuthority())
+        {
+            ForceNetUpdate();
+            // 조준을 올리면 소생·회복품 사용을 끝낸다(2026-12-07).
+            if (NewAimState != EPDAimState::Idle) CancelTimedActionAbilities();
+        }
         else if (IsLocallyControlled()) ServerSetAimState(NewAimState);
     }
     // Both raised states share the predicted aim intent, so the server replays the same speed.
@@ -685,6 +705,8 @@ void ATPSCharacterBase::ServerSetAimState_Implementation(EPDAimState NewAimState
     // 이동 속도/예측은 기존 CMC 이동 패킷을 따릅니다. 이 RPC는 표시 단계만 전달합니다.
     AimState = NewAimState;
     ForceNetUpdate();
+    // 조준을 올리면 소생·회복품 사용을 끝낸다(2026-12-07).
+    if (NewAimState != EPDAimState::Idle) CancelTimedActionAbilities();
 }
 
 bool ATPSCharacterBase::IsHeldItemReloading() const
@@ -808,25 +830,32 @@ float ATPSCharacterBase::GetPresentationTime() const
 int32 ATPSCharacterBase::PlayAnimationAction(FName Action)
 {
     if (!HasAuthority() || !AnimationProfile || bChangingPresentation) return 0;
-    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
     const FTPSMontageDefinition* Definition = AnimationProfile->Actions.Find(Action);
-    // This API does not claim to synchronize root-motion traversal; that needs a movement action.
-    if (!Definition || !IsSupportedPresentationMontage(Definition->Montage, Definition->PlayRate)) return 0;
+    if (!Definition) return 0;
     const FTPSMontageDefinition ChosenDefinition = *Definition;
+    return PlayAnimationMontage(Action, ChosenDefinition.Montage, ChosenDefinition.PlayRate, ChosenDefinition.bFullBody);
+}
+
+int32 ATPSCharacterBase::PlayAnimationMontage(FName Action, UAnimMontage* Montage, float PlayRate, bool bFullBody)
+{
+    if (!HasAuthority() || bChangingPresentation) return 0;
+    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
+    // This API does not claim to synchronize root-motion traversal; that needs a movement action.
+    if (!IsSupportedPresentationMontage(Montage, PlayRate)) return 0;
     if (AnimationAction.bActive) FinishAnimationAction(AnimationAction.Revision, true);
     AnimationAction.Revision = AnimationAction.Revision == MAX_int32 ? 1 : AnimationAction.Revision + 1;
     AnimationAction.Action = Action;
-    AnimationAction.Montage = ChosenDefinition.Montage;
-    AnimationAction.PlayRate = ChosenDefinition.PlayRate;
+    AnimationAction.Montage = Montage;
+    AnimationAction.PlayRate = PlayRate;
     AnimationAction.ServerStartTime = GetPresentationTime();
-    AnimationAction.bFullBody = ChosenDefinition.bFullBody;
+    AnimationAction.bFullBody = bFullBody;
     AnimationAction.bActive = true;
     OnRep_AnimationAction();
     const int32 Token = AnimationAction.Revision;
     GetWorldTimerManager().SetTimer(ActionTimer, FTimerDelegate::CreateWeakLambda(this, [this, Token]
     {
         FinishAnimationAction(Token, false);
-    }), ChosenDefinition.Montage->GetPlayLength() / (ChosenDefinition.PlayRate * ChosenDefinition.Montage->RateScale), false);
+    }), Montage->GetPlayLength() / (PlayRate * Montage->RateScale), false);
     ForceNetUpdate();
     return Token;
 }

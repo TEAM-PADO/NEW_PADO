@@ -28,6 +28,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Loot")
 	UPDLootContainerComponent* GetLootContainer() const { return LootContainer; }
 
+	UStaticMeshComponent* GetBoxMesh() const { return BoxMesh; }
+
+	/** 상자 종류다(Tools, Cabinet, Ammo, Supplies, Medical, Safe). 맵 총량을 나눌 때 이 종류를 선호하는 물품이 먼저 담긴다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Loot")
+	FName LootKind;
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Loot")
 	TObjectPtr<UStaticMeshComponent> BoxMesh;

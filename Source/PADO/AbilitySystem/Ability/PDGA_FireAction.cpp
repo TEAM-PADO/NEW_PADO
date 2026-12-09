@@ -687,6 +687,12 @@ bool UPDGA_FireAction::ProcessShot(
 		return false;
 	}
 
+	// 쏘면 소생·회복품 사용을 끝낸다. 조준한 채 시작한 경우도 여기서 걸린다(2026-12-07).
+	if (APDCharacterBase* Shooter = Cast<APDCharacterBase>(GetAvatarActorFromActorInfo()))
+	{
+		Shooter->CancelTimedActionAbilities();
+	}
+
 	FPDActionExecutionContext BaseContext =
 		MakeHookContext(AbilitySystem, GetAvatarActorFromActorInfo(), nullptr, nullptr);
 	BaseContext.ExecutionScope = EPDActionExecutionScope::ResultsOnly;

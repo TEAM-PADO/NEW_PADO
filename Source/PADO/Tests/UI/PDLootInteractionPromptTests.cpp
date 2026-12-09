@@ -8,6 +8,7 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDItemTestUtils.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "AI/Boss/BigOne/PDBigOne.h"
 #include "UI/Common/PDUIChrome.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDInputKeyWidget.h"
@@ -21,6 +22,7 @@
 #include "Character/PDHealthComponent.h"
 #include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Settings/PDGameUserSettings.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
@@ -33,11 +35,14 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/WidgetComponent.h"
 #include "Camera/CameraActor.h"
+#include "Engine/StaticMeshActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "RenderingThread.h"
+#include "AssetCompilingManager.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -145,6 +150,8 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	};
 	const auto Capture = [&](const TCHAR* Name)
 	{
+		// 에디터를 막 켠 첫 실행에서는 HUD 부품 텍스처가 아직 비동기 컴파일 중이라 슬레이트가 그리지 않는다. 컴파일을 끝낸 뒤 찍는다.
+		FAssetCompilingManager::Get().FinishAllCompilation();
 		Refresh();
 		++GFrameCounter;
 		RenderWindow->InvalidateRootLayout();
@@ -224,7 +231,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("Prompt belongs to the exact E target"), HUD->LootPromptTarget.Get() == Selected());
 	TestTrue(TEXT("Selected box shows E inside the square"), HUD->LootPrompt->IsPromptVisible() &&
 		HUD->LootPrompt->LootKeyText->IsVisible() && HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::E.GetDisplayName()));
-	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
+	TestTrue(TEXT("Box card shows only the open action"), HUD->LootPrompt->NameText->GetText().IsEmpty());
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
 	Mappings->UnmapKey(InteractAction, EKeys::E);
 	Mappings->MapKey(InteractAction, EKeys::F);
@@ -368,10 +375,143 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestEqual(TEXT("Console card shows the activation action"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("탈출구 가동")));
 	TestTrue(TEXT("Console that shows the common card is the E target"), Selected() == Gate);
 	Capture(TEXT("FieldGate-720p.png"));
+	Pawn->SetActorLocation(FVector(-700, 0, 100));
+	Refresh();
+	TestTrue(TEXT("An idle gate shows its card before the console is within reach"), HUD->LootPromptTarget.Get() == Gate
+		&& HUD->LootPrompt->IsPromptVisible() && !HUD->LootPrompt->LootKeyText->IsVisible());
+	TestEqual(TEXT("The early card still names the action"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("탈출구 가동")));
+	HUD->RefreshFieldExitStatus(Pawn);
+	TestFalse(TEXT("An idle gate has no status line"), HUD->FieldExitStatus.IsSet());
+	Pawn->SetActorLocation(FVector(0, 0, 100));
+	Refresh();
 	TestTrue(TEXT("Common E interaction activates the displayed console"), Interaction->TryInteract());
 	Refresh();
 	TestFalse(TEXT("Activation hides the interaction card"), HUD->LootPrompt->IsVisible());
+	HUD->RefreshFieldExitStatus(Pawn);
+	TestTrue(TEXT("Charging shows the status line under the compass"), HUD->FieldExitStatus.IsSet() && HUD->FieldExitStatus->bCharging
+		&& HUD->FieldExitStatus->Label.ToString() == TEXT("탈출구 충전 중") && HUD->FieldExitStatus->Meters == 0);
+	// 테스트 월드는 틱하지 않아 가동 시각이 0이다. 탈출구가 읽는 월드 시계를 앞으로 돌린다.
+	World->TimeSeconds += Gate->ActivationDuration + 1.0;
+	HUD->RefreshFieldExitStatus(Pawn);
+	TestTrue(TEXT("The open gate counts down the seconds left to pass"), HUD->FieldExitStatus.IsSet() && !HUD->FieldExitStatus->bCharging
+		&& HUD->FieldExitStatus->Seconds == 14 && HUD->FieldExitStatus->Fraction > .9f && HUD->FieldExitStatus->Fraction < 1.f);
+	Capture(TEXT("FieldGate-Open-720p.png"));
+	Pawn->SetActorLocation(FVector(-3000, 0, 100));
+	HUD->RefreshFieldExitStatus(Pawn);
+	TestTrue(TEXT("A distant open gate adds its distance"), HUD->FieldExitStatus.IsSet() && HUD->FieldExitStatus->Meters == 30);
+	Pawn->SetActorLocation(FVector(0, 0, 100));
+	World->TimeSeconds += 15.0 + 1.0;
+	HUD->RefreshFieldExitStatus(Pawn);
+	TestFalse(TEXT("The line disappears once the gate closes"), HUD->FieldExitStatus.IsSet());
 	Gate->Destroy();
+
+	auto* Enemy = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 0, 100));
+	if (!TestNotNull(TEXT("Attacker body"), Enemy)) return false;
+	const auto MarkerOf = [&](const AActor* Attacker)
+	{
+		return HUD->AttackerMarkers.FindByPredicate([Attacker](const auto& Marker) { return Marker.Attacker.Get() == Attacker; });
+	};
+	TestTrue(TEXT("A hit by an enemy is remembered"), HUD->ShowAttackerMarker(Enemy));
+	Refresh();
+	TestTrue(TEXT("A visible attacker is marked above its head"), HUD->AttackerMarkers.Num() == 1 && MarkerOf(Enemy) && MarkerOf(Enemy)->bVisible);
+	Capture(TEXT("AttackerMarker-720p.png"));
+	if (UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get())
+	{
+		const bool bPreviousEnemyMarkers = UserSettings->IsEnemyMarkersEnabled();
+		UserSettings->SetEnemyMarkersEnabled(false);
+		Refresh();
+		TestTrue(TEXT("Turning enemy markers off in options hides every marker"), HUD->EnemyMarkers.IsEmpty() && MarkerOf(Enemy) && !MarkerOf(Enemy)->bVisible);
+		UserSettings->SetEnemyMarkersEnabled(true);
+		Refresh();
+		TestTrue(TEXT("Turning enemy markers back on shows the remembered attacker again"), HUD->EnemyMarkers.Num() == 1 && MarkerOf(Enemy) && MarkerOf(Enemy)->bVisible);
+		UserSettings->SetEnemyMarkersEnabled(bPreviousEnemyMarkers);
+	}
+	auto* CoverWall = World->SpawnActor<AStaticMeshActor>(FVector(700, 0, 100), FRotator::ZeroRotator);
+	CoverWall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	CoverWall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	CoverWall->SetActorScale3D(FVector(.2f, 8.f, 6.f));
+	Refresh();
+	TestTrue(TEXT("An attacker behind a wall is remembered but not drawn"), MarkerOf(Enemy) && !MarkerOf(Enemy)->bVisible);
+	CoverWall->Destroy();
+	Enemy->SetActorLocation(FVector(250, 0, 100));
+	Refresh();
+	TestTrue(TEXT("A close attacker is left unmarked so its head stays clear"), MarkerOf(Enemy) && !MarkerOf(Enemy)->bVisible);
+	Enemy->SetActorLocation(FVector(1500, 0, 100));
+	Refresh();
+	TestTrue(TEXT("The marker returns when the attacker is in sight again"), MarkerOf(Enemy) && MarkerOf(Enemy)->bVisible);
+	HUD->AdvanceAttackerMarkers(HUD->AttackerMarkerDuration * 3.f, Pawn);
+	TestTrue(TEXT("An attacker in sight keeps its marker past the wait time"), MarkerOf(Enemy) && MarkerOf(Enemy)->bSeen && MarkerOf(Enemy)->bVisible);
+	CoverWall = World->SpawnActor<AStaticMeshActor>(FVector(700, 0, 100), FRotator::ZeroRotator);
+	CoverWall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	CoverWall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	CoverWall->SetActorScale3D(FVector(.2f, 8.f, 6.f));
+	Refresh();
+	HUD->AdvanceAttackerMarkers(HUD->AttackerMarkerLostSightGrace * .5f, Pawn);
+	TestTrue(TEXT("A seen attacker out of sight is hidden at once, only a flicker is remembered"), MarkerOf(Enemy) && !MarkerOf(Enemy)->bVisible);
+	HUD->AdvanceAttackerMarkers(1.f, Pawn);
+	TestTrue(TEXT("A seen attacker out of sight past the grace time is forgotten"), HUD->AttackerMarkers.IsEmpty());
+	TestTrue(TEXT("A hit from an attacker behind cover is remembered"), HUD->ShowAttackerMarker(Enemy));
+	Refresh();
+	HUD->AdvanceAttackerMarkers(HUD->AttackerMarkerDuration - .5f, Pawn);
+	TestTrue(TEXT("An unseen attacker waits for the full wait time"), MarkerOf(Enemy) && !MarkerOf(Enemy)->bSeen);
+	TestTrue(TEXT("Another hit restarts the wait"), HUD->ShowAttackerMarker(Enemy) && MarkerOf(Enemy) && MarkerOf(Enemy)->OutOfSight == 0.f);
+	HUD->AdvanceAttackerMarkers(HUD->AttackerMarkerDuration - .5f, Pawn);
+	TestTrue(TEXT("The restarted wait keeps the marker"), MarkerOf(Enemy) != nullptr);
+	HUD->AdvanceAttackerMarkers(1.f, Pawn);
+	TestTrue(TEXT("An attacker never seen is forgotten after the wait time"), HUD->AttackerMarkers.IsEmpty());
+	CoverWall->Destroy();
+	TArray<AActor*> Extras;
+	for (int32 Index = 1; Index <= 3; ++Index) Extras.Add(PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 200 * Index, 100)));
+	HUD->ShowAttackerMarker(Enemy);
+	for (AActor* Extra : Extras)
+	{
+		HUD->AdvanceAttackerMarkers(.1f, Pawn);
+		HUD->ShowAttackerMarker(Extra);
+	}
+	TestTrue(TEXT("At most three attackers are kept, dropping the oldest"), HUD->AttackerMarkers.Num() == 3 && !MarkerOf(Enemy));
+	for (AActor* Extra : Extras) Extra->Destroy();
+	HUD->AdvanceAttackerMarkers(0.f, Pawn);
+	TestTrue(TEXT("Destroyed attackers are forgotten"), HUD->AttackerMarkers.IsEmpty());
+	HUD->ShowAttackerMarker(Enemy);
+	TestTrue(TEXT("The attacker dies"), Enemy->GetHealthComponent()->Kill(Pawn, Pawn));
+	Refresh();
+	HUD->AdvanceAttackerMarkers(0.f, Pawn);
+	TestTrue(TEXT("A killed attacker loses its marker at once"), HUD->AttackerMarkers.IsEmpty());
+	Enemy->Destroy();
+
+	// 맞지 않았어도 보이는 적에게 표식을 띄운다. 나를 모르면 주황, 나와 싸우면 빨강.
+	FActorSpawnParameters EnemySpawn;
+	EnemySpawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* Seen = World->SpawnActor<APDBigOne>(FVector(2000, 0, 200), FRotator::ZeroRotator, EnemySpawn);
+	if (!TestNotNull(TEXT("Visible enemy"), Seen)) return false;
+	const auto EnemyMarkerOf = [&](const AActor* Target)
+	{
+		return HUD->EnemyMarkers.FindByPredicate([Target](const auto& Marker) { return Marker.Enemy.Get() == Target; });
+	};
+	const auto RescanSight = [&]() { HUD->NextEnemySightScan = 0.0; Refresh(); };
+	RescanSight();
+	TestTrue(TEXT("An enemy in sight is marked without hitting me"), EnemyMarkerOf(Seen) != nullptr);
+	TestTrue(TEXT("An enemy that has not noticed me is not marked as fighting"), EnemyMarkerOf(Seen) && !EnemyMarkerOf(Seen)->bCombat);
+	Capture(TEXT("EnemyMarker-Unaware-720p.png"));
+	HUD->ShowAttackerMarker(Seen);
+	Refresh();
+	TestTrue(TEXT("An enemy that hit me is marked as fighting"), EnemyMarkerOf(Seen) && EnemyMarkerOf(Seen)->bCombat);
+	TestEqual(TEXT("An attacker in sight is marked only once"), HUD->EnemyMarkers.Num(), 1);
+	HUD->AttackerMarkers.Reset();
+	CoverWall = World->SpawnActor<AStaticMeshActor>(FVector(700, 0, 100), FRotator::ZeroRotator);
+	CoverWall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	CoverWall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	CoverWall->SetActorScale3D(FVector(.2f, 8.f, 12.f));
+	World->TimeSeconds += HUD->AttackerMarkerLostSightGrace + .1;
+	RescanSight();
+	TestTrue(TEXT("An enemy behind a wall is not marked"), EnemyMarkerOf(Seen) == nullptr);
+	CoverWall->Destroy();
+	Seen->SetActorLocation(FVector(HUD->EnemyMarkerMaxDistance + 1000.f, 0, 200));
+	RescanSight();
+	TestTrue(TEXT("An enemy beyond the marker distance is not marked"), EnemyMarkerOf(Seen) == nullptr);
+	Seen->Destroy();
+	RescanSight();
+	TestTrue(TEXT("No enemy, no marker"), HUD->EnemyMarkers.IsEmpty());
 
 	auto* CorpseBody = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(150, 0, 100));
 	auto* Corpse = CorpseBody ? CorpseBody->GetCorpseLootComponent() : nullptr;
@@ -427,14 +567,15 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 		const auto Pixels = Frame.AsBGRA8();
 		const int32 ShortSide = FMath::Min(Frame.SizeX, Frame.SizeY);
 		const FIntPoint Center(Frame.SizeX / 2, Frame.SizeY / 2);
-		const int32 InnerRadius = ShortSide * 7 / 100;
-		const int32 OuterRadius = ShortSide * 11 / 100;
-		const int32 HalfHeight = ShortSide / 29;
+		// 표시는 짧은 변의 13%(맞은 직후 최대 1.18배)에 놓이고, 끝은 1.3% 더 나가며, 날개는 5.5%(×1.18)까지 퍼진다.
+		const int32 InnerRadius = ShortSide * 10 / 100;
+		const int32 OuterRadius = ShortSide * 175 / 1000;
+		const int32 HalfHeight = ShortSide * 75 / 1000;
 		int32 MarkerPixels = 0;
 		int32 UnexpectedPixels = 0;
 		int32 TipDistance = 0;
 		int32 WingDistance = 0;
-		for (int32 Y = Center.Y - ShortSide / 12; Y < Center.Y + ShortSide / 12; ++Y)
+		for (int32 Y = Center.Y - ShortSide / 8; Y < Center.Y + ShortSide / 8; ++Y)
 		{
 			const int32 FromCenterLine = FMath::Abs(Y - Center.Y);
 			for (int32 X = 0; X < Frame.SizeX; ++X)
@@ -457,10 +598,17 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 			WingDistance > 0 && TipDistance > WingDistance + ShortSide / 240);
 		TestEqual(TEXT("The marker stays compact and clear of the center, opposite side, and screen edges"), UnexpectedPixels, 0);
 	};
+	// 꺾쇠는 WBP 부품이라 틱에서 자리를 잡는다. 시험 렌더러는 위젯 틱을 보장하지 않으므로 직접 한 번 맞춘다.
+	HUD->RefreshDamageDirectionWidgets(HUD->GetPaintSpaceGeometry());
+	// 에디터를 막 켠 첫 실행에서는 꺾쇠 텍스처가 아직 비동기 컴파일 중이라 슬레이트가 그리지 않는다. 컴파일을 끝낸 뒤 찍는다.
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	Refresh();
+	FlushRenderingCommands();
 	Capture(TEXT("DamageRight-720p.png"));
 	CheckRenderedDirection(false);
 	Camera->SetActorRotation(FRotator(0, 180, 0));
 	Controller->PlayerCameraManager->UpdateCamera(0.f);
+	HUD->RefreshDamageDirectionWidgets(HUD->GetPaintSpaceGeometry());
 	Capture(TEXT("DamageLeft-720p.png"));
 	CheckRenderedDirection(true);
 	TestTrue(TEXT("Directed damage is applied on a new frame"), UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker));

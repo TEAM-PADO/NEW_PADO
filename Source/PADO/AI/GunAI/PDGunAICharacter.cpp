@@ -5,6 +5,7 @@
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
@@ -112,6 +113,8 @@ void APDGunAICharacter::UpdateSearchLight(const float DeltaSeconds)
 void APDGunAICharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	// 레이드가 이미 시작돼 인원 미달로 Super에서 삭제됐으면 EndPlay가 끝났다. 장비·구독을 다시 만들지 않는다.
+	if (IsActorBeingDestroyed()) return;
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddUniqueDynamic(this, &ThisClass::HandleLifeStateChanged);
@@ -142,6 +145,10 @@ void APDGunAICharacter::ApplyMaxHealth()
 	if (!ASC || !ASC->GetSet<UPDHealthAttributeSet>()) return;
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), MaxHealth);
+	if (AttackPowerBonus > 0.f && ASC->GetSet<UPDCombatAttributeSet>())
+	{
+		ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetAttackPowerAttribute(), AttackPowerBonus);
+	}
 	bHealthApplied = true;
 }
 

@@ -5,6 +5,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -27,6 +28,7 @@
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISubsystem.h"
+#include "Tutorial/PDTutorialSubsystem.h"
 #include "TimerManager.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
@@ -71,6 +73,21 @@ namespace PDHealth
 		}
 		const FVector AttackerDirection = FromActor(Event.Instigator);
 		return AttackerDirection.IsNearlyZero() ? FromActor(Event.EffectCauser) : AttackerDirection;
+	}
+
+	/** 나를 맞힌 AI의 몸이다. 플레이어 상태·컨트롤러는 조종 중인 몸으로, 투사체는 쏜 몸으로 바꾼다. 플레이어가 조종하는 몸은 표시하지 않는다. */
+	APawn* GetAttackerPawn(const AActor& Victim, const FPDDamageEvent& Event)
+	{
+		const auto ToPawn = [](AActor* Source) -> APawn*
+		{
+			if (const auto* State = Cast<APlayerState>(Source)) return State->GetPawn();
+			if (const auto* Controller = Cast<AController>(Source)) return Controller->GetPawn();
+			if (auto* Pawn = Cast<APawn>(Source)) return Pawn;
+			return Source ? Source->GetInstigator() : nullptr;
+		};
+		APawn* Attacker = ToPawn(Event.Instigator);
+		if (!Attacker) Attacker = ToPawn(Event.EffectCauser);
+		return IsValid(Attacker) && Attacker != &Victim && !Attacker->IsPlayerControlled() ? Attacker : nullptr;
 	}
 }
 
@@ -255,8 +272,10 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	if (LifeState.State == EPDLifeState::Alive && Event.NewHealth <= 0.0f)
 	{
+		// 튜토리얼은 혼자 하는 맵이라 살려 줄 동료가 없다. 기절 없이 바로 쓰러지고 처음부터 다시 한다.
+		const bool bDown = bCanBeDowned && !UPDTutorialSubsystem::IsTutorialWorld(Owner);
 		SetLifeState(
-			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
+			bDown ? EPDLifeState::Downed : EPDLifeState::Dead,
 			Event.Instigator,
 			Event.EffectCauser);
 	}
@@ -288,6 +307,7 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 	{
 		LastDamageNoticeFrame = GFrameCounter;
 		LastNoticeDirectionMask = 0;
+		LastNoticeAttacker.Reset();
 	}
 	if (bPlayCameraFeedback)
 	{
@@ -296,9 +316,15 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	FVector Direction = FVector::ZeroVector;
 	bool bNewDirection = false;
+	APawn* Attacker = nullptr;
+	bool bNewAttacker = false;
 	const APawn* Pawn = Cast<APawn>(Owner);
 	if (LifeState.State == EPDLifeState::Alive && Pawn && Cast<APlayerController>(Pawn->GetController()))
 	{
+		// 같은 프레임에 같은 공격자에게 여러 번 맞으면 표식은 한 번만 갱신한다.
+		Attacker = PDHealth::GetAttackerPawn(*Owner, Event);
+		bNewAttacker = Attacker && LastNoticeAttacker.Get() != Attacker;
+		if (bNewAttacker) LastNoticeAttacker = Attacker;
 		Direction = PDHealth::GetDamageDirection(*Owner, Event);
 		if (!Direction.IsNearlyZero())
 		{
@@ -309,14 +335,14 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 			LastNoticeDirectionMask |= Mask;
 		}
 	}
-	if (bPlayCameraFeedback || bNewDirection)
+	if (bPlayCameraFeedback || bNewDirection || bNewAttacker)
 	{
-		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback);
+		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback, Attacker);
 	}
 }
 
 void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
-	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback)
+	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback, APawn* Attacker)
 {
 	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
 	const APawn* Pawn = Cast<APawn>(GetOwner());
@@ -327,14 +353,16 @@ void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
 	}
 
 	bool bDirectionShown = false;
-	if (!WorldDirection.IsNearlyZero() && Controller->GetPawn() == Pawn)
+	const ULocalPlayer* Player = Controller->GetPawn() == Pawn ? Controller->GetLocalPlayer() : nullptr;
+	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
 	{
-		if (const ULocalPlayer* Player = Controller->GetLocalPlayer())
+		if (!WorldDirection.IsNearlyZero())
 		{
-			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
-			{
-				bDirectionShown = UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
-			}
+			bDirectionShown = UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
+		}
+		if (Attacker)
+		{
+			UI->NotifyAttacker(Attacker);
 		}
 	}
 	APlayerCameraManager* Camera = Controller->PlayerCameraManager;
@@ -517,7 +545,20 @@ void UPDHealthComponent::ApplyLifeState()
 			Character->ReleaseBelongingsOnDeath();
 		}
 
-		if (!TryPlayDeathAnimation()) TryStartRagdoll();
+		if (Character->ShouldSkipDeathPresentation())
+		{
+			FreezeForSkippedDeathPresentation();
+		}
+		else if (!TryPlayDeathAnimation())
+		{
+			TryStartRagdoll();
+		}
+
+		// 튜토리얼에서 플레이어가 쓰러지면 잠시 뒤 로딩창과 함께 튜토리얼을 처음부터 다시 연다.
+		if (Character->HasAuthority() && Character->IsPlayerControlled() && UPDTutorialSubsystem::IsTutorialWorld(Character))
+		{
+			UPDTutorialSubsystem::RestartTutorialAfterDeath(Character);
+		}
 	}
 
 	BroadcastLifeStateChanged(PreviousState);
@@ -582,6 +623,37 @@ USkeletalMeshComponent* UPDHealthComponent::GetRagdollMesh() const
 	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(
 		RagdollMeshComponent.GetComponent(GetOwner()));
 	return IsValid(Mesh) && Mesh->GetOwner() == Character ? Mesh : nullptr;
+}
+
+void UPDHealthComponent::FreezeForSkippedDeathPresentation()
+{
+	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (!Character)
+	{
+		return;
+	}
+	// 사망 모션·래그돌 대신 그 자리에서 멈춘다. 다른 연출(엔딩 영상)이 화면을 덮을 때까지 몸이 넘어지지 않는다.
+	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->ClearAccumulatedForces();
+		Movement->DisableMovement();
+	}
+	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	TArray<USkeletalMeshComponent*> Meshes;
+	Character->GetComponents<USkeletalMeshComponent>(Meshes);
+	for (USkeletalMeshComponent* Mesh : Meshes)
+	{
+		if (!Mesh) continue;
+		if (UAnimInstance* Anim = Mesh->GetAnimInstance())
+		{
+			Anim->Montage_Pause(nullptr);
+		}
+		Mesh->bPauseAnims = true;
+	}
 }
 
 bool UPDHealthComponent::TryPlayDeathAnimation()

@@ -9,6 +9,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
 #include "EnvironmentQuery/EnvQuery.h"
 #include "EnvironmentQuery/EnvQueryManager.h"
 #include "EnvironmentQuery/EnvQueryTypes.h"
@@ -21,6 +23,9 @@ UPDHunterTrapComponent::UPDHunterTrapComponent()
 	TrapClass = APDHunterTrap::StaticClass();
 	static ConstructorHelpers::FObjectFinder<UEnvQuery> Query(TEXT("/Game/PADO/AI/EQS/EQS_HunterTrap.EQS_HunterTrap"));
 	TrapQuery = Query.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> ThrowAudio(
+		TEXT("/Game/PADO/Audio/Hunter/SW_HunterTrap_Throw.SW_HunterTrap_Throw"));
+	ThrowSound = ThrowAudio.Object;
 }
 
 void UPDHunterTrapComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -85,7 +90,37 @@ void UPDHunterTrapComponent::UpdateThrow(AActor* Target)
 	}
 	bReleased = false;
 	ThrowStartServerTime = Now;
+	PlayThrowSound();
 	GetOwner()->ForceNetUpdate();
+}
+
+void UPDHunterTrapComponent::OnRep_ThrowStartServerTime(const float PreviousThrowStartServerTime)
+{
+	// 0 → 시작 시각, 또는 한 번의 복제 사이에 새 투척으로 바뀐 경우만 소리를 낸다. 종료(0)는 무시한다.
+	if (ThrowStartServerTime > 0.0f && ThrowStartServerTime != PreviousThrowStartServerTime) PlayThrowSound();
+}
+
+void UPDHunterTrapComponent::PlayThrowSound()
+{
+	if (!ThrowSound || GetNetMode() == NM_DedicatedServer) return;
+	USoundAttenuation* Attenuation = ThrowSoundAttenuation;
+	if (!Attenuation)
+	{
+		if (!DefaultThrowSoundAttenuation)
+		{
+			DefaultThrowSoundAttenuation = NewObject<USoundAttenuation>(this);
+			FSoundAttenuationSettings& Settings = DefaultThrowSoundAttenuation->Attenuation;
+			Settings.bAttenuate = true;
+			Settings.bSpatialize = true;
+			Settings.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
+			Settings.AttenuationShape = EAttenuationShape::Sphere;
+			Settings.AttenuationShapeExtents = FVector(FMath::Max(0.0f, ThrowSoundInnerRadius), 0.0f, 0.0f);
+			Settings.FalloffDistance = FMath::Max(1.0f, ThrowSoundFalloffDistance);
+		}
+		Attenuation = DefaultThrowSoundAttenuation;
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, ThrowSound, GetThrowStart(), FRotator::ZeroRotator,
+		1.0f, 1.0f, 0.0f, Attenuation);
 }
 
 void UPDHunterTrapComponent::EndThrow()
@@ -133,6 +168,7 @@ bool UPDHunterTrapComponent::ReleaseTrap()
 	// 새 덫이 나간 뒤에 가장 오래된 미발동 덫을 제거한다. 제거는 다른 덫 제거와 같은 경로(EndPlay)로 복제·정리된다.
 	if (Replaced) Replaced->Destroy();
 	Traps.Add(Trap);
+	Hunter->PlayVoice(EPDHunterVoice::TrapThrow);
 	return true;
 }
 

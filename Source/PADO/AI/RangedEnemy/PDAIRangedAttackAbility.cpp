@@ -43,6 +43,12 @@ UPDAIRangedAttackAbility::UPDAIRangedAttackAbility()
 	Floor->AddKey(3000.0f, 1.25f);
 	Floor->AddKey(6000.0f, 1.8f);
 
+	// 바짝 붙은 거리는 짧게 끊어 쏘고 길게 쉰다. 붙기만 하면 쉬지 않고 쏟아붓지 않게 반격할 틈을 남긴다.
+	FPDAIFireCadence PointBlank;
+	PointBlank.MaxDistance = 300.0f;
+	PointBlank.ShotsPerBurst = FIntPoint(2, 4);
+	PointBlank.PauseSeconds = FVector2D(0.5, 1.0);
+	PointBlank.SemiAutoGapSeconds = FVector2D(0.12, 0.25);
 	FPDAIFireCadence Close;
 	Close.MaxDistance = 1000.0f;
 	Close.ShotsPerBurst = FIntPoint(4, 9);
@@ -58,7 +64,7 @@ UPDAIRangedAttackAbility::UPDAIRangedAttackAbility()
 	Far.ShotsPerBurst = FIntPoint(1, 2);
 	Far.PauseSeconds = FVector2D(0.6, 1.4);
 	Far.SemiAutoGapSeconds = FVector2D(0.3, 0.6);
-	Cadences = {Close, Mid, Far};
+	Cadences = {PointBlank, Close, Mid, Far};
 	SuppressCadence.MaxDistance = 100000.0f;
 	SuppressCadence.ShotsPerBurst = FIntPoint(2, 4);
 	SuppressCadence.PauseSeconds = FVector2D(0.8, 1.6);
@@ -335,6 +341,9 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	else if (AimingSince < 0.0) AimingSince = Now;
 	// 보이는 위협을 맞히려고 쏠 때는 총알이 실제로 닿는지(총구 앞 엄폐물 포함) 본다. 제압 사격(보이지 않는 곳)은 보지 않는다.
 	const bool bAimedShot = Target && Order.Mode != EPDRangedFireMode::HoldFire;
+	// 바짝 붙은 보이는 표적은 막쏘기: 몸이 덜 돌아도, 덜 겨눠도 쏜다. 사선·총구 막힘 검사는 그대로다.
+	const bool bPointBlank = bAimedShot && S.ThreatDistance <= PointBlankSnapDistance;
+	ActiveFacingToleranceDegrees = bPointBlank ? FMath::Max(PointBlankFacingToleranceDegrees, FireFacingToleranceDegrees) : FireFacingToleranceDegrees;
 	const bool bCheckShot = bAimedShot && IsSettledToFire(Enemy, Now);
 	Controller.SetShotCheckActive(bCheckShot);
 	if (bWantFire && bCheckShot && !PDAIShotReconstruction::CanShotReach(Enemy, *Target, LastAimPoint)) bWantFire = false;
@@ -342,7 +351,7 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 	if (bWantFire && !IsReadyToFire(Enemy, Now)) bWantFire = false;
 	// 아직 덜 겨눴으면 기다린다. 가까우면 덜 겨눠도 쏜다.
 	const float Threshold = FMath::Lerp(FireErrorThresholdNear, FireErrorThresholdFar, FMath::Clamp((Distance - 300.0f) / 3700.0f, 0.0f, 1.0f));
-	if (bWantFire && AimError > Threshold) bWantFire = false;
+	if (bWantFire && !bPointBlank && AimError > Threshold) bWantFire = false;
 
 	if (!bWantFire)
 	{
@@ -351,6 +360,8 @@ void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEne
 			Release();
 			BurstShotsRemaining = 0;
 			NextBurstTime = Now + FMath::FRandRange(0.1f, 0.3f);
+			// 끊긴 점사도 한 묶음이다. 다음 묶음은 새 부위를 겨눈다.
+			Controller.ReleaseFireBone();
 		}
 		return;
 	}
@@ -410,7 +421,7 @@ bool UPDAIRangedAttackAbility::IsFacingAim(const APDRangedEnemy& Enemy) const
 	const FVector AimDirection = LastAimDirection.GetSafeNormal2D();
 	if (Forward.IsNearlyZero() || AimDirection.IsNearlyZero()) return true;
 	const float FacingDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Forward, AimDirection), -1.0f, 1.0f)));
-	return FacingDegrees <= FireFacingToleranceDegrees;
+	return FacingDegrees <= ActiveFacingToleranceDegrees;
 }
 
 void UPDAIRangedAttackAbility::StartBurst(const float Distance, const bool bSuppress)
@@ -477,7 +488,7 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	const UPDWeaponMagazineComponent* Magazine = WeaponControlComponent.IsValid() ? WeaponControlComponent->GetHeldMagazine() : nullptr;
 	// 발사 알림은 탄약 소비보다 먼저 온다. 이 발로 탄창이 비면 묶음을 끝낸다.
 	const bool bEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
-	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
+	APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
 	const float Distance = Controller ? Controller->GetSituation().ThreatDistance : 1000.0f;
 	const bool bSuppress = Controller && Controller->GetFireOrder().Mode == EPDRangedFireMode::Suppress && !Controller->GetSituation().bThreatSpotted;
 	const FPDAIFireCadence& Cadence = bSuppress ? SuppressCadence : GetCadence(Distance);
@@ -485,6 +496,8 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	{
 		BurstShotsRemaining = 0;
 		NextBurstTime = Now + RandomIn(Cadence.PauseSeconds);
+		// 묶음이 끝났다. 부위를 바꾸면 조준점이 옮겨 가 오차가 오르는데, 쉬는 동안 그만큼 다시 겨눈다.
+		if (Controller) Controller->ReleaseFireBone();
 		// Press 안에서 나간 첫 발이면 Press가 끝난 뒤 놓는다.
 		if (bPressingTrigger) bReleaseAfterPress = true;
 		else Release();

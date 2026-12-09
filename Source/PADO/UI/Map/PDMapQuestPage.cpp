@@ -88,6 +88,9 @@ TArray<FPDMapQuestEntry> UPDMapQuestPage::BuildQuestEntries(const FPDServiceRunt
 		int32 Installed = 0, InstallTotal = 0;
 		bool bKnownInstallProgress = true;
 		for (const auto& Progress : Entry.Evaluation.Goals)
+			if (!Progress.bMaterial && !Progress.bMet && Quest->Objectives.IsValidIndex(Progress.DefinitionIndex))
+				for (const FName Target : Quest->Objectives[Progress.DefinitionIndex].Targets) Entry.ActiveTargets.AddUnique(Target);
+		for (const auto& Progress : Entry.Evaluation.Goals)
 		{
 			if (Id == APDCaveChargePoint::QuestId && !Progress.bMaterial
 				&& Quest->Objectives.IsValidIndex(Progress.DefinitionIndex)

@@ -133,6 +133,7 @@ void UPDHunterCombatComponent::LockAim(const float LockSeconds)
 	if (auto* AI = Cast<AAIController>(Hunter->GetController())) { AI->StopMovement(); AI->SetFocalPoint(AimPoint); }
 	Hunter->GetCharacterMovement()->StopMovementImmediately();
 	MulticastLockSound(ServerTime());
+	Hunter->PlayVoice(EPDHunterVoice::Lock);
 }
 bool UPDHunterCombatComponent::UpdateTrapShot(AActor& Target, const bool bVisible, const float AttackRange)
 {

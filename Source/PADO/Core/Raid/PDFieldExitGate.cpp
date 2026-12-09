@@ -6,6 +6,11 @@
 #include "Engine/World.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Net/UnrealNetwork.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace
 {
@@ -55,6 +60,17 @@ APDFieldExitGate::APDFieldExitGate()
 	Emitters = Mesh(TEXT("Emitters"), false, false);
 	TransferSurface = Mesh(TEXT("TransferSurface"), false, true);
 	TransferSurface->SetCastShadow(false);
+
+	// 탈출구 소리 기본값(2026-12-07 연결). 충전음은 5초로 자른 파일이다.
+	static ConstructorHelpers::FObjectFinder<USoundBase> PressAudio(
+		TEXT("/Game/PADO/Audio/ExitGate/SW_ExitConsole_Press.SW_ExitConsole_Press"));
+	ConsolePressSound = PressAudio.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> ChargingAudioAsset(
+		TEXT("/Game/PADO/Audio/ExitGate/SW_ExitGate_Charging.SW_ExitGate_Charging"));
+	ChargingSound = ChargingAudioAsset.Object;
+	static ConstructorHelpers::FObjectFinder<USoundBase> CompleteAudio(
+		TEXT("/Game/PADO/Audio/ExitGate/SW_ExitGate_ChargeComplete.SW_ExitGate_ChargeComplete"));
+	ChargeCompleteSound = CompleteAudio.Object;
 }
 
 void APDFieldExitGate::BeginPlay()
@@ -118,6 +134,34 @@ bool APDFieldExitGate::IsGateOpen() const
 	return ActivationTime >= 0.0 && Age >= Duration && Age < Duration + OpenDuration;
 }
 
+FPDFieldExitStatus APDFieldExitGate::GetStatus() const
+{
+	FPDFieldExitStatus Status;
+	if (ActivationTime < 0.0)
+	{
+		return Status;
+	}
+	const double Age = FMath::Max(0.0, GetServerTime() - ActivationTime);
+	const double Duration = GetActivationDuration();
+	if (Age < Duration)
+	{
+		Status.Phase = EPDFieldExitPhase::Charging;
+		Status.Remaining = static_cast<float>(Duration - Age);
+		Status.Duration = static_cast<float>(Duration);
+	}
+	else if (Age < Duration + OpenDuration)
+	{
+		Status.Phase = EPDFieldExitPhase::Open;
+		Status.Remaining = static_cast<float>(Duration + OpenDuration - Age);
+		Status.Duration = OpenDuration;
+	}
+	else
+	{
+		Status.Phase = EPDFieldExitPhase::Closing;
+	}
+	return Status;
+}
+
 float APDFieldExitGate::GetActivationDuration() const
 {
 	return FMath::Max(.1f, ActivationDuration);
@@ -129,7 +173,88 @@ void APDFieldExitGate::OnRep_ActivationTime()
 	if (ActivationTime < 0.0 && GetNetMode() != NM_DedicatedServer && HasActorBegunPlay())
 	{
 		UpdateMechanism(0.f, false);
+		StopChargingSound(ChargingFadeOutSeconds);
+		SoundActivationTime = -1.0;
 	}
+}
+
+void APDFieldExitGate::UpdateSounds(const double Age, const double Duration)
+{
+	// 연출 타임라인(5초)의 램프 충전 완료·전송면 열림 시각을 실제 충전 시간에 맞춘다.
+	const double FadeAt = Duration * (ChargeCompleteTime / AnimationTimelineDuration);
+	const double CompleteAt = Duration * (SurfaceStartTime / AnimationTimelineDuration);
+	// 늦게 받은 화면(관련성 진입 등)은 이 정도 지난 소리까지만 낸다.
+	constexpr double LateTolerance = .5;
+	if (ActivationTime != SoundActivationTime)
+	{
+		SoundActivationTime = ActivationTime;
+		StopChargingSound(0.f);
+		bChargingSoundStopped = Age >= FadeAt;
+		bChargeCompletePlayed = Age >= CompleteAt + LateTolerance;
+		if (Age < LateTolerance && ConsolePressSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, ConsolePressSound, PushCap->GetComponentLocation(),
+				FRotator::ZeroRotator, 1.f, 1.f, 0.f, GetSoundAttenuation());
+		}
+		if (!bChargingSoundStopped && ChargingSound)
+		{
+			// 늦게 받았으면 지난 만큼 건너뛰고 이어서 낸다. 문이 사라지면 함께 멈춘다.
+			ChargingAudio = UGameplayStatics::SpawnSoundAttached(ChargingSound, GateRoot, NAME_None,
+				ExtractionBox->GetRelativeLocation(), EAttachLocation::KeepRelativeOffset, true, 1.f, 1.f,
+				static_cast<float>(Age), GetSoundAttenuation());
+		}
+	}
+	if (!bChargingSoundStopped && Age >= FadeAt)
+	{
+		bChargingSoundStopped = true;
+		StopChargingSound(ChargingFadeOutSeconds);
+	}
+	if (!bChargeCompletePlayed && Age >= CompleteAt)
+	{
+		bChargeCompletePlayed = true;
+		if (ChargeCompleteSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, ChargeCompleteSound, ExtractionBox->GetComponentLocation(),
+				FRotator::ZeroRotator, 1.f, 1.f, 0.f, GetSoundAttenuation());
+		}
+	}
+}
+
+void APDFieldExitGate::StopChargingSound(const float FadeSeconds)
+{
+	if (!ChargingAudio)
+	{
+		return;
+	}
+	if (FadeSeconds > 0.f)
+	{
+		ChargingAudio->FadeOut(FadeSeconds, 0.f);
+	}
+	else
+	{
+		ChargingAudio->Stop();
+	}
+	ChargingAudio = nullptr;
+}
+
+USoundAttenuation* APDFieldExitGate::GetSoundAttenuation()
+{
+	if (SoundAttenuation)
+	{
+		return SoundAttenuation;
+	}
+	if (!DefaultSoundAttenuation)
+	{
+		DefaultSoundAttenuation = NewObject<USoundAttenuation>(this);
+		FSoundAttenuationSettings& Settings = DefaultSoundAttenuation->Attenuation;
+		Settings.bAttenuate = true;
+		Settings.bSpatialize = true;
+		Settings.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
+		Settings.AttenuationShape = EAttenuationShape::Sphere;
+		Settings.AttenuationShapeExtents = FVector(FMath::Max(0.f, SoundInnerRadius), 0.f, 0.f);
+		Settings.FalloffDistance = FMath::Max(1.f, SoundFalloffDistance);
+	}
+	return DefaultSoundAttenuation;
 }
 
 void APDFieldExitGate::Tick(const float DeltaSeconds)
@@ -151,6 +276,7 @@ void APDFieldExitGate::Tick(const float DeltaSeconds)
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		UpdateMechanism(PoseTime, bClosing);
+		UpdateSounds(Age, Duration);
 	}
 	if (!HasAuthority())
 	{
@@ -170,6 +296,22 @@ void APDFieldExitGate::Tick(const float DeltaSeconds)
 		OnRep_ActivationTime();
 		ForceNetUpdate();
 	}
+}
+
+void APDFieldExitGate::ApplyPreviewPose(const float Seconds, const float LampCharge)
+{
+	// 실제 가동 중에는 서버 시간 기준 연출이 우선한다.
+	if (ActivationTime >= 0.0 || !HasActorBegunPlay())
+	{
+		return;
+	}
+	UpdateMechanism(FMath::Clamp(Seconds, 0.f, ChargeCompleteTime), false);
+	Emitters->SetCustomPrimitiveDataFloat(0, FMath::Clamp(LampCharge, 0.f, 1.f));
+}
+
+float APDFieldExitGate::GetPreviewPoseEndTime()
+{
+	return ChargeCompleteTime;
 }
 
 void APDFieldExitGate::UpdateMechanism(const float Seconds, const bool bClosing)

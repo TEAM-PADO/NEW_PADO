@@ -25,32 +25,72 @@ void APDRangedEnemySpawnManager::BeginPlay()
 	if (GetNetMode() == NM_Client) return;
 	if (!EnemyClass || SpawnPoints.IsEmpty())
 		UE_LOG(LogTemp, Warning, TEXT("%s: EnemyClass와 SpawnPoints를 지정해야 원거리 적을 보충합니다."), *GetName());
-	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+	ResolvedTargetAliveCount = TargetAliveCount;
+	ResolvedMaxReplacements = MaxReplacements;
+	APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>();
+	FGuid RaidId;
+	int32 StartingPlayers = 0;
+	if (Raid && !Raid->TryGetRaidStartInfo(RaidId, StartingPlayers))
 	{
-		if (!It->GetHealthComponent()->IsDead()) Enemies.Add(*It);
+		Raid->OnRaidStarted().AddUObject(this, &ThisClass::HandleRaidStarted);
 	}
-	InitialSpawnsRemaining = FMath::Max(0, TargetAliveCount - Enemies.Num());
+	else
+	{
+		// 레이드 게임 상태가 없는 미리보기·검사 월드는 1인 기준이다.
+		HandleRaidStarted(RaidId, Raid ? StartingPlayers : 1);
+	}
 	GetWorldTimerManager().SetTimer(CheckTimer, this, &ThisClass::CheckPopulation,
 		FMath::Max(0.1f, CheckInterval), true);
+}
+
+void APDRangedEnemySpawnManager::HandleRaidStarted(const FGuid& RaidId, int32 StartingPlayers)
+{
+	const auto ByPlayers = [StartingPlayers](const TArray<int32>& Values, int32 Fallback)
+	{
+		return Values.IsValidIndex(StartingPlayers - 1) ? FMath::Max(0, Values[StartingPlayers - 1]) : Fallback;
+	};
+	ResolvedTargetAliveCount = ByPlayers(TargetAliveCountByPlayers, TargetAliveCount);
+	ResolvedMaxReplacements = ByPlayers(MaxReplacementsByPlayers, MaxReplacements);
+	bPopulationStarted = true;
 }
 
 void APDRangedEnemySpawnManager::EndPlay(const EEndPlayReason::Type Reason)
 {
 	GetWorldTimerManager().ClearTimer(CheckTimer);
+	if (APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr)
+	{
+		Raid->OnRaidStarted().RemoveAll(this);
+	}
 	// 이미 나온 적·시체는 지우지 않는다. 월드 종료는 엔진이 처리한다.
 	Super::EndPlay(Reason);
 }
 
 void APDRangedEnemySpawnManager::CheckPopulation()
 {
+	if (!bPopulationStarted) return;
 	const double Now = GetWorld()->GetTimeSeconds();
-	// 사망 확정·제거만 빈자리로 센다. 기절 중인 적과 시체를 혼동하지 않는다.
-	const int32 Removed = Enemies.RemoveAll([](const TWeakObjectPtr<APDRangedEnemy>& Enemy)
-		{ return !Enemy.IsValid() || Enemy->IsActorBeingDestroyed() || Enemy->GetHealthComponent()->IsDead(); });
-	for (int32 Index = 0; Index < Removed; ++Index) ReplacementTimes.Add(Now + RespawnDelay);
-	if (!bSpawningEnabled || !EnemyClass || Enemies.Num() >= TargetAliveCount) return;
+	if (!bEnemiesCollected)
+	{
+		// 시작 인원 조건에 맞지 않아 사라지는 배치 적은 이미 파괴 중이므로 세지 않는다.
+		for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsActorBeingDestroyed() && !It->GetHealthComponent()->IsDead()) Enemies.Add(*It);
+		}
+		InitialSpawnsRemaining = FMath::Max(0, ResolvedTargetAliveCount - Enemies.Num());
+		bEnemiesCollected = true;
+	}
+	// 사망 확정만 빈자리로 센다. 기절 중인 적과 시체를 혼동하지 않고, 죽지 않고 사라진 적은 보충하지 않는다.
+	int32 Deaths = 0;
+	Enemies.RemoveAll([&Deaths](const TWeakObjectPtr<APDRangedEnemy>& Enemy)
+	{
+		if (!Enemy.IsValid()) return true;
+		if (Enemy->GetHealthComponent()->IsDead()) { ++Deaths; return true; }
+		return Enemy->IsActorBeingDestroyed();
+	});
+	for (int32 Index = 0; Index < Deaths; ++Index) ReplacementTimes.Add(Now + RespawnDelay);
+	if (!bSpawningEnabled || !EnemyClass || Enemies.Num() >= ResolvedTargetAliveCount) return;
 	const bool bInitialSpawn = InitialSpawnsRemaining > 0;
-	if (!bInitialSpawn && (ReplacementCount >= MaxReplacements || ReplacementTimes.IsEmpty()
+	if (!bInitialSpawn && (ReplacementCount >= ResolvedMaxReplacements || ReplacementTimes.IsEmpty()
 		|| Now < ReplacementTimes[0])) return;
 
 	const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>();
