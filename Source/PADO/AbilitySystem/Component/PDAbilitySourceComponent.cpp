@@ -330,6 +330,21 @@ void UPDAbilitySourceComponent::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(UPDAbilitySourceComponent, BindingState);
 }
 
+void UPDAbilitySourceComponent::OnRep_BindingState()
+{
+	if (!BindingState.AbilityHandle.IsValid())
+	{
+		return;
+	}
+
+	if (UPDAbilitySystemComponent* AbilitySystem = GetGrantedAbilitySystem())
+	{
+		AbilitySystem->NotifyAbilitySourceReplicated(
+			BindingState.AbilityHandle,
+			this);
+	}
+}
+
 UPDAbilitySystemComponent* UPDAbilitySourceComponent::GetGrantedAbilitySystem() const
 {
 	if (IsValid(AuthorityGrantedAbilitySystem))

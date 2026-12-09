@@ -1962,6 +1962,95 @@ bool FPDFireActionScheduleTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDFireActionLateSourceTest,
+	"PADO.Item.Weapon.FireAction.LateSource",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionLateSourceTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+
+	// 소유 클라이언트에는 Spec과 활성화 알림이 무기 Actor보다 먼저 도착할 수 있다.
+	// 그동안 Spec의 SourceObject는 비어 있다. 그 순서를 한 머신에서 만든다.
+	FFireRig Rig;
+	if (!TestTrue(
+		TEXT("반자동 무기를 든다."),
+		Rig.SetUp([](UObject* Outer)
+		{
+			return MakeFireItemDefinition(Outer, 10, EPDFireMode::SemiAutomatic, 0.1f);
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	const FBoolProperty* RespectsRemoteEnd = FindFProperty<FBoolProperty>(
+		UGameplayAbility::StaticClass(),
+		TEXT("bServerRespectsRemoteAbilityCancellation"));
+	TestTrue(
+		TEXT("서버의 Fire Action은 소유 클라이언트의 종료 알림을 따라 끝나지 않는다."),
+		RespectsRemoteEnd &&
+		!RespectsRemoteEnd->GetPropertyValue_InContainer(GetDefault<UPDGA_FireAction>()));
+
+	UPDAbilitySystemComponent* AbilitySystem = Rig.Holder->GetPDAbilitySystemComponent();
+	UPDAbilitySourceComponent* Source = Rig.Weapon->GetAbilitySourceComponent();
+	AActor* AbilityOwner = AbilitySystem->GetOwnerActor();
+
+	// 서버가 켠 활성화를 걷어 내고 소유 클라이언트가 받은 Spec처럼 다시 부여한다.
+	// ASC 소유자가 권한이 아니면 Fire Action은 부여만으로 활성화하지 않는다.
+	TestTrue(TEXT("서버가 한 부여를 회수한다."), Source->Revoke(true));
+	AbilityOwner->SetRole(ROLE_AutonomousProxy);
+	const bool bGranted = Source->GrantToAbilitySystem(AbilitySystem);
+	const FGameplayAbilitySpecHandle Handle = Rig.GetAbilityHandle();
+	FGameplayAbilitySpec* Spec = AbilitySystem->FindAbilitySpecFromHandle(Handle);
+	if (!TestTrue(TEXT("소유 클라이언트의 Spec을 만든다."), bGranted && Spec))
+	{
+		AbilityOwner->SetRole(ROLE_Authority);
+		Rig.TearDown();
+		return false;
+	}
+	TestFalse(
+		TEXT("소유 클라이언트의 Spec은 활성화 알림을 받기 전에는 비활성이다."),
+		Spec->IsActive());
+
+	// 무기 Actor가 도착하기 전에 서버의 활성화 알림을 받는다.
+	Spec->SourceObject = nullptr;
+	AbilitySystem->ClientActivateAbilitySucceed_Implementation(Handle, FPredictionKey());
+
+	UPDGA_FireAction* FireAction = Rig.FindFireAction();
+	TestTrue(
+		TEXT("무기 Actor보다 활성화 알림이 먼저 와도 Fire Action이 끝나지 않는다."),
+		FireAction && FireAction->IsActive());
+
+	Rig.HeldItems->PressHeldItemUse();
+	TestEqual(TEXT("무기 Actor가 도착하기 전에는 쏘지 않는다."), Rig.ShotCount, 0);
+	Rig.HeldItems->ReleaseHeldItemUse();
+
+	// 무기 Actor가 도착하면 Source의 Binding 복제 알림이 불린다. 테스트 World에는
+	// 컨트롤러가 없어 권한이 있어야 조종하는 머신으로 보므로 권한을 먼저 되돌린다.
+	AbilityOwner->SetRole(ROLE_Authority);
+	UFunction* OnRepBinding = Source->FindFunction(TEXT("OnRep_BindingState"));
+	if (TestNotNull(TEXT("Source가 Binding 복제 알림을 받는다."), OnRepBinding))
+	{
+		Source->ProcessEvent(OnRepBinding, nullptr);
+	}
+
+	TestTrue(
+		TEXT("무기 Actor가 도착하면 Spec이 그 Source를 가리킨다."),
+		Spec->SourceObject.Get() == Source);
+	TestTrue(
+		TEXT("무기 Actor가 도착한 뒤에도 Fire Action은 활성이다."),
+		FireAction && FireAction->IsActive());
+
+	Rig.HeldItems->PressHeldItemUse();
+	TestEqual(TEXT("무기 Actor가 도착한 뒤에는 쏜다."), Rig.ShotCount, 1);
+	Rig.HeldItems->ReleaseHeldItemUse();
+
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDFireActionTriggerModesTest,
 	"PADO.Item.Weapon.FireAction.TriggerModes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
