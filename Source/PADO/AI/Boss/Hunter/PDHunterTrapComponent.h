@@ -4,6 +4,9 @@
 // - 상한에서는 가장 오래된 미발동 활성 덫을 교체한다. 새 덫이 실제로 생성된 뒤에 제거하고,
 //   비행·활성화 대기·속박 중인 덫은 교체하지 않는다(교체할 덫이 없으면 투척 보류)
 // - 후보: 사냥꾼 중심 Donut EQS. 투척 가능 시에만 비동기 조회한다
+// - 착지 실패: 쿨타임 대신 1.5초 뒤 다시 던진다(연속 2번까지, 넘으면 성공할 때까지 보통 쿨타임). 실패 지점 2m 안 후보는 20초 동안 쓰지 않는다
+// - 발밑 덫: 샷건 교전 뒤 이탈을 시작할 때 발밑에 1개를 떨어뜨린다. 투척 쿨타임과 무관하고 동작 없이 이동을 이어 간다.
+//   착지 판정·상한·교체 규칙은 던진 덫과 같다. 착지 실패는 투척 재시도(쿨타임 반환·실패 지점)에 세지 않는다
 // - 보스 사망·귀환 완료·레이드 종료 시 남은 덫과 속박 전체 정리
 // - 투척 시작 소리: 서버는 시작할 때, 클라이언트는 시작 시각 복제(OnRep)로 각자 재생한다
 #pragma once
@@ -33,6 +36,19 @@ public:
 	void UpdateThrow(AActor* Target);
 	/** 남은 덫을 모두 제거하고(각 덫이 속박을 푼다) 투척과 주기를 초기화한다. */
 	void ClearTraps();
+	/**
+	 * 서버. 던진 덫이 실제 착지 판정을 마치면 덫이 부른다. Location은 착지(실패면 충돌) 지점이다.
+	 * 실패면 쿨타임을 짧은 재투척 대기로 돌려주고(연속 상한까지) 그 지점 주변 후보를 잠시 뺀다. 성공이면 연속 실패 수를 지운다.
+	 */
+	void NotifyTrapLanded(bool bLanded, const FVector& Location);
+	/** 덫이 부르는 착지 알림. 발밑에 떨어뜨린 덫이면 투척 재시도 규칙에 세지 않는다. */
+	void NotifyTrapLanded(const APDHunterTrap& Trap, bool bLanded, const FVector& Location);
+	/**
+	 * 서버. 이탈을 시작할 때 부른다. 사냥꾼 발밑에 덫 1개를 떨어뜨린다(투척 쿨타임·투척 동작과 무관).
+	 * 상한이면 가장 오래된 미발동 활성 덫을 교체하고, 교체할 덫이 없거나 발밑 가까이 다른 덫이 있으면 놓지 않는다.
+	 * 착지 판정은 던진 덫과 같다(바닥이 안 맞으면 사라진다). 실제로 생성했으면 true.
+	 */
+	bool DropTrapAtFeet();
 
 	/** 투척 동작 중. 이동·공격은 이 동안 멈춘다. */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Trap")
@@ -76,10 +92,30 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
 	float WeaponReturnSeconds = 0.3f;
+	/** 착지에 실패하면 쿨타임(ThrowCooldown) 대신 이 시간 뒤 다시 던질 수 있다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Retry", meta=(ClampMin="0.0", Units="s"))
+	float LandingFailRetrySeconds = 1.5f;
+	/**
+	 * 연속 착지 실패 중 빠른 재투척으로 돌려줄 횟수. 넘으면 성공 착지가 나올 때까지 보통 쿨타임을 그대로 둔다.
+	 * 덫만 계속 던지는 것을 막는 상한이다. 0이면 돌려주지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Retry", meta=(ClampMin="0"))
+	int32 MaxLandingFailRetries = 2;
+	/** 착지 실패 지점에서 이 거리 안의 후보는 FailedSpotSeconds 동안 고르지 않는다(같은 곳에 다시 던지지 않는다). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Retry", meta=(ClampMin="0.0", Units="cm"))
+	float FailedSpotRadius = 200.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Retry", meta=(ClampMin="0.0", Units="s"))
+	float FailedSpotSeconds = 20.0f;
+	/** 발밑 덫: 이 거리 안에 다른 덫이 있으면 놓지 않는다(겹침 방지). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Drop", meta=(ClampMin="0.0", Units="cm"))
+	float DropMinSpacing = 200.0f;
+	/** 발밑 덫을 떨어뜨리는 처음 아래 방향 속도. 캡슐 중심에서 바닥까지 짧게 떨어진다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap|Drop", meta=(ClampMin="0.0", Units="cm/s"))
+	float DropSpeed = 400.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
 	float MinThrowDistance = 300.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
-	float MaxThrowDistance = 1500.0f;
+	float MaxThrowDistance = 2500.0f;
 	/** 플레이어 발밑·다른 덫과 이보다 가까운 후보는 쓰지 않는다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
 	float MinSpacing = 200.0f;
@@ -113,7 +149,11 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDHunterTrapThrowTest;
 	friend class FPDHunterTrapLandingTest;
+	friend class FPDHunterTrapLandingRetryTest;
 	friend class FPDHunterShotgunGateTest;
+	friend class FPDHunterTrapDropTest;
+	friend class FPDHunterChargeTest;
+	friend class FPDHunterHitAwarenessTest;
 #endif
 	void CancelQuery();
 	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);
@@ -136,6 +176,18 @@ private:
 	APDHunterTrap* FindReplaceableTrap() const;
 
 	TArray<TWeakObjectPtr<APDHunterTrap>> Traps;
+	/** 발밑에 떨어뜨렸고 아직 착지 알림이 오지 않은 덫. */
+	TArray<TWeakObjectPtr<APDHunterTrap>> DroppedTraps;
+	/** 성공 착지 없이 이어진 착지 실패 수. 빠른 재투척 상한에 쓴다. */
+	int32 ConsecutiveLandingFailures = 0;
+	struct FFailedSpot
+	{
+		FVector Location;
+		float ExpireTime;
+	};
+	/** 최근 착지 실패 지점. 만료 전에는 주변 후보를 고르지 않는다. */
+	TArray<FFailedSpot> FailedSpots;
+	bool IsNearFailedSpot(const FVector& Location) const;
 	/** 0이면 이번 교전의 첫 투척 시각을 아직 정하지 않았다. 서버 시각. */
 	float NextThrowTime = 0.0f;
 	/** 투척을 시작할 때 고른 후보 위치. 손에서 놓는 순간 다시 확인한다. */

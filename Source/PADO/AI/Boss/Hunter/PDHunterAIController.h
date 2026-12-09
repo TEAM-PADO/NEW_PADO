@@ -112,6 +112,9 @@ protected:
 	friend class FPDHunterStateTreeTransitionTest;
 	friend class FPDHunterTargetPriorityTest;
 	friend class FPDHunterSearchSweepTest;
+	friend class FPDHunterChargeTest;
+	friend class FPDHunterShotgunStrafeTest;
+	friend class FPDHunterHitAwarenessTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -322,6 +325,102 @@ private:
 	void UpdateRecoveryReposition();
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.0", Units="cm"))
 	float PreferredSniperDistance = 2000.0f;
+	/** 저격 사이 재배치 한 걸음 거리(최소~최대에서 무작위). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="150.0", Units="cm"))
+	float RepositionStepMin = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="150.0", Units="cm"))
+	float RepositionStepMax = 900.0f;
+	/** 재배치 방향: 표적 쪽에서 벌어지는 각도(0 = 표적 쪽, 90 = 바로 옆). 클수록 옆으로 크게 움직이고 다가가는 양은 준다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="0.0", ClampMax="90.0", Units="deg"))
+	float RepositionAngleMin = 60.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Reposition", meta=(ClampMin="0.0", ClampMax="90.0", Units="deg"))
+	float RepositionAngleMax = 90.0f;
+	/** 샷건 사격 중 원형 횡이동: 표적과의 거리를 이 범위로 맞추며 원을 따라 돈다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeMinRadius = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeMaxRadius = 800.0f;
+	/** 원을 따라 한 번에 가는 호 길이. 도착하면 같은 방향으로 다음 걸음을 간다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="100.0", Units="cm"))
+	float StrafeStepDistance = 300.0f;
+	/** 이 간격마다 도는 방향(좌우)을 무작위로 다시 고른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Strafe", meta=(ClampMin="0.1", Units="s"))
+	float StrafeTurnSeconds = 1.5f;
+	/** 샷건 단계 동안 표적 주위를 돈다. 샷건 단계가 끝나거나 이탈·돌진·덫 반응·투척이면 자기 이동만 멈춘다. */
+	void UpdateShotgunStrafe();
+	/** Feet에서 Center 둘레로 Sign(+1과 -1은 서로 반대 방향) 방향으로 한 걸음 뒤의 원 위 점(높이는 Feet). */
+	FVector GetStrafePoint(const FVector& Feet, const FVector& Center, float Sign) const;
+	/** 원형 횡이동 이동을 멈추고 상태를 비운다. */
+	void EndShotgunStrafe();
+	/**
+	 * 피격 시 이 시간 동안 시야각을 전방위(180°)로 넓힌다(약탈자 보스와 같은 방식). 뒤·옆의 탁 트인 곳에서 쏜 공격자를
+	 * 돌아보지 않고 바로 발견하고, 표적을 바꿀지는 기존 점수 규칙이 정한다. 공격자를 발견하면 바로 되돌린다. 0이면 끔. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Sight", meta=(ClampMin="0.0", Units="s"))
+	float HitAllAroundSightSeconds = 3.0f;
+	/** 수색 중 피격으로 수색 위치를 다시 잡을 때, 같은 표적의 새 위치가 기존 수색 위치와 이 거리 안이면 다시 잡지 않는다(펠릿·연사 중복 방지). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Sight", meta=(ClampMin="0.0", Units="cm"))
+	float HitSearchRedirectDistance = 300.0f;
+	/** 시간이 지났거나 공격자를 발견했으면 전방위 시야를 되돌린다. */
+	void UpdateAllAroundSight(const TArray<AActor*>& VisibleActors);
+	/** 시야 설정의 시야각을 전방위로 바꾸거나 되돌린다. 감지(ThreatMemory)는 이 설정을 판단마다 읽는다. */
+	void SetAllAroundSight(bool bEnabled);
+	/** 수색 중 피격: 공격자를 표적으로 삼고 피격 순간 위치부터 수색을 다시 시작한다. */
+	void RedirectSearchToAttacker(AActor& Attacker);
+	bool bAllAroundSight = false;
+	float AllAroundSightEndTime = 0.0f;
+	float SavedPeripheralVisionAngle = 75.0f;
+	TWeakObjectPtr<AActor> AllAroundAttacker;
+	FAIRequestID StrafeMoveRequestID = FAIRequestID::InvalidRequest;
+	float StrafeDirection = 1.0f;
+	float NextStrafeTurnTime = 0.0f;
+	float NextStrafeMoveTime = 0.0f;
+	/** 샷건 교전이 끝나면 대상에게서 PreferredSniperDistance 떨어진 자리로 이탈한다. 그 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.1"))
+	float DisengageSpeedMultiplier = 1.3f;
+	/** 이탈 이동이 이 시간을 넘으면 도착하지 못해도 끝내고 기존 추격·사격 규칙으로 돌아온다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat", meta=(ClampMin="0.1", Units="s"))
+	float DisengageMaxSeconds = 4.0f;
+	/** 이탈 중이면 끝 조건을 보고, 아니면 샷건 교전 종료 신호를 받아 이탈을 시작한다. */
+	void UpdateDisengage();
+	/** 이탈 자리를 찾아 이동을 시작한다. 자리가 없으면 이탈하지 않는다. */
+	bool BeginDisengage(const AActor& Target);
+	/** 이탈을 끝내고 속도를 돌린다. 남은 이탈 이동은 멈춘다. 이탈 중이 아니면 아무것도 하지 않는다. */
+	void EndDisengage();
+	/** 대상 반대쪽(좌우 90°까지)으로 대상에게서 PreferredSniperDistance 떨어진 자리 중 NavMesh 위이고 완전한 경로가 있는 첫 자리. */
+	bool FindDisengageGoal(const AActor& Target, FVector& OutGoal) const;
+	/** 걷기 속도에 이탈 배율을 곱하거나 되돌린다. 이동 속도 효과와 같은 비율 방식이라 그 효과를 지우지 않는다. */
+	void SetDisengageSpeed(bool bEnabled);
+	bool bDisengaging = false;
+	bool bDisengageSpeedApplied = false;
+	float DisengageEndTime = 0.0f;
+	FAIRequestID DisengageMoveRequestID = FAIRequestID::InvalidRequest;
+	/** 저격 뒤 돌진: 표적이 이 거리 안이고 보이며 완전한 경로가 있으면 후딜 재배치 대신 표적에게 달려간다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.0", Units="cm"))
+	float ChargeMaxDistance = 2500.0f;
+	/** 돌진 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.1"))
+	float ChargeSpeedMultiplier = 1.6f;
+	/** 돌진이 이 시간을 넘으면 끝낸다. 표적이 샷건 꺼내는 거리(ShotgunEquipRange) 안에 들어와도 끝낸다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Combat|Charge", meta=(ClampMin="0.1", Units="s"))
+	float ChargeMaxSeconds = 3.0f;
+	/** 돌진 중이면 끝 조건을 보고, 아니면 실제 저격 발사 신호를 받아 돌진을 시작한다. */
+	void UpdateCharge();
+	/** 경로 외의 돌진 시작 조건: 교전 중, 이탈·투척·덫 반응 아님, 현재 표적이 보이고 ShotgunEquipRange 밖 ChargeMaxDistance 안. */
+	bool CanCharge(const AActor& Target) const;
+	/** 표적까지 완전한 경로가 있으면 돌진 이동을 시작한다. */
+	bool BeginCharge(AActor& Target);
+	/** 경로 외의 돌진 끝 조건(이동 요청 교체는 UpdateCharge가 본다). */
+	bool ShouldEndCharge() const;
+	/** 돌진을 끝내고 속도를 돌린다. 남은 돌진 이동은 멈춘다. 돌진 중이 아니면 아무것도 하지 않는다. */
+	void EndCharge();
+	/** 걷기 속도에 돌진 배율을 곱하거나 되돌린다(이탈 속도와 같은 비율 방식). */
+	void SetChargeSpeed(bool bEnabled);
+	bool bCharging = false;
+	bool bChargeSpeedApplied = false;
+	float ChargeEndTime = 0.0f;
+	TWeakObjectPtr<AActor> ChargeTarget;
+	FAIRequestID ChargeMoveRequestID = FAIRequestID::InvalidRequest;
 	void BeginSearch();
 	void BeginReturn();
 	void FinishReturn();
