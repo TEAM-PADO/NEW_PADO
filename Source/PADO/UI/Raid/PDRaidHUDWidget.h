@@ -87,6 +87,9 @@ protected:
 	/** 가까운 아군 몸 위 상태 표식이다. Image_Downed(기절)와 Image_Dead(사망) 가운데 하나만 보인다. 가운데가 몸 위 점에 온다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts")
 	TSubclassOf<UUserWidget> AllyMarkerClass;
+	/** 견착 중 탄이 십자선이 가리키는 곳에 닿기 전에 가까운 엄폐물에 막힐 때, 막히는 곳에 띄우는 표식이다. 모양·색·크기는 이 WBP가 정하고 코드는 위치만 바꾼다. 가운데가 막히는 곳에 온다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts")
+	TSubclassOf<UUserWidget> ShotObstructionMarkerClass;
 	/** 나침반 아래 기절한 아군 표식이다. Text_Distance에 거리가 들어간다. 왼쪽 아이콘 가운데가 아군 방위에 온다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts")
 	TSubclassOf<UUserWidget> CompassDownedMarkerClass;
@@ -178,6 +181,9 @@ protected:
 	/** 한 화면에 그리는 적 표식 최대 개수. 싸우는 중인 적을 먼저, 그다음 가까운 적을 고른다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "1", ClampMax = "8"))
 	int32 EnemyMarkerMaxCount = 4;
+	/** 탄이 막히는 곳이 플레이어로부터 이 거리 안일 때만 탄 가림 표식을 띄운다. 0이면 띄우지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", Units = "cm"))
+	float ShotObstructionMarkerMaxDistance = 300.f;
 	/** 가동 전 탈출구의 콘솔 카드를 이 거리부터 보인다. 콘솔에 손이 닿으면 E 키가 붙는다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Field Exit", meta = (ClampMin = "0", Units = "cm"))
 	float FieldExitPreviewDistance = 1200.f;
@@ -366,6 +372,9 @@ private:
 	FReticleArm ReticleArms[8];
 	TWeakObjectPtr<UImage> CircularReticleImage;
 	float DisplayedReticleSpread = 0.f;
+	/** 탄이 막히는 곳의 화면 자리에 표식을 놓는다. bShow가 거짓이거나 그곳이 화면 밖이면 숨긴다. */
+	void RefreshShotObstructionMarker(bool bShow, const FVector& WorldLocation, const FGeometry& Geometry);
+	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> ShotObstructionMarkerWidgets;
 	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds = 0.f);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;

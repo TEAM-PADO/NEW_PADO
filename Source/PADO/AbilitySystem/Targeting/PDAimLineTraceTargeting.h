@@ -6,6 +6,9 @@
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PDAimLineTraceTargeting.generated.h"
 
+struct FCollisionObjectQueryParams;
+struct FCollisionQueryParams;
+
 UENUM(BlueprintType)
 enum class EPDAimTraceOrigin : uint8
 {
@@ -41,6 +44,17 @@ public:
 	/** 조준 단계, 이동 속도, 지원하는 무기의 연사 상태를 반영한 다음 발의 퍼짐 반각(도)이다. */
 	UFUNCTION(BlueprintPure, Category = "Trace|Spread")
 	float GetSpreadHalfAngleDegrees(const AActor* SourceActor) const;
+
+	/**
+	 * 지금 쏘면 탄이 화면 중앙이 가리키는 곳에 닿기 전에 막히는 곳을 찾는다.
+	 *
+	 * 화면 표시용이다. 발사 판정과 같은 선을 쓰되 탄 퍼짐은 넣지 않는다. 총구처럼 시점이
+	 * 아닌 곳에서 쏘는 조준 단계에서만 생긴다. 탄이 겨눈 곳까지 닿거나 대상에 먼저 맞으면
+	 * false다.
+	 */
+	bool FindShotObstruction(
+		const FPDActionTargetingContext& Context,
+		FHitResult& OutObstruction) const;
 
 	/** 아래 맵에 없는 조준 단계는 이 값을 쓴다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace")
@@ -130,23 +144,32 @@ private:
 	EPDAimTraceOrigin ResolveOriginForAimState(
 		const FPDActionTargetingContext& Context) const;
 
+	/** 탄을 막은 것이 대상인가. 아니면 가림이다. */
+	bool IsTargetHit(
+		const FHitResult& Hit,
+		const FCollisionObjectQueryParams& TargetObjects) const;
+
 	/**
 	 * 화면 중앙 방향에 퍼짐을 적용한 지점이다. 2단계 판정의 목표점이 된다.
 	 * OutViewStart는 시선 위에서 사수의 몸과 같은 깊이로 앞당긴 지점이다.
 	 * 시점이 사수의 몸(캡슐) 안이면(1인칭 조준 카메라) 앞당기지 않고 시점 그대로다.
+	 * bPreview는 실제 발사가 아닌 화면 표시용 조회다. 퍼짐을 넣지 않는다.
 	 */
 	bool ResolveAimPoint(
 		const FPDActionTargetingContext& Context,
 		const UWorld& World,
 		const FCollisionQueryParams& QueryParams,
+		bool bPreview,
 		FVector& OutViewStart,
 		FRotator& OutAimRotation,
 		FVector& OutAimPoint) const;
 
+	/** bPreview면 퍼짐을 넣지 않고, 매 프레임 부르므로 소켓이 없어도 로그를 남기지 않는다. */
 	bool ResolveTrace(
 		const FPDActionTargetingContext& Context,
 		const UWorld& World,
 		const FCollisionQueryParams& QueryParams,
+		bool bPreview,
 		FVector& OutStart,
 		FVector& OutEnd) const;
 };

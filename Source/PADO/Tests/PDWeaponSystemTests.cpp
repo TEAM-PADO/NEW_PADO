@@ -5092,6 +5092,106 @@ bool FPDAimTraceViewInsideBodyTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDAimTraceShotObstructionTest,
+	"PADO.Item.Weapon.ShotResult.ObstructionBeforeAimPoint",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAimTraceShotObstructionTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("총구 소켓이 있는 총과 사수를 준비한다."), Rig.SetUp([](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, 0.2f);
+		UPDAimLineTraceTargeting* Trace = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+		// 견착은 총구에서, 조준은 시점에서 쏜다. 표시와 실제 발사를 비교하려고 퍼짐을 끈다.
+		Trace->OriginByAimState.Add(EPDAimState::Shouldered, EPDAimTraceOrigin::ItemSocket);
+		Trace->TraceDistance = 2000.0f;
+		Trace->ShoulderedSpreadHalfAngle = 0.0f;
+		Trace->AimingSpreadHalfAngle = 0.0f;
+		Weapon->UseAction->ActionTargeting = Trace;
+		UStaticMeshSocket* Muzzle = NewObject<UStaticMeshSocket>(Weapon->Presentation.StaticMesh);
+		Muzzle->SocketName = TEXT("Muzzle");
+		Muzzle->RelativeLocation = FVector(60.0f, 0.0f, 0.0f);
+		Weapon->Presentation.StaticMesh->Sockets.Add(Muzzle);
+		return Weapon;
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UPDAimLineTraceTargeting* Targeting = CastChecked<UPDAimLineTraceTargeting>(
+		Rig.Weapon->GetItemDefinition()->UseAction->ActionTargeting);
+
+	FVector Eye;
+	FRotator EyeRotation;
+	PDViewPoint::GetActorViewPoint(*Rig.Holder, Eye, EyeRotation);
+	const FRotationMatrix EyeAxes(EyeRotation);
+	const FVector Forward = EyeAxes.GetScaledAxis(EAxis::X);
+
+	// 총을 시선 오른쪽 아래에 시선과 나란히 둔다. 총구는 시선에서 벗어나 있다.
+	UMeshComponent* Mesh = Rig.Weapon->GetItemMesh();
+	Mesh->SetWorldLocationAndRotation(
+		Eye + EyeAxes.GetScaledAxis(EAxis::Y) * 20.0f - EyeAxes.GetScaledAxis(EAxis::Z) * 15.0f,
+		EyeRotation);
+	const FVector Muzzle = Mesh->GetSocketLocation(TEXT("Muzzle"));
+	TestTrue(TEXT("총구는 시점보다 앞에 있다."), FVector::DotProduct(Muzzle - Eye, Forward) > 30.0);
+
+	const auto SpawnBox = [&Rig, &EyeRotation](const FVector& Location, const FVector& Extent)
+	{
+		AActor* Actor = Rig.World->SpawnActor<AActor>();
+		UBoxComponent* Box = NewObject<UBoxComponent>(Actor);
+		Actor->SetRootComponent(Box);
+		Box->SetBoxExtent(Extent);
+		Box->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		Box->RegisterComponent();
+		Box->SetWorldLocationAndRotation(Location, EyeRotation);
+		return Box;
+	};
+
+	// 시선 앞 8m에 겨눌 벽을 세운다. 벽 두께의 절반이 5cm라 조준점은 795cm 앞이다.
+	SpawnBox(Eye + Forward * 800.0f, FVector(5.0f, 400.0f, 400.0f));
+	const FVector AimPoint = Eye + Forward * 795.0f;
+
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Rig.Holder;
+	Context.SourceObject = Rig.Weapon->GetAbilitySourceComponent();
+	FHitResult Obstruction;
+	TestFalse(TEXT("탄이 겨눈 벽까지 닿으면 가림이 아니다."), Targeting->FindShotObstruction(Context, Obstruction));
+
+	// 총구에서 조준점으로 가는 선 위 1m 지점에 작은 엄폐물을 둔다. 시선은 막지 않는다.
+	const FVector CoverPoint = Muzzle + (AimPoint - Muzzle).GetSafeNormal() * 100.0f;
+	TestTrue(TEXT("엄폐물은 시선에서 떨어져 있다."), FMath::PointDistToLine(CoverPoint, Forward, Eye) > 12.0f);
+	UBoxComponent* Cover = SpawnBox(CoverPoint, FVector(4.0f));
+	if (TestTrue(TEXT("총구와 조준점 사이의 엄폐물을 가림으로 찾는다."), Targeting->FindShotObstruction(Context, Obstruction)))
+	{
+		TestTrue(TEXT("탄을 막은 것은 그 엄폐물이다."), Obstruction.GetComponent() == Cover);
+		TestTrue(TEXT("막힌 곳은 엄폐물 표면이다."), FVector::Dist(Obstruction.ImpactPoint, CoverPoint) < 8.0);
+
+		FPDActionTargetingResult Shot;
+		Targeting->GatherTargets(Context, Shot);
+		TestTrue(TEXT("실제 발사도 같은 엄폐물에서 멈춘다."), Shot.ShotResult.GetComponent() == Cover);
+		TestTrue(TEXT("표시한 곳과 실제 탄착이 같다."), Shot.ShotResult.ImpactPoint.Equals(Obstruction.ImpactPoint, 0.1));
+	}
+
+	Rig.Holder->SetAimState(EPDAimState::Aiming);
+	TestEqual(TEXT("조준한다."), Rig.Holder->GetAimState(), EPDAimState::Aiming);
+	TestFalse(TEXT("시점에서 쏘는 조준 단계에는 가림이 없다."), Targeting->FindShotObstruction(Context, Obstruction));
+	Rig.Holder->SetAimState(EPDAimState::Shouldered);
+
+	Cover->SetCollisionProfileName(TEXT("CharacterMesh"));
+	TestFalse(TEXT("대상에 먼저 맞으면 가림이 아니라 명중이다."), Targeting->FindShotObstruction(Context, Obstruction));
+	Cover->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	TestTrue(TEXT("대상이 아니면 다시 가림이다."), Targeting->FindShotObstruction(Context, Obstruction));
+
+	Targeting->bRequireUnobstructedPath = false;
+	TestFalse(TEXT("가림을 보지 않는 설정이면 탄이 지나가므로 가림이 없다."), Targeting->FindShotObstruction(Context, Obstruction));
+
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDReloadLeavesAimingTest,
 	"PADO.Item.Weapon.Aim.ReloadLeavesAiming",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
