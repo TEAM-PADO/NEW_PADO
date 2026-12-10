@@ -53,6 +53,13 @@ public:
 	bool HandleSkipInputDown(const FKey& Key, bool bRepeat);
 	bool HandleSkipInputUp(const FKey& Key);
 	static bool IsConsoleKey(const FKey& Key);
+	/** Alt·Windows(Command) 키입니다. 알트탭 등 조합에 쓰이므로 삼키되 건너뛰기·빨리감기 입력으로는 세지 않습니다. */
+	static bool IsModifierKey(const FKey& Key);
+	/**
+	 * 게임 창이 포커스를 잃거나 되찾을 때(알트탭 등) 호출합니다. 엔딩 중에만 Slate 이벤트에 묶여 있습니다.
+	 * 잃으면 누름 상태(빨리감기·SKIP 게이지)를 풀고, 되찾으면 멈춘 영상을 다시 재생하고 배속을 다시 맞춥니다.
+	 */
+	void HandleApplicationActivationChanged(bool bAppActive);
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Ending")
 	float GetSkipProgress() const;
@@ -122,6 +129,15 @@ private:
 	void PublishSkipProgress(bool bForce);
 	/** 화면이 바뀐 뒤에도 보스 사망음·전투음이 영상 위로 들리지 않게 월드 소리를 멈춥니다. UI 소리(영상 소리)는 남깁니다. */
 	void StopWorldSounds();
+	void BindApplicationActivation();
+	void UnbindApplicationActivation();
+	/** 크레딧 빨리감기(실제 배속 1 초과) 동안 영상 소리를 짧게 페이드해 끄고, 1배속으로 돌아오면 다시 켭니다. */
+	void UpdateMovieAudio(float DeltaSeconds);
+	/** 1배속 재생 중 재생 시간이 오래 멈추면 현재 위치로 탐색 후 다시 재생을 한 번 시도합니다. */
+	void UpdateStallWatch(float DeltaSeconds);
+	/** 첫 영상 프레임이 들어오기 전에는 MovieImage를 숨겨 빈(초기화 안 된) 텍스처가 보이지 않게 합니다. */
+	void UpdateMovieReveal();
+	void TickVideoFrameStats(float DeltaSeconds);
 
 	UFUNCTION()
 	void HandleMovieEnded();
@@ -179,4 +195,19 @@ private:
 	bool bSeekFastForward = false;
 	float SeekFastForwardAccum = 0.f;
 	bool bLastPublishedFastForward = false;
+
+	FDelegateHandle ActivationHandle;
+	/** 영상 소리 볼륨 배율(페이드 중간값 포함)입니다. */
+	float MovieVolume = 1.f;
+	bool bMovieAudioMuted = false;
+	/** 첫 영상 프레임이 들어와 MovieImage를 보이게 했는지입니다. */
+	bool bMovieRevealed = false;
+	FTimespan LastObservedMovieTime;
+	float StallSeconds = 0.f;
+	/** 배속을 바꾼 뒤 1배속에서 재생 시간이 한 번 움직여야 정지 감시를 시작합니다(직후의 낡은 시간으로 되감지 않게). */
+	bool bStallWatchArmed = false;
+	bool bStallRecoveryTried = false;
+	/** 개발 빌드 진단: 화면에 실제로 넘어간 영상 프레임 수를 셉니다. */
+	TSharedPtr<class FPDEndingVideoFrameCounter, ESPMode::ThreadSafe> VideoFrameCounter;
+	float VideoFrameStatSeconds = 0.f;
 };

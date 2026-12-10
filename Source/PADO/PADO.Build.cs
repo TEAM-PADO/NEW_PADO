@@ -34,7 +34,7 @@ public class PADO : ModuleRules
 		});
 
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json", "LevelSequence", "MovieScene", "MovieSceneTracks", "ImageCore", "MediaAssets", "AudioMixer" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json", "LevelSequence", "MovieScene", "MovieSceneTracks", "ImageCore", "MediaAssets", "MediaUtils", "Media", "AudioMixer" });
 
 		// Tutorial: 부서지는 오브젝트(APDBreakableActor)의 지오메트리 컬렉션 조각
 		PrivateDependencyModuleNames.Add("GeometryCollectionEngine");

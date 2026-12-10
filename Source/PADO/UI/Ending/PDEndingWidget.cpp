@@ -21,8 +21,13 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "FileMediaSource.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "IMediaTextureSample.h"
 #include "MediaPlayer.h"
+#include "MediaPlayerFacade.h"
+#include "MediaSampleSink.h"
 #include "MediaSoundComponent.h"
 #include "MediaSource.h"
 #include "MediaTexture.h"
@@ -39,7 +44,20 @@ namespace PDEndingWidget
 	constexpr float MovieHardLimit = 600.f;
 	/** 배속을 지원하지 않는 플레이어에서 탐색 방식 빨리감기를 하는 간격(초)입니다. */
 	constexpr float SeekFastForwardInterval = 0.25f;
+	/** 빨리감기 중 영상 소리를 끄고 켤 때의 페이드 시간(초)입니다. 뚝 끊기는 소리를 막습니다. */
+	constexpr float MovieAudioFadeSeconds = 0.2f;
+	/** 1배속 재생 중 재생 시간이 이만큼(초) 멈추면 정지로 보고 다시 재생을 시도합니다. */
+	constexpr float StallSeconds = 2.f;
+	/** 첫 프레임 정보가 오지 않아도 재생 시작 뒤 이 시간(초)이 지나면 영상 이미지를 보입니다. */
+	constexpr float RevealFallbackSeconds = 1.f;
 	const FVector2D MovieSize(1920.f, 1080.f);
+
+#if !UE_BUILD_SHIPPING
+	/** 개발용: 켜고 엔딩/크레딧 영상을 열면 화면으로 넘어간 영상 프레임 수를 1초마다 로그로 남깁니다. */
+	static TAutoConsoleVariable<bool> CVarLogVideoFrames(
+		TEXT("PD.Ending.LogVideoFrames"), false,
+		TEXT("엔딩·크레딧 영상이 화면으로 넘긴 프레임 수(초당)와 배속을 1초마다 로그로 남깁니다. 영상을 열 때 켜져 있어야 합니다."));
+#endif
 
 	FSlateFontInfo MakeFont(const UWidget* Widget, const int32 Size, const FName Typeface)
 	{
@@ -53,6 +71,34 @@ namespace PDEndingWidget
 		return Font;
 	}
 }
+
+/**
+ * 개발 빌드 진단용 영상 샘플 싱크입니다. 플레이어가 화면(텍스처)에 내보내는 영상 샘플을 받는 즉시 세고 버립니다.
+ * 샘플을 붙잡지 않으므로 디코더 샘플 풀을 막지 않습니다.
+ */
+class FPDEndingVideoFrameCounter : public FMediaTextureSampleSink
+{
+public:
+	virtual bool Enqueue(const TSharedRef<IMediaTextureSample, ESPMode::ThreadSafe>& Sample) override
+	{
+		const int64 Ticks = Sample->GetTime().GetTime().GetTicks();
+		Delivered.IncrementExchange();
+		if (LastTicks.Exchange(Ticks) != Ticks)
+		{
+			Distinct.IncrementExchange();
+		}
+		return true;
+	}
+	virtual int32 Num() const override { return 0; }
+	virtual void RequestFlush() override { FlushCount.IncrementExchange(); }
+	virtual uint32 GetFlushCount() const override { return FlushCount.Load(); }
+
+	TAtomic<int32> Delivered{0};
+	TAtomic<int32> Distinct{0};
+	TAtomic<int64> LastTicks{MIN_int64};
+	TAtomic<uint32> FlushCount{0};
+};
+
 
 UPDEndingWidget::UPDEndingWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -201,6 +247,7 @@ void UPDEndingWidget::StartEnding()
 	}
 	GetDefault<UPDEndingSettings>()->LoadCreditLines(CreditLines);
 	StopWorldSounds();
+	BindApplicationActivation();
 	EnterMovie();
 	PublishSkipProgress(true);
 }
@@ -253,6 +300,13 @@ bool UPDEndingWidget::OpenMedia(UMediaSource* Source)
 	AppliedRate = 1.f;
 	bSeekFastForward = false;
 	SeekFastForwardAccum = 0.f;
+	MovieVolume = 1.f;
+	bMovieAudioMuted = false;
+	bMovieRevealed = false;
+	LastObservedMovieTime = FTimespan::Zero();
+	StallSeconds = 0.f;
+	bStallWatchArmed = false;
+	bStallRecoveryTried = false;
 
 	MediaPlayer = NewObject<UMediaPlayer>(this);
 	MediaPlayer->PlayOnOpen = true;
@@ -261,10 +315,20 @@ bool UPDEndingWidget::OpenMedia(UMediaSource* Source)
 	MediaPlayer->OnMediaOpenFailed.AddDynamic(this, &ThisClass::HandleMovieOpenFailed);
 
 	MediaTexture = NewObject<UMediaTexture>(this);
-	MediaTexture->AutoClear = true;
+	/** 배속 전환·포커스 변화로 잠깐 새 프레임이 없을 때 검게 지우지 않고 마지막 프레임을 유지합니다. */
+	MediaTexture->AutoClear = false;
 	MediaTexture->ClearColor = FLinearColor::Black;
 	MediaTexture->SetMediaPlayer(MediaPlayer);
 	MediaTexture->UpdateResource();
+
+#if !UE_BUILD_SHIPPING
+	VideoFrameStatSeconds = 0.f;
+	if (PDEndingWidget::CVarLogVideoFrames.GetValueOnGameThread())
+	{
+		VideoFrameCounter = MakeShared<FPDEndingVideoFrameCounter, ESPMode::ThreadSafe>();
+		MediaPlayer->GetPlayerFacade()->AddVideoSampleSink(VideoFrameCounter.ToSharedRef());
+	}
+#endif
 
 	if (MovieImage)
 	{
@@ -272,7 +336,8 @@ bool UPDEndingWidget::OpenMedia(UMediaSource* Source)
 		Brush.SetResourceObject(MediaTexture);
 		Brush.ImageSize = PDEndingWidget::MovieSize;
 		MovieImage->SetBrush(Brush);
-		MovieImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+		/** 첫 프레임이 들어오면 UpdateMovieReveal이 보이게 합니다(그 전에는 뒤의 검은 배경). */
+		MovieImage->SetVisibility(ESlateVisibility::Hidden);
 	}
 
 	if (APlayerController* Owner = GetOwningPlayer())
@@ -300,6 +365,8 @@ void UPDEndingWidget::StopMovie()
 		MediaPlayer->OnMediaOpenFailed.RemoveAll(this);
 		MediaPlayer->Close();
 	}
+	/** 싱크는 약한 참조로 등록되므로 놓기만 하면 플레이어에서 빠집니다. */
+	VideoFrameCounter.Reset();
 	if (MediaSound)
 	{
 		MediaSound->Stop();
@@ -458,6 +525,13 @@ void UPDEndingWidget::NativeTick(const FGeometry& MyGeometry, const float InDelt
 	{
 		UpdateCreditsRate(InDeltaTime);
 	}
+	if (bPlayingMedia && (Stage == EStage::Movie || Stage == EStage::Credits))
+	{
+		UpdateMovieReveal();
+		UpdateMovieAudio(InDeltaTime);
+		UpdateStallWatch(InDeltaTime);
+		TickVideoFrameStats(InDeltaTime);
+	}
 	if (Stage == EStage::Credits && !bCreditsMovie && CreditsBox)
 	{
 		const float Height = MyGeometry.GetLocalSize().Y;
@@ -519,6 +593,11 @@ void UPDEndingWidget::UpdateCreditsRate(const float DeltaSeconds)
 		SeekFastForwardAccum = 0.f;
 		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: credits rate wanted=%.2f applied=%.2f seek=%d"), Wanted, AppliedRate, bSeekFastForward);
 		if (bSeekFastForward) AppliedRate = Wanted;
+		/** 배속을 바꾼 직후의 재생 시간은 낡을 수 있으므로 정지 감시를 처음부터 다시 잡습니다. */
+		LastObservedMovieTime = MediaPlayer->GetTime();
+		StallSeconds = 0.f;
+		bStallWatchArmed = false;
+		bStallRecoveryTried = false;
 	}
 	if (bSeekFastForward)
 	{
@@ -650,6 +729,157 @@ void UPDEndingWidget::StopWorldSounds()
 	}
 }
 
+void UPDEndingWidget::BindApplicationActivation()
+{
+	if (ActivationHandle.IsValid() || !FSlateApplication::IsInitialized())
+	{
+		return;
+	}
+	ActivationHandle = FSlateApplication::Get().OnApplicationActivationStateChanged().AddUObject(this, &ThisClass::HandleApplicationActivationChanged);
+}
+
+void UPDEndingWidget::UnbindApplicationActivation()
+{
+	if (ActivationHandle.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().OnApplicationActivationStateChanged().Remove(ActivationHandle);
+	}
+	ActivationHandle.Reset();
+}
+
+void UPDEndingWidget::HandleApplicationActivationChanged(const bool bAppActive)
+{
+	if (Stage == EStage::None)
+	{
+		return;
+	}
+	if (!bAppActive)
+	{
+		/** 알트탭 중의 키 뗌은 들어오지 않으므로 누름 상태를 모두 풀어 빨리감기·SKIP 게이지가 붙어 있지 않게 합니다. */
+		const int32 HeldCount = HeldKeys.Num();
+		HeldKeys.Reset();
+		HoldSeconds = 0.f;
+		bRequireRelease = false;
+		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: app deactivated (stage %d, released %d held keys)"), static_cast<int32>(Stage), HeldCount);
+		RefreshSkipHint();
+		PublishSkipProgress(true);
+		return;
+	}
+
+	bool bResumed = false;
+	if (bPlayingMedia && MediaPlayer && bMovieStarted && !MediaPlayer->IsPlaying() && !MediaPlayer->IsPreparing() && !MediaPlayer->IsBuffering())
+	{
+		const FTimespan Duration = MediaPlayer->GetDuration();
+		if (Duration <= FTimespan::Zero() || MediaPlayer->GetTime() < Duration - FTimespan::FromMilliseconds(200))
+		{
+			bResumed = MediaPlayer->Play();
+		}
+	}
+	if (Stage == EStage::Credits && bCreditsMovie)
+	{
+		/** 다음 Tick에서 지금 누름 상태(대개 1배속)에 맞는 배속을 플레이어에 다시 적용합니다. */
+		RequestedRate = 0.f;
+	}
+	if (MediaPlayer)
+	{
+		LastObservedMovieTime = MediaPlayer->GetTime();
+	}
+	StallSeconds = 0.f;
+	bStallWatchArmed = false;
+	bStallRecoveryTried = false;
+	UE_LOG(LogPDUI, Display, TEXT("PD.Ending: app activated (stage %d, playing=%d, resumed=%d)"), static_cast<int32>(Stage),
+		MediaPlayer && MediaPlayer->IsPlaying(), bResumed);
+}
+
+void UPDEndingWidget::UpdateMovieReveal()
+{
+	if (bMovieRevealed || !MovieImage)
+	{
+		return;
+	}
+	const bool bHasFrame = MediaTexture && MediaTexture->GetWidth() > 0;
+	if (bHasFrame || (bMovieStarted && MovieWatchdog > PDEndingWidget::RevealFallbackSeconds))
+	{
+		bMovieRevealed = true;
+		MovieImage->SetVisibility(ESlateVisibility::HitTestInvisible);
+		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: video shown (first frame=%d, after %.2fs)"), bHasFrame, MovieWatchdog);
+	}
+}
+
+void UPDEndingWidget::UpdateMovieAudio(const float DeltaSeconds)
+{
+	if (!MediaSound)
+	{
+		return;
+	}
+	const bool bMute = Stage == EStage::Credits && bCreditsMovie && AppliedRate > 1.01f;
+	if (bMute != bMovieAudioMuted)
+	{
+		bMovieAudioMuted = bMute;
+		UE_LOG(LogPDUI, Display, TEXT("PD.Ending: credits audio %s (rate=%.2f)"), bMute ? TEXT("fading out") : TEXT("fading in"), AppliedRate);
+	}
+	const float Target = bMute ? 0.f : 1.f;
+	if (MovieVolume != Target)
+	{
+		MovieVolume = FMath::FInterpConstantTo(MovieVolume, Target, DeltaSeconds, 1.f / PDEndingWidget::MovieAudioFadeSeconds);
+		MediaSound->SetVolumeMultiplier(MovieVolume);
+	}
+}
+
+void UPDEndingWidget::UpdateStallWatch(const float DeltaSeconds)
+{
+	/** 빨리감기 중에는 플레이어가 재생 시간을 갱신하지 않을 수 있어 감시하지 않습니다. */
+	if (!MediaPlayer || !bMovieStarted || AppliedRate > 1.01f || bSeekFastForward || !MediaPlayer->IsPlaying())
+	{
+		StallSeconds = 0.f;
+		return;
+	}
+	const FTimespan Now = MediaPlayer->GetTime();
+	if (Now != LastObservedMovieTime)
+	{
+		LastObservedMovieTime = Now;
+		StallSeconds = 0.f;
+		bStallWatchArmed = true;
+		bStallRecoveryTried = false;
+		return;
+	}
+	if (!bStallWatchArmed || bStallRecoveryTried)
+	{
+		return;
+	}
+	StallSeconds += DeltaSeconds;
+	if (StallSeconds > PDEndingWidget::StallSeconds)
+	{
+		bStallRecoveryTried = true;
+		UE_LOG(LogPDUI, Warning, TEXT("PD.Ending: playback stalled at %.2fs for %.1fs; seeking there and resuming"), Now.GetTotalSeconds(), StallSeconds);
+		MediaPlayer->Seek(Now);
+		MediaPlayer->Play();
+	}
+}
+
+void UPDEndingWidget::TickVideoFrameStats(const float DeltaSeconds)
+{
+#if !UE_BUILD_SHIPPING
+	if (!VideoFrameCounter.IsValid())
+	{
+		return;
+	}
+	VideoFrameStatSeconds += DeltaSeconds;
+	if (VideoFrameStatSeconds < 1.f)
+	{
+		return;
+	}
+	const int32 Delivered = VideoFrameCounter->Delivered.Exchange(0);
+	const int32 Distinct = VideoFrameCounter->Distinct.Exchange(0);
+	const int64 LastTicks = VideoFrameCounter->LastTicks.Load();
+	UE_LOG(LogPDUI, Display, TEXT("PD.Ending: video frames stage=%d rate=%.2f delivered=%.1f/s distinct=%.1f/s sample=%.2fs player=%.2fs flushes=%u"),
+		static_cast<int32>(Stage), AppliedRate, Delivered / VideoFrameStatSeconds, Distinct / VideoFrameStatSeconds,
+		LastTicks == MIN_int64 ? -1.0 : FTimespan(LastTicks).GetTotalSeconds(), MediaPlayer ? MediaPlayer->GetTime().GetTotalSeconds() : -1.0,
+		VideoFrameCounter->FlushCount.Load());
+	VideoFrameStatSeconds = 0.f;
+#endif
+}
+
 bool UPDEndingWidget::IsConsoleKey(const FKey& Key)
 {
 	if (Key == EKeys::Tilde) return true;
@@ -660,9 +890,16 @@ bool UPDEndingWidget::IsConsoleKey(const FKey& Key)
 	return false;
 }
 
+bool UPDEndingWidget::IsModifierKey(const FKey& Key)
+{
+	return Key == EKeys::LeftAlt || Key == EKeys::RightAlt || Key == EKeys::LeftCommand || Key == EKeys::RightCommand;
+}
+
 bool UPDEndingWidget::HandleSkipInputDown(const FKey& Key, const bool bRepeat)
 {
 	if (IsConsoleKey(Key)) return false;
+	/** 알트탭 때 Alt 뗌은 포커스를 잃어 들어오지 않으므로 조합키는 누름으로 세지 않습니다(삼키기만 합니다). */
+	if (IsModifierKey(Key)) return true;
 	if (!bRepeat) HeldKeys.Add(Key);
 	return true;
 }
@@ -670,6 +907,7 @@ bool UPDEndingWidget::HandleSkipInputDown(const FKey& Key, const bool bRepeat)
 bool UPDEndingWidget::HandleSkipInputUp(const FKey& Key)
 {
 	if (IsConsoleKey(Key)) return false;
+	if (IsModifierKey(Key)) return true;
 	HeldKeys.Remove(Key);
 	if (HeldKeys.IsEmpty())
 	{
@@ -716,6 +954,7 @@ FReply UPDEndingWidget::NativeOnMouseButtonUp(const FGeometry& Geometry, const F
 
 void UPDEndingWidget::NativeOnDeactivated()
 {
+	UnbindApplicationActivation();
 	StopMovie();
 	OnFinished.Clear();
 	SetStage(EStage::None);
@@ -737,6 +976,7 @@ void UPDEndingWidget::NativeOnDeactivated()
 
 void UPDEndingWidget::NativeDestruct()
 {
+	UnbindApplicationActivation();
 	StopMovie();
 	HeldKeys.Reset();
 	Super::NativeDestruct();

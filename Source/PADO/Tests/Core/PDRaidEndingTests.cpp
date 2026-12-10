@@ -7,6 +7,8 @@
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/DataTable.h"
 #include "GameFramework/PlayerState.h"
+#include "InputCoreTypes.h"
+#include "UI/Ending/PDEndingWidget.h"
 #include "UObject/Package.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidEndingTest, "PADO.Core.Raid.Ending",
@@ -102,6 +104,48 @@ bool FPDRaidEndingTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("연결 없는 참가자는 대기 대상 아님"), Mode->AreRaidEndingsFinished());
 	}
 	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+/** FPDEndingWidgetTest는 UPDEndingWidget의 friend라 단계·플래그를 직접 맞춰 입력 규칙만 검증합니다(영상은 열지 않음). */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEndingWidgetTest, "PADO.Core.Raid.EndingInput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDEndingWidgetTest::RunTest(const FString& Parameters)
+{
+	TestTrue(TEXT("왼쪽 Alt는 조합키"), UPDEndingWidget::IsModifierKey(EKeys::LeftAlt));
+	TestTrue(TEXT("오른쪽 Alt는 조합키"), UPDEndingWidget::IsModifierKey(EKeys::RightAlt));
+	TestTrue(TEXT("Windows 키는 조합키"), UPDEndingWidget::IsModifierKey(EKeys::LeftCommand));
+	TestFalse(TEXT("스페이스는 일반 입력"), UPDEndingWidget::IsModifierKey(EKeys::SpaceBar));
+	TestFalse(TEXT("ESC는 일반 입력"), UPDEndingWidget::IsModifierKey(EKeys::Escape));
+
+	UPDEndingWidget* Widget = NewObject<UPDEndingWidget>(GetTransientPackage());
+	if (!TestNotNull(TEXT("엔딩 위젯"), Widget))
+	{
+		return false;
+	}
+	Widget->Stage = UPDEndingWidget::EStage::Credits;
+	Widget->bCreditsMovie = true;
+
+	TestTrue(TEXT("Alt 누름은 삼킴"), Widget->HandleSkipInputDown(EKeys::LeftAlt, false));
+	TestFalse(TEXT("Alt만 누르면 빨리감기 아님"), Widget->IsFastForwarding());
+	TestTrue(TEXT("Alt 뗌도 삼킴"), Widget->HandleSkipInputUp(EKeys::LeftAlt));
+
+	Widget->HandleSkipInputDown(EKeys::SpaceBar, false);
+	TestTrue(TEXT("스페이스를 누르면 빨리감기"), Widget->IsFastForwarding());
+	Widget->HandleApplicationActivationChanged(false);
+	TestFalse(TEXT("포커스를 잃으면 누름 해제"), Widget->IsSkipHeld());
+	TestFalse(TEXT("포커스를 잃으면 빨리감기 해제"), Widget->IsFastForwarding());
+	Widget->HandleApplicationActivationChanged(true);
+	TestFalse(TEXT("포커스를 되찾아도 저절로 빨리감기 안 함"), Widget->IsFastForwarding());
+
+	Widget->HandleSkipInputDown(EKeys::Escape, false);
+	TestTrue(TEXT("ESC는 빨리감기 입력"), Widget->IsFastForwarding());
+	Widget->HandleSkipInputUp(EKeys::Escape);
+	TestFalse(TEXT("ESC를 떼면 빨리감기 끝"), Widget->IsFastForwarding());
+
+	Widget->Stage = UPDEndingWidget::EStage::None;
+	Widget->bCreditsMovie = false;
 	return true;
 }
 
