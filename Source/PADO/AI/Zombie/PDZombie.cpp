@@ -472,7 +472,7 @@ void APDZombie::ApplyMaxHealth()
 	if (bHealthApplied || !IsAlive()) return;
 	UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent();
 	if (!ASC || !ASC->GetSet<UPDHealthAttributeSet>()) return;
-	const float MaxHealth = GetStats().MaxHealth;
+	const float MaxHealth = GetStats().MaxHealth * SpawnHealthScale;
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), MaxHealth);
 	bHealthApplied = true;
@@ -492,7 +492,7 @@ void APDZombie::HandleStatsEdited(const UPDZombieStatsData& Edited)
 	{
 		const float OldMax = ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute());
 		const float Ratio = OldMax > 0.0f ? ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()) / OldMax : 1.0f;
-		const float MaxHealth = Edited.MaxHealth * GetStatsHealthMultiplier();
+		const float MaxHealth = Edited.MaxHealth * SpawnHealthScale * GetStatsHealthMultiplier();
 		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, MaxHealth * Ratio));
 	}

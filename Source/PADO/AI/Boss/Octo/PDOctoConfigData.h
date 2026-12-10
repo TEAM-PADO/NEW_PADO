@@ -517,6 +517,12 @@ public:
 	/** 떨어뜨릴 좀비 클래스. 비우면 낙하하지 않는다. 가장 가까운 플레이어를 쫓는다(방해 역할). */
 	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
 	TSubclassOf<APDZombie> ZombieDropClass;
+	/**
+	 * 떨어뜨린 좀비만 수치 에셋 최대 체력에 곱하는 배율. 같은 좀비 BP(방해 좀비)를 쓰는 빅원 파견 등 다른 곳은 그대로다.
+	 * 0.6 = 방해 좀비 80 → 48: 샷건(산탄 12 x 8) 한 발에 산탄 절반(4개)만 맞아도 죽는다(2026-12-09 사용자 요청).
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop", meta=(ClampMin="0.01"))
+	float ZombieDropHealthScale = 0.6f;
 	/** 레이드 시작 인원(1~4인)별 한 번에 떨어뜨리는 좀비 수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="ZombieDrop")
 	TArray<int32> ZombieDropCountByStartingPlayerCount = {4, 6, 8, 10};

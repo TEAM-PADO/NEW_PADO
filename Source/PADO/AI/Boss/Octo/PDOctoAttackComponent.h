@@ -117,10 +117,10 @@ public:
 	void ClearZombieDrop(bool bKillDropped);
 	/**
 	 * 공중에 좀비 하나를 만들어 낙하를 시작한다(서버). 캡슐 위쪽이 TopLocation에 온다. 방해 역할로 Target을 쫓는다.
-	 * 일어서기·비행 동작은 UPDZombieThrownComponent::StartFall로 넘긴다. 만들지 못하면 nullptr. 시험 명령도 쓴다.
+	 * 일어서기·비행 동작은 UPDZombieThrownComponent::StartFall로 넘긴다. 최대 체력은 수치 에셋 값에 HealthScale을 곱한다. 만들지 못하면 nullptr. 시험 명령도 쓴다.
 	 */
 	static APDZombie* SpawnFallingZombie(UWorld& World, TSubclassOf<APDZombie> ZombieClass, const FVector& TopLocation, float Yaw, AActor* Target,
-		UAnimSequence* GetUpAnimation, float GetUpPlayRate, UAnimSequence* FlightAnimation);
+		UAnimSequence* GetUpAnimation, float GetUpPlayRate, UAnimSequence* FlightAnimation, float HealthScale = 1.0f);
 
 	/** 2페이즈 변신을 공격 틀의 한 단계로 시작한다(서버, 페이즈 컴포넌트가 부른다). 변신 시간 동안 Windup 한 단계, 끝나면 Completed. 표적·판정 없음. */
 	bool StartTransform();

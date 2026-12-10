@@ -45,6 +45,12 @@ public:
 	UFUNCTION(BlueprintPure, Category="PADO|Zombie")
 	FVector GetHomeLocation() const { return HomeLocation; }
 	void SetHomeLocation(const FVector& Location) { HomeLocation = Location; }
+	/**
+	 * 이 개체만 수치 에셋 최대 체력에 곱할 배율(서버). BeginPlay에서 체력을 채우므로 지연 스폰(SpawnActorDeferred) 뒤 FinishSpawning 전에 정한다.
+	 * 같은 BP를 쓰는 다른 좀비는 바꾸지 않고 한 출처(옥토 천장 낙하 등)만 약하게 할 때 쓴다. 기본 1.
+	 */
+	void SetSpawnHealthScale(float Scale) { SpawnHealthScale = FMath::Max(Scale, 0.01f); }
+	float GetSpawnHealthScale() const { return SpawnHealthScale; }
 	/** 착지 속도에 따른 공통 낙하 피해. 천장에서 떨어지는 좀비(UPDZombieThrownComponent::StartFall)가 착지해 일어날 때까지 끈다. */
 	bool IsFallDamageEnabled() const { return bEnableFallDamage; }
 	void SetFallDamageEnabled(const bool bEnabled) { bEnableFallDamage = bEnabled; }
@@ -422,6 +428,8 @@ private:
 	TWeakObjectPtr<AActor> AttackTarget;
 	/** 서버: 이 시각 전에는 다시 던지지 않는다. */
 	float NextThrowTime = 0.0f;
+	/** SetSpawnHealthScale. 수치 에셋 최대 체력에 곱한다. */
+	float SpawnHealthScale = 1.0f;
 	bool bHealthApplied = false;
 	bool bDeathProcessed = false;
 };

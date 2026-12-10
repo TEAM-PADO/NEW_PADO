@@ -172,7 +172,7 @@ void UPDOctoAttackComponent::SpawnPendingDroppedZombies()
 			? static_cast<float>((Target->GetActorLocation() - Top).Rotation().Yaw)
 			: static_cast<float>(Point->GetActorRotation().Yaw);
 		if (APDZombie* Zombie = SpawnFallingZombie(*World, Config.ZombieDropClass, Top, Yaw, Target,
-			Config.ZombieDropGetUpAnimation, Config.ZombieDropGetUpPlayRate, Config.ZombieDropFlightAnimation))
+			Config.ZombieDropGetUpAnimation, Config.ZombieDropGetUpPlayRate, Config.ZombieDropFlightAnimation, Config.ZombieDropHealthScale))
 		{
 			DroppedZombies.Add(Zombie);
 		}
@@ -180,16 +180,20 @@ void UPDOctoAttackComponent::SpawnPendingDroppedZombies()
 }
 
 APDZombie* UPDOctoAttackComponent::SpawnFallingZombie(UWorld& World, const TSubclassOf<APDZombie> ZombieClass, const FVector& TopLocation,
-	const float Yaw, AActor* Target, UAnimSequence* GetUpAnimation, const float GetUpPlayRate, UAnimSequence* FlightAnimation)
+	const float Yaw, AActor* Target, UAnimSequence* GetUpAnimation, const float GetUpPlayRate, UAnimSequence* FlightAnimation, const float HealthScale)
 {
 	if (!ZombieClass) return nullptr;
 	// 캡슐 위쪽이 TopLocation에 오게 만든다(천장에 박히지 않게).
 	const APDZombie* Defaults = ZombieClass->GetDefaultObject<APDZombie>();
 	const float HalfHeight = Defaults && Defaults->GetCapsuleComponent() ? Defaults->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 90.0f;
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-	APDZombie* Zombie = World.SpawnActor<APDZombie>(ZombieClass, TopLocation - FVector(0.0f, 0.0f, HalfHeight), FRotator(0.0f, Yaw, 0.0f), Params);
+	// 체력 배율은 BeginPlay(최대 체력 채우기) 전에 정해야 해서 지연 스폰한다.
+	const FTransform SpawnTransform(FRotator(0.0f, Yaw, 0.0f), TopLocation - FVector(0.0f, 0.0f, HalfHeight));
+	APDZombie* Zombie = World.SpawnActorDeferred<APDZombie>(ZombieClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 	if (!Zombie) return nullptr;
+	Zombie->SetSpawnHealthScale(HealthScale);
+	Zombie->FinishSpawning(SpawnTransform);
+	if (!IsValid(Zombie)) return nullptr;
 	// 파견 좀비와 같이: 시야와 관계없이 표적을 쫓는 방해 역할. 홈은 떨어질 바닥(없으면 만든 자리).
 	Zombie->SetZombieRole(EPDZombieRole::Disruptor);
 	FHitResult Floor;
@@ -252,7 +256,8 @@ namespace PDOctoDebug
 			const FVector Offset = Count > 1 ? FRotator(0.0f, 360.0f * Index / Count, 0.0f).Vector() * 200.0f : FVector::ZeroVector;
 			const APDZombie* Zombie = UPDOctoAttackComponent::SpawnFallingZombie(*World, ZombieClass,
 				Body->GetActorLocation() + Offset + FVector(0.0f, 0.0f, Height), static_cast<float>(Body->GetActorRotation().Yaw), Body,
-				Elite->GetThrownGetUpAnimation(), Elite->GetThrownGetUpPlayRate(), Elite->GetThrownFlightAnimation());
+				Elite->GetThrownGetUpAnimation(), Elite->GetThrownGetUpPlayRate(), Elite->GetThrownFlightAnimation(),
+				GetDefault<UPDOctoConfigData>()->ZombieDropHealthScale);
 			UE_LOG(LogTemp, Display, TEXT("PD.Octo.DropZombie: %s at %.0f cm"), *GetNameSafe(Zombie), Height);
 		}
 	}

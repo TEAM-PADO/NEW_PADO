@@ -11,6 +11,8 @@
 #include "AI/Boss/Octo/PDOctoZombieDropPoint.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AI/Zombie/PDZombie.h"
+#include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "Character/PDHealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "TimerManager.h"
@@ -136,6 +138,32 @@ bool FPDOctoZombieDropTest::RunTest(const FString& Parameters)
 		AddError(TEXT("Dropped zombies could not be spawned alive"));
 		PDTestWorldUtils::DestroyTestWorld(World);
 		return false;
+	}
+	// 낙하 좀비 체력 배율: 스폰 전에 정한 배율만큼 수치 에셋 최대 체력이 줄고, 배율 없는 좀비는 그대로다.
+	TestEqual(TEXT("Drop health scale default"), GetDefault<UPDOctoConfigData>()->ZombieDropHealthScale, 0.6f);
+	{
+		const FTransform Transform(FRotator::ZeroRotator, FVector(1800, -300, 100));
+		APDZombie* Scaled = World->SpawnActorDeferred<APDZombie>(APDZombie::StaticClass(), Transform, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (TestNotNull(TEXT("Scaled zombie"), Scaled))
+		{
+			Scaled->AutoPossessAI = EAutoPossessAI::Disabled;
+			Scaled->SetSpawnHealthScale(0.75f);
+			Scaled->FinishSpawning(Transform);
+			Scaled->DispatchBeginPlay();
+			const UPDAbilitySystemComponent* BaseASC = DroppedA->GetPDAbilitySystemComponent();
+			const UPDAbilitySystemComponent* ScaledASC = Scaled->GetPDAbilitySystemComponent();
+			if (TestTrue(TEXT("Zombie ability systems"), BaseASC && ScaledASC))
+			{
+				const float BaseMax = static_cast<float>(BaseASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute()));
+				TestTrue(TEXT("Unscaled zombie keeps stats max health"), BaseMax > 0.0f);
+				TestEqual(TEXT("Scaled zombie max health"),
+					static_cast<float>(ScaledASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute())), BaseMax * 0.75f, 0.01f);
+				TestEqual(TEXT("Scaled zombie starts full"),
+					static_cast<float>(ScaledASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute())), BaseMax * 0.75f, 0.01f);
+			}
+			Scaled->Destroy();
+		}
 	}
 	// 돌진·돌은 좀비를 통과한다: 플레이어(1500,0)와 떨어진 줄 위에 좀비 하나를 세우고 그 줄을 검사한다.
 	APDZombie* Blocker = SpawnDroppedZombie(FVector(0, -2000, 100));
