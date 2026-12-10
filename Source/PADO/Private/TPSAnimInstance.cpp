@@ -135,9 +135,7 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		NewState.bWantsToWalk = TPSMovement->IsWalkingRequested();
 		NewState.bWantsToSprint = TPSMovement->IsSprintingRequested();
 		NewState.bWantsToAim = TPSMovement->IsAimingRequested();
-		NewState.Gait = TPSMovement->IsSprinting() ? ETPSGait::Sprint
-			: (NewState.bCrouched || NewState.bAiming || TPSMovement->IsWalkingRequested()) ? ETPSGait::Walk
-			: ETPSGait::Run;
+		NewState.Gait = TPSMovement->GetLocomotionGait();
 	}
 	else
 	{

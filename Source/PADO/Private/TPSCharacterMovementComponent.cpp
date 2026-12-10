@@ -118,8 +118,28 @@ float UTPSCharacterMovementComponent::GetMaxSpeed() const
 		return Super::GetMaxSpeed();
 	}
 
+	return GetScaledIntentSpeed();
+}
+
+float UTPSCharacterMovementComponent::GetScaledIntentSpeed() const
+{
 	const float AimScale = bWantsToAim ? 1.f : UnaimedSpeedScale;
 	return FMath::Max(0.f, GetIntentSpeed() * ExternalSpeedScale * AimScale);
+}
+
+ETPSGait UTPSCharacterMovementComponent::GetLocomotionGait() const
+{
+	if (IsCrouching() || bWantsToAim || bWantsToWalk)
+	{
+		return ETPSGait::Walk;
+	}
+	// 기본 속도 두 개의 중간값을 경계로 삼아, 느려진 속도에 가장 가까운 걸음 상태를 고른다.
+	const float Speed = GetScaledIntentSpeed();
+	if (IsSprinting() && Speed >= (RunningSpeed + SprintingSpeed) * 0.5f)
+	{
+		return ETPSGait::Sprint;
+	}
+	return Speed >= (WalkingSpeed + RunningSpeed) * 0.5f ? ETPSGait::Run : ETPSGait::Walk;
 }
 
 float UTPSCharacterMovementComponent::GetIntentSpeed() const

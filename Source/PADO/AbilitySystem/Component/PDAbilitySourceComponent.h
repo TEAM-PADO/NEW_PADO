@@ -123,7 +123,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDAbilityDefinition> AbilityDefinition;
 
-	UPROPERTY(Replicated)
+	/** 이 Source가 도착했음을 Binding된 ASC에 알린다. Spec이 먼저 도착해 기다릴 수 있다. */
+	UFUNCTION()
+	void OnRep_BindingState();
+
+	UPROPERTY(ReplicatedUsing = OnRep_BindingState)
 	FPDAbilitySourceBindingState BindingState;
 
 	UPROPERTY(Transient)

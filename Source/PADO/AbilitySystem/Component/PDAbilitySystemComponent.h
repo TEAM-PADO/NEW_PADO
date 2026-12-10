@@ -156,6 +156,18 @@ public:
 		const UObject* SourceObject) const;
 
 	/**
+	 * Ability를 부여한 Source가 이 머신에 복제돼 도착했다.
+	 *
+	 * Spec은 ASC 소유자의 채널로, Source는 자기 Actor의 채널로 오므로 Spec이 먼저
+	 * 도착할 수 있고 그동안 Spec의 SourceObject는 비어 있다. 비어 있으면 채우고,
+	 * Source를 기다리던 Ability에 알린다. Spec이 아직 없으면 할 일이 없다. 뒤에
+	 * 도착하는 Spec은 이미 있는 Source를 바로 찾는다.
+	 */
+	void NotifyAbilitySourceReplicated(
+		FGameplayAbilitySpecHandle AbilityHandle,
+		UObject* SourceObject);
+
+	/**
 	 * 조종 중인 원격 클라이언트의 선재생 Action Montage를 승인하거나 재생한다.
 	 * ASC의 몽타주 복제는 OnRep_ReplicatedAnimMontage에서 자기 자신을 건너뛰므로,
 	 * ServerOnly Ability로 실행한 사용 동작을 정작 사용한 본인이 볼 수 없다.

@@ -40,6 +40,12 @@ public:
 	virtual bool UsesLocalTriggerInput() const;
 
 	/**
+	 * 이 Spec의 Source가 이 머신에 도착했다. Source 없이는 시작할 수 없어 기다리던
+	 * Ability가 남은 활성화를 진행한다. 기다리지 않는 Ability는 할 일이 없다.
+	 */
+	virtual void OnSourceObjectArrived() {}
+
+	/**
 	 * Hook 하나의 Fragment를 문맥의 실행 범위대로 골라 실행한다.
 	 *
 	 * GA 인스턴스가 없는 머신(Fire Action의 관찰자)도 같은 규칙으로 실행해야 하므로

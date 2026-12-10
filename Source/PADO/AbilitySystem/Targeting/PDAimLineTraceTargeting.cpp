@@ -155,7 +155,7 @@ void UPDAimLineTraceTargeting::GatherTargets(
 
 	FVector Start;
 	FVector End;
-	if (!ResolveTrace(Context, *World, QueryParams, Start, End))
+	if (!ResolveTrace(Context, *World, QueryParams, false, Start, End))
 	{
 		return;
 	}
@@ -187,10 +187,7 @@ void UPDAimLineTraceTargeting::GatherTargets(
 
 		AActor* HitActor = Hit.GetActor();
 		const UPrimitiveComponent* HitComponent = Hit.GetComponent();
-		const bool bIsTarget = IsValid(HitActor) &&
-			PDTargetingCollision::IsTargetObjectType(HitComponent, TargetObjects) &&
-			(!TargetActorClass || HitActor->IsA(TargetActorClass));
-		if (bIsTarget)
+		if (IsTargetHit(Hit, TargetObjects))
 		{
 			FPDActionTarget& Target = OutTargets.AddDefaulted_GetRef();
 			Target.Actor = HitActor;
@@ -267,6 +264,64 @@ void UPDAimLineTraceTargeting::GatherTargets(
 #endif
 }
 
+bool UPDAimLineTraceTargeting::FindShotObstruction(
+	const FPDActionTargetingContext& Context,
+	FHitResult& OutObstruction) const
+{
+	const UWorld* World = Context.SourceActor ? Context.SourceActor->GetWorld() : nullptr;
+	const ECollisionChannel ShotChannel =
+		UEngineTypes::ConvertToCollisionChannel(ShotTraceChannel.GetValue());
+	// 가림을 보지 않는 설정이면 탄이 벽을 지나간다. 시점에서 쏘면 조준선과 탄이 같은 선이라
+	// 겨눈 곳보다 먼저 막힐 수 없다.
+	if (!World || ShotChannel >= ECC_MAX || !bRequireUnobstructedPath ||
+		(ResolveOriginForAimState(Context) == EPDAimTraceOrigin::SourceViewPoint &&
+			OriginOffset.IsNearlyZero()))
+	{
+		return false;
+	}
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PDAimShotObstruction), true);
+	PDTargetingCollision::AddIgnoredSourceActors(
+		QueryParams, *Context.SourceActor, Context.SourceObject);
+
+	FVector Start;
+	FVector End;
+	if (!ResolveTrace(Context, *World, QueryParams, true, Start, End))
+	{
+		return false;
+	}
+
+	// 발사 판정과 같이 표면 너머까지 조금 더 본다. 겨눈 표면에 닿은 것과 그 앞에서 막힌 것을 가린다.
+	const FVector ProbeEnd =
+		End + (End - Start).GetSafeNormal() * PDAimLineTraceTargeting::SurfaceProbeDistance;
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, Start, ProbeEnd, ShotChannel, QueryParams) ||
+		FVector::DistSquared(Hit.ImpactPoint, End) <=
+			FMath::Square(PDAimLineTraceTargeting::SurfaceProbeDistance))
+	{
+		return false;
+	}
+
+	// 대상에 먼저 맞으면 가림이 아니라 명중이다.
+	if (IsTargetHit(Hit, FCollisionObjectQueryParams(TargetObjectTypes)))
+	{
+		return false;
+	}
+
+	OutObstruction = Hit;
+	return true;
+}
+
+bool UPDAimLineTraceTargeting::IsTargetHit(
+	const FHitResult& Hit,
+	const FCollisionObjectQueryParams& TargetObjects) const
+{
+	const AActor* HitActor = Hit.GetActor();
+	return IsValid(HitActor) &&
+		PDTargetingCollision::IsTargetObjectType(Hit.GetComponent(), TargetObjects) &&
+		(!TargetActorClass || HitActor->IsA(TargetActorClass));
+}
+
 EPDAimTraceOrigin UPDAimLineTraceTargeting::ResolveOriginForAimState(
 	const FPDActionTargetingContext& Context) const
 {
@@ -286,6 +341,7 @@ bool UPDAimLineTraceTargeting::ResolveAimPoint(
 	const FPDActionTargetingContext& Context,
 	const UWorld& World,
 	const FCollisionQueryParams& QueryParams,
+	const bool bPreview,
 	FVector& OutViewStart,
 	FRotator& OutAimRotation,
 	FVector& OutAimPoint) const
@@ -313,7 +369,7 @@ bool UPDAimLineTraceTargeting::ResolveAimPoint(
 	}
 	// 몸 깊이 보정은 원래 시선으로 한다. 퍼짐 때문에 시작점이 흔들려 카메라와
 	// 사수 사이의 물체를 다시 맞히지 않도록, 보정 후 발마다 방향만 한 번 뽑는다.
-	const float SpreadHalfAngle = GetSpreadHalfAngleDegrees(SourceActor);
+	const float SpreadHalfAngle = bPreview ? 0.0f : GetSpreadHalfAngleDegrees(SourceActor);
 	const FVector ShotDirection = SpreadHalfAngle > 0.0f
 		? FMath::VRandCone(AimDirection, FMath::DegreesToRadians(SpreadHalfAngle))
 		: AimDirection;
@@ -335,6 +391,7 @@ bool UPDAimLineTraceTargeting::ResolveTrace(
 	const FPDActionTargetingContext& Context,
 	const UWorld& World,
 	const FCollisionQueryParams& QueryParams,
+	const bool bPreview,
 	FVector& OutStart,
 	FVector& OutEnd) const
 {
@@ -343,7 +400,7 @@ bool UPDAimLineTraceTargeting::ResolveTrace(
 	FRotator AimRotation;
 	FVector AimPoint;
 	if (!SourceActor ||
-		!ResolveAimPoint(Context, World, QueryParams, ViewStart, AimRotation, AimPoint))
+		!ResolveAimPoint(Context, World, QueryParams, bPreview, ViewStart, AimRotation, AimPoint))
 	{
 		return false;
 	}
@@ -380,12 +437,15 @@ bool UPDAimLineTraceTargeting::ResolveTrace(
 
 			// 소켓이 없다고 발사를 막지는 않는다. 검증용 메시에는 총구 소켓이
 			// 없는 경우가 흔하므로 시점 기준으로 내려서 쏜다.
-			UE_LOG(
-				LogPDTargeting,
-				Warning,
-				TEXT("'%s'에 소켓 '%s'가 없어 시점 기준으로 대체합니다."),
-				*GetNameSafe(ItemActor),
-				*ItemSocketName.ToString());
+			if (!bPreview)
+			{
+				UE_LOG(
+					LogPDTargeting,
+					Warning,
+					TEXT("'%s'에 소켓 '%s'가 없어 시점 기준으로 대체합니다."),
+					*GetNameSafe(ItemActor),
+					*ItemSocketName.ToString());
+			}
 			break;
 		}
 

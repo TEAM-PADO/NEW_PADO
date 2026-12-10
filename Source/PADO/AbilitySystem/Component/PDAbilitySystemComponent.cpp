@@ -501,6 +501,30 @@ bool UPDAbilitySystemComponent::GetTimedActionProgress(float& OutRemaining, floa
 	return bFound;
 }
 
+void UPDAbilitySystemComponent::NotifyAbilitySourceReplicated(
+	FGameplayAbilitySpecHandle AbilityHandle,
+	UObject* SourceObject)
+{
+	FGameplayAbilitySpec* Spec = AbilityHandle.IsValid() && IsValid(SourceObject)
+		? FindAbilitySpecFromHandle(AbilityHandle)
+		: nullptr;
+	if (!Spec)
+	{
+		return;
+	}
+
+	// Handle이 같으면 서버가 이 Source로 부여한 Spec이다. 복제가 뒤늦게 채울 값과 같다.
+	if (!Spec->SourceObject.IsValid())
+	{
+		Spec->SourceObject = SourceObject;
+	}
+
+	if (UPDGA_Base* Ability = Cast<UPDGA_Base>(Spec->GetPrimaryInstance()))
+	{
+		Ability->OnSourceObjectArrived();
+	}
+}
+
 bool UPDAbilitySystemComponent::RevokeAbilityByHandle(
 	FGameplayAbilitySpecHandle AbilityHandle,
 	bool bCancelActiveAbility)

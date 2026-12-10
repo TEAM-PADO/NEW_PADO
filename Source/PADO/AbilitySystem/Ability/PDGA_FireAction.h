@@ -45,6 +45,9 @@ public:
 
 	virtual bool UsesLocalTriggerInput() const override;
 
+	/** 기다리던 무기 Actor가 도착하면 미뤄 둔 활성화를 진행한다. */
+	virtual void OnSourceObjectArrived() override;
+
 	/** 발사 일정이 부른다. 게이트를 통과하면 한 발을 판정하고 보여 주고 기록한다. */
 	EPDFireShotOutcome TryFireLocalShot();
 
@@ -142,6 +145,21 @@ private:
 		UPDGA_Base* Ability);
 
 	void ResetShotBatches();
+
+	/**
+	 * 복제된 Spec이 가리키는 Source가 이 머신에 아직 없는가. Spec과 활성화 알림은
+	 * ASC 소유자의 채널로, 무기 Actor는 자기 채널로 오므로 소유 클라이언트에서
+	 * 무기를 드는 순간 Spec이 먼저 도착할 수 있다. 서버에서는 언제나 false다.
+	 */
+	bool IsSourceObjectPending(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo) const;
+
+	/**
+	 * 활성 상태이지만 Source를 기다리느라 활성화 본문을 아직 실행하지 않았다.
+	 * 이동안에는 Definition도 발사 일정도 없어 방아쇠 입력을 받지 않는다.
+	 */
+	bool bAwaitingSourceObject = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDAbilityTask_FireLoop> FireLoop;
