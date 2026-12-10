@@ -75,6 +75,10 @@ public:
 	bool IsFullMenuOpen() const;
 	/** HUD 목록은 게임 입력을 유지한다. Esc는 목록 하나를 닫고 같은 입력으로 메뉴를 열지 않는다. */
 	bool HandleRaidHUDKey(FKey Key);
+	/** 탄종 키를 뗐을 때다. 짧게 눌렀으면 다음 탄종으로 바로 바꾸고, 길게 눌러 연 목록이면 고른 탄종을 확정한다. */
+	bool HandleRaidHUDKeyUp(FKey Key);
+	/** 탄종 키를 누르고 있는 시간이 길게 누르기 기준을 넘으면 탄종 목록을 연다. 입력 처리기 Tick에서 부른다. */
+	void TickRaidHUDKeyHold(bool bViewportFocused);
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
 	bool NotifyDamageDirection(const FVector2D& WorldDirection);
@@ -140,6 +144,10 @@ public:
 	}
 
 private:
+	/** 탄종 키를 누른 시각(FPlatformTime 초)이다. 누르고 있지 않으면 음수다. */
+	double AmmoKeyPressedAt = -1.0;
+	/** 이번 누르기에서 길게 누르기로 목록을 이미 열었는지다. */
+	bool bAmmoKeyHoldOpened = false;
 	enum class ERaidEndStage : uint8 { None, Moment, Outcome, Spectating, Waiting, Debrief };
 	void ResetRaidEndPresentation();
 	void SetRaidEndStage(ERaidEndStage Stage);

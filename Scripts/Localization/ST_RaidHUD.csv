@@ -20,9 +20,11 @@ Quick.Item,회복품
 Quick.Empty,—
 Ammo.Count,{0} / {1}
 Ammo.Title,탄종 선택
-Ammo.Hint,휠 선택 · {0} 확정 · Esc 취소
+Ammo.Hint,휠 선택 · {0} 떼면 확정 · Esc 취소
 Ammo.Loaded,현재
 Ammo.NoChoices,선택할 수 있는 탄종이 없습니다.
+Ammo.NoOther,바꿀 다른 탄종이 없습니다.
+Ammo.Switched,{0} 장전
 Ammo.RequestRejected,탄종 변경을 요청할 수 없습니다.
 Ammo.Reloading,재장전 중
 Health.Downed,기절

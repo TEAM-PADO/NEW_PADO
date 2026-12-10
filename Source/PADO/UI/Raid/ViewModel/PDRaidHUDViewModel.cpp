@@ -195,6 +195,7 @@ void UPDRaidHUDViewModel::Refresh()
 	if (Held != LastHeldItem.Get())
 	{
 		bAmmoListOpen = false;
+		QuickSwitchTarget = FGameplayTag();
 		LastHeldItem = Held;
 	}
 	UPDWeaponMagazineComponent* Magazine = Held ? Held->GetMagazineComponent() : nullptr;
@@ -462,6 +463,45 @@ void UPDRaidHUDViewModel::CycleAmmo(int32 Direction)
 	if (!bAmmoListOpen || AmmoChoices.IsEmpty()) return;
 	const int32 Index = AmmoChoices.IndexOfByPredicate([this](const auto& C) { return C.ItemId == CandidateAmmo; });
 	CandidateAmmo = AmmoChoices[(FMath::Max(0, Index) + (Direction > 0 ? 1 : AmmoChoices.Num() - 1)) % AmmoChoices.Num()].ItemId;
+}
+
+void UPDRaidHUDViewModel::QuickSwitchAmmo()
+{
+	Refresh();
+	bExtractionListOpen = false;
+	bAmmoListOpen = false;
+	if (!bHasMagazine) return;
+	// 기준은 장전된 탄종이다. 빈 탄창이면 R이 넣을 탄종을 기준으로 삼는다.
+	// 재장전 중에는 장전된 탄종이 아직 옛것이므로, 방금 요청한 탄종의 다음으로 넘겨야 연타가 순환한다.
+	if (!bReloading) QuickSwitchTarget = FGameplayTag();
+	const FGameplayTag Current = QuickSwitchTarget.IsValid() ? QuickSwitchTarget
+		: LoadedAmmoId.IsValid() ? LoadedAmmoId : ReserveAmmoId;
+	const int32 Index = AmmoChoices.IndexOfByPredicate([&Current](const auto& C) { return C.ItemId == Current; });
+	const FPDRaidHUDItem* Next = nullptr;
+	for (int32 Step = 1; Step <= AmmoChoices.Num(); ++Step)
+	{
+		const FPDRaidHUDItem& Choice = AmmoChoices[(FMath::Max(Index, -1) + Step + AmmoChoices.Num()) % AmmoChoices.Num()];
+		if (Choice.ItemId != Current) { Next = &Choice; break; }
+	}
+	if (!Next)
+	{
+		Notice = Text(AmmoChoices.IsEmpty() ? TEXT("Ammo.NoChoices") : TEXT("Ammo.NoOther"));
+		NoticeRemaining = 2.f;
+		return;
+	}
+	APlayerController* PC = GetOwningPlayerController();
+	UPDHeldItemComponent* Hand = PC && PC->GetPawn() ? PC->GetPawn()->FindComponentByClass<UPDHeldItemComponent>() : nullptr;
+	if (Hand && Hand->TryReloadHeldItemWithAmmo(Next->ItemId))
+	{
+		QuickSwitchTarget = Next->ItemId;
+		Notice = FText::Format(Text(TEXT("Ammo.Switched")), Next->Name);
+		NoticeRemaining = 1.5f;
+	}
+	else if (!bReloading)
+	{
+		Notice = Text(TEXT("Ammo.RequestRejected"));
+		NoticeRemaining = 3.f;
+	}
 }
 
 bool UPDRaidHUDViewModel::CancelLists()

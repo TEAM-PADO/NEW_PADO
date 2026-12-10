@@ -133,6 +133,8 @@ public:
 	void ToggleExtractionList();
 	void ToggleAmmoList();
 	void CycleAmmo(int32 Direction);
+	/** 목록 없이 지금 탄종 다음의 가진 탄종으로 바로 재장전을 요청한다. 탄종 키를 짧게 눌렀을 때다. */
+	void QuickSwitchAmmo();
 	bool CancelLists();
 	const FPDRaidHUDExtraction* GetSelectedExtraction() const;
 	float GetCameraYaw() const;
@@ -157,6 +159,8 @@ private:
 	/** 입력에 매핑된 첫 키보드·마우스 키다. 설정이 비면 기본 입력 경로를, 매핑이 없으면 Fallback을 쓴다. */
 	FKey FindActionKey(const TSoftObjectPtr<UInputAction>& Configured, const TCHAR* DefaultPath, const FKey& Fallback) const;
 	TWeakObjectPtr<APDWorldItemActor> LastHeldItem;
+	/** 짧게 눌러 마지막으로 요청한 탄종이다. 재장전 중 다시 누르면 장전된 탄종이 아니라 이것의 다음으로 넘긴다. */
+	FGameplayTag QuickSwitchTarget;
 	UPROPERTY(Transient) TMap<TObjectPtr<APlayerState>, EPDRaidHUDMemberStatus> MemberOverrides;
 	UPROPERTY(Transient) TArray<FPDRaidHUDMember> DepartedMembers;
 	/** 지난 갱신에서 레이드 명단에 있던 동료다. 명단에서 사라지면 마지막 이름으로 칸을 남긴다. */

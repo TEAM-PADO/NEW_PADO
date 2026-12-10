@@ -94,7 +94,14 @@ namespace
 	{
 	public:
 		explicit FPDGameMenuInputProcessor(UPDUISubsystem* InUI) : UI(InUI) {}
-		virtual void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
+		virtual void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override
+		{
+			UPDUISubsystem* Owner = UI.Get();
+			const ULocalPlayer* Player = Owner ? Owner->GetLocalPlayer() : nullptr;
+			if (!Player) return;
+			Owner->TickRaidHUDKeyHold(Player->ViewportClient && Player->ViewportClient->Viewport &&
+				Player->ViewportClient->Viewport->HasFocus());
+		}
 		/**
 		 * 최종 보스 엔딩 화면이 떠 있으면 이 플레이어의 키·마우스·게임패드 버튼(ESC 포함, 콘솔 키 제외)을 모두 건너뛰기 입력으로 보낸다.
 		 * 엔딩 위젯이 포커스를 가지면 뷰포트 자체는 포커스가 아니므로, 뷰포트 아래에 포커스가 있는지로 판단한다.
@@ -115,8 +122,14 @@ namespace
 		}
 		virtual bool HandleKeyUpEvent(FSlateApplication&, const FKeyEvent& Event) override
 		{
-			UPDEndingWidget* Ending = FindEndingTarget(Event);
-			return Ending && Ending->HandleSkipInputUp(Event.GetKey());
+			if (UPDEndingWidget* Ending = FindEndingTarget(Event))
+			{
+				return Ending->HandleSkipInputUp(Event.GetKey());
+			}
+			UPDUISubsystem* Owner = UI.Get();
+			const ULocalPlayer* Player = Owner ? Owner->GetLocalPlayer() : nullptr;
+			if (!Player || Event.GetUserIndex() != Player->GetControllerId()) return false;
+			return Owner->HandleRaidHUDKeyUp(Event.GetKey());
 		}
 		virtual bool HandleMouseButtonUpEvent(FSlateApplication&, const FPointerEvent& Event) override
 		{
@@ -751,11 +764,60 @@ bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 		PushWidgetToLayer(EPDUILayer::Menu,MapClass?MapClass:UPDMapScreenWidget::StaticClass());
 		return true;
 	}
-	if (Key == Settings->AmmoListKey) { VM->ToggleAmmoList(); return true; }
+	if (Key == Settings->AmmoListKey)
+	{
+		// 목록이 이미 열려 있으면 예전처럼 한 번 더 눌러 확정한다.
+		if (VM->bAmmoListOpen)
+		{
+			AmmoKeyPressedAt = -1.0;
+			VM->ToggleAmmoList();
+			return true;
+		}
+		// 짧게 눌렀는지 길게 눌렀는지는 키를 떼거나 시간이 지나야 안다.
+		AmmoKeyPressedAt = FPlatformTime::Seconds();
+		bAmmoKeyHoldOpened = false;
+		return true;
+	}
 	if (Key == EKeys::Escape) return VM->CancelLists();
 	if (Key == EKeys::E || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three ||
 		Key == EKeys::Four || Key == EKeys::Five || Key == EKeys::Six) VM->CancelLists();
 	return false;
+}
+
+bool UPDUISubsystem::HandleRaidHUDKeyUp(FKey Key)
+{
+	if (Key != GetDefault<UPDUISettings>()->AmmoListKey || AmmoKeyPressedAt < 0.0) return false;
+	AmmoKeyPressedAt = -1.0;
+	UPDRaidHUDViewModel* VM = nullptr;
+	for (UPDViewModelBase* Base : ViewModels)
+	{
+		if ((VM = Cast<UPDRaidHUDViewModel>(Base)) != nullptr) break;
+	}
+	// 누르는 동안 창이 열렸거나 시네마틱이 시작됐으면 아무것도 하지 않는다.
+	if (!VM || !PrimaryLayout || IsWindowOpen() || IsRaidCinematicActive()) return true;
+	if (bAmmoKeyHoldOpened)
+	{
+		// 길게 눌러 연 목록은 휠로 고른 뒤 키를 떼면 확정한다. Esc·클릭으로 이미 닫혔으면 그대로 둔다.
+		if (VM->bAmmoListOpen) VM->ToggleAmmoList();
+	}
+	else
+	{
+		VM->QuickSwitchAmmo();
+	}
+	bAmmoKeyHoldOpened = false;
+	return true;
+}
+
+void UPDUISubsystem::TickRaidHUDKeyHold(bool bViewportFocused)
+{
+	if (AmmoKeyPressedAt < 0.0 || bAmmoKeyHoldOpened) return;
+	// 키를 누른 채 포커스를 잃으면 뗌 입력이 오지 않을 수 있으니 이번 누르기를 버린다.
+	if (!bViewportFocused) { AmmoKeyPressedAt = -1.0; return; }
+	if (FPlatformTime::Seconds() - AmmoKeyPressedAt < GetDefault<UPDUISettings>()->AmmoListHoldSeconds) return;
+	bAmmoKeyHoldOpened = true;
+	if (!PrimaryLayout || IsWindowOpen() || IsRaidCinematicActive()) return;
+	UPDRaidHUDViewModel* VM = FindOrCreateViewModel<UPDRaidHUDViewModel>();
+	if (!VM->bAmmoListOpen) VM->ToggleAmmoList();
 }
 
 bool UPDUISubsystem::HandleRaidHUDWheel(float Delta)
@@ -774,6 +836,8 @@ bool UPDUISubsystem::HandleRaidHUDWheel(float Delta)
 
 void UPDUISubsystem::CancelRaidHUDLists()
 {
+	AmmoKeyPressedAt = -1.0;
+	bAmmoKeyHoldOpened = false;
 	for (UPDViewModelBase* Base : ViewModels)
 	{
 		if (auto* VM = Cast<UPDRaidHUDViewModel>(Base)) VM->CancelLists();

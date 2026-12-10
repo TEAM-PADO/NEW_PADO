@@ -186,6 +186,9 @@ public:
 	FKey ExtractionListKey = EKeys::O;
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
 	FKey AmmoListKey = EKeys::T;
+	/** 탄종 키를 이 시간(초)보다 짧게 누르면 다음 탄종으로 바로 바꾸고, 더 오래 누르면 탄종 목록을 연다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.05", ClampMax = "1.0"))
+	float AmmoListHoldSeconds = 0.25f;
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.1"))
 	float ExtractionListFoldSeconds = 2.5f;
 	/** 탄종의 실제 등급은 선택 순서와 별개다. 미지정 탄종은 흰색을 쓴다. */
