@@ -59,15 +59,43 @@ namespace PDRaidHUDViewModel
 		return !Life.IsBeingRevived() && Drain > 0.f ? Life.GetDownedHealth() / Drain : -1.f;
 	}
 
-	/** 맵 이동 중 같은 사람의 PlayerState가 바뀌어도 PlayerId로 한 사람으로 본다. */
+	/** 맵 이동 중 같은 사람의 PlayerState가 바뀌어도 계정 ID나 PlayerId로 한 사람으로 본다. */
 	bool IsSameMember(const FPDRaidHUDMember& A, const FPDRaidHUDMember& B)
 	{
 		if (A.PlayerState && A.PlayerState == B.PlayerState) return true;
+		if (A.UniqueId.IsValid() && B.UniqueId.IsValid()) return A.UniqueId == B.UniqueId;
 		return A.PlayerId != 0 && A.PlayerId == B.PlayerId;
+	}
+
+	/**
+	 * 이 화면을 보는 플레이어 자신의 PlayerState인지 판정한다. 맵 이동 직후 클라이언트에서는 새 PlayerState가
+	 * PlayerArray에 먼저 들어오고 PC->PlayerState 복제가 늦게 올 수 있다. 그 사이 자신이 동료로 잡혔다가
+	 * 다음 갱신에서 빠지면 "연결 끊김" 칸으로 남으므로, 소유 컨트롤러와 로컬 계정 ID로도 자신을 가려낸다.
+	 */
+	bool IsLocalSelf(const APlayerState* Other, const APlayerController* PC, const APlayerState* Self)
+	{
+		if (!Other) return false;
+		if (Other == Self) return true;
+		if (Self && Other->GetPlayerId() != 0 && Other->GetPlayerId() == Self->GetPlayerId()) return true;
+		if (PC && Other->GetOwner() == PC) return true;
+		const ULocalPlayer* Local = PC ? PC->GetLocalPlayer() : nullptr;
+		const FUniqueNetIdRepl LocalId = Local ? Local->GetPreferredUniqueNetId() : FUniqueNetIdRepl();
+		return LocalId.IsValid() && Other->GetUniqueId().IsValid() && Other->GetUniqueId() == LocalId;
+	}
+
+	bool IsLocalSelfMember(const FPDRaidHUDMember& Member, const APlayerController* PC, const APlayerState* Self)
+	{
+		if (Member.PlayerState && IsLocalSelf(Member.PlayerState, PC, Self)) return true;
+		if (Self && Member.PlayerId != 0 && Member.PlayerId == Self->GetPlayerId()) return true;
+		const ULocalPlayer* Local = PC ? PC->GetLocalPlayer() : nullptr;
+		const FUniqueNetIdRepl LocalId = Local ? Local->GetPreferredUniqueNetId() : FUniqueNetIdRepl();
+		return LocalId.IsValid() && Member.UniqueId.IsValid() && Member.UniqueId == LocalId;
 	}
 }
 using PDRaidHUDViewModel::DownedSecondsOf;
 using PDRaidHUDViewModel::IsSameMember;
+using PDRaidHUDViewModel::IsLocalSelf;
+using PDRaidHUDViewModel::IsLocalSelfMember;
 
 FText UPDRaidHUDViewModel::Text(FName Key)
 {
@@ -237,12 +265,12 @@ void UPDRaidHUDViewModel::Refresh()
 	{
 		for (APlayerState* Other : GS->PlayerArray)
 		{
-			if (!IsValid(Other) || Other == PS) continue;
-			// 본인의 이전 PlayerState가 잠시 남아 있어도 동료로 보이지 않게 한다.
-			if (PS && Other->GetPlayerId() != 0 && Other->GetPlayerId() == PS->GetPlayerId()) continue;
+			// 본인의 이전·새 PlayerState가 잠시 함께 있거나 PC->PlayerState가 아직 비어 있어도 동료로 보이지 않게 한다.
+			if (!IsValid(Other) || IsLocalSelf(Other, PC, PS)) continue;
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Other;
 			Member.PlayerId = Other->GetPlayerId();
+			Member.UniqueId = Other->GetUniqueId();
 			Member.Name = FText::FromString(Other->GetPlayerName());
 			if (const APDPlayerState* PDState = Cast<APDPlayerState>(Other))
 			{
@@ -289,14 +317,17 @@ void UPDRaidHUDViewModel::Refresh()
 		}
 	}
 	// 연결 끊김으로 남긴 사람이 새 PlayerState로 다시 보이면(맵 이동) 남긴 칸을 지운다.
-	DepartedMembers.RemoveAll([this](const FPDRaidHUDMember& Departed)
+	// 이전 갱신에서 자신이 동료로 잘못 잡혀 남은 칸도 지운다.
+	DepartedMembers.RemoveAll([this, PC, PS](const FPDRaidHUDMember& Departed)
 	{
-		return Members.ContainsByPredicate([&Departed](const FPDRaidHUDMember& M)
+		return IsLocalSelfMember(Departed, PC, PS) || Members.ContainsByPredicate([&Departed](const FPDRaidHUDMember& M)
 		{
 			return M.PlayerState != Departed.PlayerState && IsSameMember(M, Departed);
 		});
 	});
-	if (Raid)
+	LastRaidMembers.RemoveAll([PC, PS](const FPDRaidHUDMember& Previous) { return IsLocalSelfMember(Previous, PC, PS); });
+	// 자신의 PlayerState가 아직 복제되지 않았으면 명단 비교를 미룬다. 이때 빠진 사람을 연결 끊김으로 확정하지 않는다.
+	if (Raid && PS)
 	{
 		// 서버 명단에서 사라진 동료(연결 종료)는 마지막 이름으로 칸을 남긴다. 이미 탈출했으면 탈출 완료를 유지한다.
 		for (const FPDRaidHUDMember& Previous : LastRaidMembers)

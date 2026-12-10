@@ -747,6 +747,23 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		TestEqual(TEXT("Old and new player states listed together are merged"), CountNamed(TEXT("Traveller")), 1);
 		State->PlayerArray.Remove(OldState);
 		State->PlayerArray.Remove(NewState);
+
+		// 맵 이동 직후 자신의 새 PlayerState가 PC->PlayerState보다 먼저 복제돼도 자신이 동료 칸이나 연결 끊김으로 남지 않는다.
+		auto* LateSelf = World->SpawnActor<APDPlayerState>();
+		LateSelf->SetPlayerName(TEXT("LateSelf"));
+		LateSelf->SetPlayerId(5555);
+		LateSelf->SetOwner(PC);
+		State->PlayerArray.AddUnique(LateSelf);
+		PC->PlayerState = nullptr;
+		VM->Refresh();
+		TestEqual(TEXT("Own player state is never listed as a teammate"), CountNamed(TEXT("LateSelf")), 0);
+		PC->PlayerState = LateSelf;
+		VM->Refresh();
+		TestEqual(TEXT("Own player state does not leave a disconnected slot"), CountNamed(TEXT("LateSelf")), 0);
+		PC->PlayerState = PS;
+		State->PlayerArray.Remove(LateSelf);
+		VM->Refresh();
+		TestEqual(TEXT("Swapping back to the original state leaves no ghost slot"), CountNamed(TEXT("LateSelf")), 0);
 	}
 	// 회복품(동료에게도 쓸 수 있는 아이템)을 들면 조준점 아래에 자신·동료 사용 키를 안내하고, 무기를 들면 숨긴다.
 	const FGameplayTag HealId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));

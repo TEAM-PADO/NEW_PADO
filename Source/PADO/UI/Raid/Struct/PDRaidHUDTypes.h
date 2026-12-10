@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
+#include "GameFramework/OnlineReplStructs.h"
 #include "InputCoreTypes.h"
 #include "PDRaidHUDTypes.generated.h"
 
@@ -56,6 +57,8 @@ struct FPDRaidHUDMember
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<APlayerState> PlayerState;
 	/** 같은 사람 구분값이다. Seamless Travel로 PlayerState가 새로 만들어져도 이어진다. 0이면 PlayerState로 구분한다. */
 	UPROPERTY(BlueprintReadOnly) int32 PlayerId = 0;
+	/** 온라인 계정 구분값(Steam ID)이다. PlayerId가 달라도 같은 계정이면 한 사람으로 본다. */
+	UPROPERTY() FUniqueNetIdRepl UniqueId;
 	UPROPERTY(BlueprintReadOnly) FText Name;
 	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;
