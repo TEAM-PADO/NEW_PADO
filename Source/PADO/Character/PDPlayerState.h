@@ -86,6 +86,9 @@ public:
 	 */
 	void ResetForRespawn();
 
+	/** 서버에서 현재 체력을 최대 체력(연구·장비 보너스 포함)까지 채운다. 레이드 시작 때 부른다. */
+	void FillHealthToMax();
+
 private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_ClothingSelection)

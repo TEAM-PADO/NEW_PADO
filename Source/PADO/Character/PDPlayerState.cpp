@@ -128,11 +128,16 @@ void APDPlayerState::ResetForRespawn()
 	AbilitySystemComponent->RemoveActiveEffects(FGameplayEffectQuery());
 	Inventory->RefreshEquipmentEffects(true);
 	Research->RefreshEffects();
+	FillHealthToMax();
+}
 
-	if (HealthAttributes)
+void APDPlayerState::FillHealthToMax()
+{
+	if (!HasAuthority() || !AbilitySystemComponent || !HealthAttributes)
 	{
-		AbilitySystemComponent->SetNumericAttributeBase(
-			UPDHealthAttributeSet::GetHealthAttribute(),
-			HealthAttributes->GetMaxHealth());
+		return;
 	}
+	AbilitySystemComponent->SetNumericAttributeBase(
+		UPDHealthAttributeSet::GetHealthAttribute(),
+		HealthAttributes->GetMaxHealth());
 }

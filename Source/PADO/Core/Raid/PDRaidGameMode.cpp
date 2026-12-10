@@ -360,6 +360,14 @@ void APDRaidGameMode::HandleMatchHasStarted()
 		{
 			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get()))
 			{
+				/**
+				 * 레이드 PlayerState는 맵 이동 때 새로 만들어져 체력이 기본값(100)이다. 연구·장비 최대 체력 보너스는
+				 * 몸이 ASC에 붙을 때 최대 체력만 올리므로, 시작 시점에 늘어난 최대 체력까지 채운다.
+				 */
+				if (APDPlayerState* PlayerState = Player->GetPlayerState<APDPlayerState>())
+				{
+					PlayerState->FillHealthToMax();
+				}
 				Player->ClientClearRaidResultPresentation(StartedRaidId);
 				if(auto* Service=Player->FindComponentByClass<UPDServiceComponent>()) Service->BeginQuestRaid(StartedRaidId);
 			}
